@@ -77,6 +77,7 @@ export interface Run {
   params: Record<string, string | number>
   items: Array<string | number> // значения параметра `each`
   vary: Vary | null // сравнение вариантов, если прогон его просил
+  save: SaveOptions | null
   steps: number // сколько шагов в прогоне
   doneSteps: number // сколько из них закончено — чтобы список очереди не запрашивал каждый прогон отдельно
   budgetCredits: number
@@ -99,7 +100,7 @@ export interface Step {
   item: string | number | null // какой файл или сид обрабатывает шаг; считается из `seq`, колонки в базе нет
   variant: string | number | null // значение параметра сравнения у этого шага; null — сравнения нет
   /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика. */
-  result: ({ url: string; gpuSeconds: number } & Media) | null
+  result: ({ url: string; path: string; gpuSeconds: number } & Media) | null // `path` — где файл лежит, от корня результатов
   error: string | null
   updatedAt: string
 }
@@ -156,7 +157,27 @@ export interface NewRun {
    * Шагов становится `items × values`; шаг `seq` — это `items[i]` и `values[v]`, где `seq = i × values.length + v + 1`.
    */
   vary?: Vary
+  save?: SaveOptions
   budgetCredits?: number
+}
+
+/** Куда и под каким именем класть результаты. Всё необязательно: без этого файлы лягут в корень результатов. */
+export interface SaveOptions {
+  /** Папка внутри корня результатов: `клиент/баннеры`. Выйти за корень нельзя. */
+  dir?: string
+  /**
+   * Шаблон имени без расширения. Подстановки: `{name}` — имя исходного файла, `{variant}` — значение параметра
+   * сравнения (модель), `{pipeline}`, `{seq}` — номер шага, `{date}` — 2026-11-30, `{time}` — 14-05, `{run}` —
+   * короткий номер прогона. По умолчанию `{name}__{variant}`, без сравнения — `{name}__{pipeline}`.
+   */
+  pattern?: string
+}
+
+/** Какие файлы получатся — до запуска. Имя занято — к нему добавится `-2`, `-3`: готовое не затирается. */
+export interface OutputPlan {
+  root: string // корень результатов на диске этого компьютера
+  files: Array<{ item: string | number; variant: string | number | null; path: string }> // путь от корня
+  warnings: string[] // по-русски: «имя занято, будет cat__x2-2.png»
 }
 
 export interface Vary {
@@ -200,6 +221,12 @@ export interface Api {
   getPipeline(id: string): Promise<Pipeline>
   /** Картинка, видео или zip с картинками. */
   upload(file: Blob, name: string): Promise<Upload[]>
+  /** Папки, которые уже есть в корне результатов, — подсказки для поля «папка». */
+  listOutputDirs(): Promise<{ root: string; dirs: string[] }>
+  /** Какие файлы получатся из этого запроса. Ничего не создаёт. */
+  planOutputs(req: NewRun): Promise<OutputPlan>
+  /** Все готовые результаты одного исходного файла — из любых прогонов и пайплайнов. Для сравнения «по файлу». */
+  resultsFor(item: string): Promise<Array<{ run: Run; step: Step }>>
   quote(req: NewRun): Promise<Quote>
   createRun(req: NewRun): Promise<Run>
   listRuns(): Promise<Run[]>
