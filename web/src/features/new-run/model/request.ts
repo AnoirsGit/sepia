@@ -108,7 +108,17 @@ export function rememberSave(pipelineId: string, save: Draft['save']): void {
   try { localStorage.setItem(saveKey(pipelineId), JSON.stringify(save)) } catch { /* ничего: просто не запомнится */ }
 }
 
-/** Какому полю принадлежит ошибка сервера: сообщения начинаются с «Папка:» или «Шаблон:». */
+/**
+ * Какому полю принадлежит ошибка: подделка начинает сообщение с «Папка:» или «Шаблон:»,
+ * настоящий сервер — с имени поля запроса, `save.dir:` или `save.pattern:`.
+ */
 export function saveErrorField(message: string): 'dir' | 'pattern' | null {
-  return message.startsWith('Папка') ? 'dir' : message.startsWith('Шаблон') ? 'pattern' : null
+  if (message.startsWith('Папка') || message.startsWith('save.dir')) return 'dir'
+  if (message.startsWith('Шаблон') || message.startsWith('save.pattern')) return 'pattern'
+  return null
+}
+
+/** Текст ошибки для человека: без служебного имени поля в начале. */
+export function saveErrorText(message: string): string {
+  return message.replace(/^save\.(dir|pattern):\s*/, '')
 }

@@ -84,7 +84,7 @@ export function planNames({ req, pipeline, taken, now, run, items }: PlanInput):
   for (const item of items) {
     for (const variant of values) {
       seq += 1
-      const name = typeof item === 'number' ? `seed${item}` : stripExt(String(item))
+      const name = typeof item === 'number' ? `seed-${item}` : stripExt(String(item))
       const base = safe(
         fill(pattern, {
           name: safe(name), variant: variant === null ? '' : safe(stripExt(String(variant))), pipeline: pipeline.id,

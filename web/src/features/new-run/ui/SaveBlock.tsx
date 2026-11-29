@@ -3,7 +3,7 @@ import type { NewRun } from '@contract'
 import { PLACEHOLDERS, defaultPattern } from '@/shared/lib/naming'
 import { Panel } from '@/shared/ui/Panel'
 import { countWord } from '@/shared/lib/format'
-import { saveErrorField, type Draft } from '../model/request'
+import { saveErrorField, saveErrorText, type Draft } from '../model/request'
 import { useOutputDirs, usePlan } from '../model/useOutputs'
 
 const input = 'num min-h-9 w-full rounded border border-line bg-bg px-2 py-1.5 text-ink placeholder:text-mute'
@@ -50,7 +50,7 @@ export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save'
           {dirs && <span className="num text-[12px] text-mute">корень: {dirs.root}</span>}
         </div>
         {isNew && <p className="mt-1 text-[12px] text-mute">Такой папки ещё нет — создам при первом результате.</p>}
-        {field === 'dir' && <p id={`${dirId}-err`} role="alert" className="mt-1 text-st-fail">{error}</p>}
+        {field === 'dir' && <p id={`${dirId}-err`} role="alert" className="mt-1 text-st-fail">{saveErrorText(error!)}</p>}
       </div>
 
       <div>
@@ -73,7 +73,7 @@ export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save'
           ))}
         </div>
         <p className="mt-1 text-[12px] text-mute">Расширение ставится само. Занятое имя не затирается: добавится -2, -3.</p>
-        {field === 'pattern' && <p id={`${patId}-err`} role="alert" className="mt-1 text-st-fail">{error}</p>}
+        {field === 'pattern' && <p id={`${patId}-err`} role="alert" className="mt-1 text-st-fail">{saveErrorText(error!)}</p>}
       </div>
 
       <div aria-live="polite">

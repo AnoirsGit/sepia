@@ -69,6 +69,8 @@ describe('форма → запрос', () => {
     it('ошибка сервера привязывается к полю по первому слову', () => {
       expect(saveErrorField('Папка: «..» нельзя')).toBe('dir')
       expect(saveErrorField('Шаблон: нет подстановки {x}')).toBe('pattern')
+      expect(saveErrorField('save.dir: «..» в пути нельзя')).toBe('dir')
+      expect(saveErrorField('save.pattern: неизвестная подстановка')).toBe('pattern')
       expect(saveErrorField('Что-то другое')).toBeNull()
     })
   })

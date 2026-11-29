@@ -3,7 +3,7 @@ import type { ApiError } from '@contract'
 /** Ошибка API как исключение: одно тело на все отказы (docs/contract.md, «Ошибки»). */
 export class ApiFail extends Error implements ApiError {
   error: string
-  stage?: number
+  stage?: number | string
   constructor(body: ApiError) {
     super(body.message)
     this.error = body.error
