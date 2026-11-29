@@ -1,12 +1,14 @@
 import type { Pipeline, Run, RunDetail } from '@contract'
-import { countWord } from '@/shared/lib/format'
+import { eachWord, varyWord } from '@/shared/lib/units'
 
-/** «Апскейл · 20 файлов» / «Товар в сцене · 3 сида». Что считаем — зависит от параметра `each`. */
+/** «Апскейл · 20 файлов» / «Товар в сцене · 3 сида» / «Апскейл · 2 файла × 4 модели». Что считаем — зависит от параметра `each`. */
 export function runTitle(run: Run, pipeline: Pipeline | undefined): string {
   const title = pipeline?.title ?? run.pipelineId
-  const n = run.steps
-  const unit = pipeline?.each?.param === 'seed' ? countWord(n, 'сид', 'сида', 'сидов') : pipeline?.each ? countWord(n, 'файл', 'файла', 'файлов') : ''
-  return unit && (n > 1 || pipeline?.each?.param === 'seed') ? `${title} · ${unit}` : title
+  const eachParam = pipeline?.each ? pipeline.params.find((x) => x.name === pipeline.each!.param) : undefined
+  const n = run.items.length || run.steps
+  const unit = eachParam ? eachWord(eachParam.type, n) : ''
+  if (run.vary) return `${title} · ${unit ? unit + ' × ' : ''}${varyWord(run.vary.param, run.vary.values.length)}`
+  return unit && (n > 1 || eachParam?.type === 'seed') ? `${title} · ${unit}` : title
 }
 
 export function stepsDone(d: RunDetail | undefined): number {

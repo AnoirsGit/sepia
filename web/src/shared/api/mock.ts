@@ -3,11 +3,13 @@
 // воркер «умирает», ответ «теряется» и сверяется — чтобы экраны видели всё, чему учит курс.
 import { unzipSync } from 'fflate'
 import type {
-  Api, GpuStatus, NewRun, Pipeline, Quote, Run, RunDetail, RunEvent, Step, Upload,
+  Api, GpuStatus, Media, NewRun, Pipeline, Quote, Run, RunDetail, RunEvent, Step, Upload, Vary,
 } from '@contract'
 import upscale from '@pipelines/upscale/pipeline.json'
 import productScene from '@pipelines/product-scene/pipeline.json'
 import brandBanner from '@pipelines/brand-banner/pipeline.json'
+import upscaleVideo from '@pipelines/upscale-video/pipeline.json'
+import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
 
 /** Бюджет прогона по умолчанию, кредитов (1 кредит = 1 с карты): 5 минут, как в примере docs/ui.md. */
@@ -27,6 +29,8 @@ export interface MockOptions {
 }
 
 export interface MockApi extends Api {
+  /** Откуда взять оригинал по имени загруженного файла (на сервере это /files/uploads/:name). */
+  originalUrl(name: string): string
   /** Один шаг симуляции (примерно «одна секунда жизни»). */
   tick(): void
   /** Поток событий вверх/вниз: имитация обрыва связи. */
@@ -34,11 +38,13 @@ export interface MockApi extends Api {
   stop(): void
 }
 
-const pipelines = [upscale, productScene, brandBanner] as unknown as Pipeline[]
+// Апскейл идёт первым: он главный сценарий (docs/ui.md), остальные — как лежат в pipelines/.
+const pipelines = [upscale, upscaleVideo, productScene, brandBanner] as unknown as Pipeline[]
 
 // Что показывает страница «Пайплайны» в отметке проверки: одна на месте, одна не проверена, у одной нет модели.
 const CHECKS: Record<string, Pipeline['check']> = {
   upscale: { ok: true, missing: [], at: '2026-11-29T09:12:00Z' },
+  'upscale-video': { ok: true, missing: [], at: '2026-11-29T09:12:00Z' },
   'product-scene': null,
   'brand-banner': { ok: false, missing: ['loras/qwen/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors'], at: '2026-11-29T09:12:00Z' },
 }
@@ -62,7 +68,8 @@ function fnv(s: string): string {
 /** Хэш того, что человек разрешил: пайплайн, параметры, значения `each`. Поменялось что-то — хэш другой. */
 export function paramsHash(req: NewRun): string {
   const p = Object.keys(req.params).sort().map((k) => `${k}=${String(req.params[k])}`).join('&')
-  return fnv(`${req.pipelineId}|${p}|${(req.items ?? []).join(',')}`)
+  const v = req.vary ? `${req.vary.param}:${req.vary.values.join(',')}` : ''
+  return fnv(`${req.pipelineId}|${p}|${(req.items ?? []).join(',')}|${v}`)
 }
 
 /** Картинка-заглушка вместо настоящего результата: градиент от «зерна» + подпись. */
@@ -77,6 +84,36 @@ function placeholder(label: string): string {
 
 const IMAGE_RE = /\.(png|jpe?g|webp|bmp|gif)$/i
 const mimeOf = (n: string) => (/\.png$/i.test(n) ? 'image/png' : /\.webp$/i.test(n) ? 'image/webp' : /\.gif$/i.test(n) ? 'image/gif' : 'image/jpeg')
+const VIDEO_RE = /\.(mp4|mov|webm|mkv|m4v)$/i
+const MANIFEST = demoManifest as unknown as Record<string, Media>
+const demoMedia = (file: string): Media | null => MANIFEST[file] ?? null
+/** Секунды работы карты на шаг у демо-вариантов — разные, чтобы под картинками было что сравнивать. */
+const DEMO_GPU_SECONDS: Record<string, number> = {
+  '4x-UltraSharp': 9, '4x_NMKD-Siax_200k': 7, '4xLSDIR': 8, RealESRGAN_x4plus: 12, RealESRGAN_x2plus: 38,
+}
+/** Результат-картинка без настоящего файла (заглушка). */
+const placeholderMedia = (url: string, seconds: number): NonNullable<Step['result']> => ({ url, seconds, kind: 'image', width: 320, height: 400, bytes: null })
+
+/** Размеры и длина загруженного файла: читаем его же в браузере. В тестах (без document) честно null. */
+function probeMedia(url: string, kind: 'image' | 'video'): Promise<Pick<Media, 'width' | 'height' | 'seconds'>> {
+  const none = { width: null, height: null, seconds: null }
+  if (typeof document === 'undefined' || !url) return Promise.resolve(none)
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(none), 4000)
+    if (kind === 'image') {
+      const img = new Image()
+      img.onload = () => { clearTimeout(timer); resolve({ width: img.naturalWidth, height: img.naturalHeight, seconds: null }) }
+      img.onerror = () => { clearTimeout(timer); resolve(none) }
+      img.src = url
+    } else {
+      const v = document.createElement('video')
+      v.preload = 'metadata'
+      v.onloadedmetadata = () => { clearTimeout(timer); resolve({ width: v.videoWidth, height: v.videoHeight, seconds: Number.isFinite(v.duration) ? Math.round(v.duration * 100) / 100 : null }) }
+      v.onerror = () => { clearTimeout(timer); resolve(none) }
+      v.src = url
+    }
+  })
+}
 const blobUrl = (b: Blob) => (typeof URL.createObjectURL === 'function' ? URL.createObjectURL(b) : '')
 
 interface Rec {
@@ -98,6 +135,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   const subs = new Set<{ runId: string; lastId: number; cb: (e: RunEvent) => void; onState?: (s: 'open' | 'reconnecting') => void }>()
   // Прогоны, которые воркер не берёт: показывают «некому взять» и зависшую сверку всегда, а не по случаю.
   const parked = new Set<string>()
+  // Загруженные файлы по имени: на сервере их отдаёт /files/uploads/:name, здесь — адреса из браузера и демо-папки.
+  const uploads = new Map<string, Upload>()
   let eventId = 0
   let streamUp = true
   const iso = (t = now()) => new Date(t).toISOString()
@@ -128,11 +167,24 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   /** Копия прогона для клиента: `doneSteps` считается из шагов, чтобы список не ходил за каждым прогоном отдельно. */
   const view = (rec: Rec): Run => ({ ...structuredClone(rec.run), doneSteps: rec.steps.filter((s) => s.status === 'succeeded').length })
 
-  function stepsFor(runId: string, items: Array<string | number>, at: number): Step[] {
-    return items.map((item, i) => ({
-      runId, seq: i + 1, kind: 'generate', status: 'pending', idempotencyKey: `${runId}:${i + 1}`,
-      providerJobId: null, item, result: null, error: null, updatedAt: iso(at),
+  /** Шаги прогона. С `vary` их «файлы × значения»: seq = i × values.length + v + 1 (контракт, NewRun.vary). */
+  function stepsFor(runId: string, items: Array<string | number>, at: number, vary: Vary | null): Step[] {
+    const V = vary ? vary.values.length : 1
+    return Array.from({ length: items.length * V }, (_, k) => ({
+      runId, seq: k + 1, kind: 'generate' as const, status: 'pending' as const, idempotencyKey: `${runId}:${k + 1}`,
+      providerJobId: null, item: items[Math.floor(k / V)]!, variant: vary ? vary.values[k % V]! : null,
+      result: null, error: null, updatedAt: iso(at),
     }))
+  }
+
+  function varyOf(req: NewRun, p: Pipeline): Vary | null {
+    if (!req.vary) return null
+    const prm = p.params.find((x) => x.name === req.vary!.param)
+    if (!prm || !(prm.compare || prm.type === 'select' || prm.type === 'int' || prm.type === 'seed')) {
+      throw new ApiFail({ error: 'bad_params', message: `Параметр «${req.vary.param}» нельзя сравнивать.` })
+    }
+    if (req.vary.values.length < 1) throw new ApiFail({ error: 'bad_params', message: 'Для сравнения нужно хотя бы одно значение.' })
+    return req.vary
   }
 
   function itemsOf(req: NewRun, p: Pipeline): Array<string | number> {
@@ -147,8 +199,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     if (p.each && items.length > p.each.max) {
       throw new ApiFail({ error: 'bad_params', message: `Слишком много значений: у этого пайплайна не больше ${p.each.max}.` })
     }
-    const seconds = items.length * p.estSeconds
-    return { credits: seconds, seconds, steps: items.length, basis: 'manifest', samples: 0, paramsHash: paramsHash({ ...req, items }) }
+    const steps = items.length * (varyOf(req, p)?.values.length ?? 1)
+    const seconds = steps * p.estSeconds
+    return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash: paramsHash({ ...req, items }) }
   }
 
   function renumber() {
@@ -159,15 +212,15 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     for (const r of recs.values()) if (r.run.status !== 'queued') r.run.position = null
   }
 
-  function makeRec(pipelineId: string, params: Run['params'], items: Array<string | number>, createdAt: number, status: Run['status']): Rec {
+  function makeRec(pipelineId: string, params: Run['params'], items: Array<string | number>, createdAt: number, status: Run['status'], vary: Vary | null = null): Rec {
     const id = `run_${hex(8)}`
     const p = pipelineOf(pipelineId)
     const run: Run = {
-      id, pipelineId, status, params, items, steps: items.length, doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
+      id, pipelineId, status, params, items, vary, steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
       attempt: 0, cancelRequested: false, error: null, position: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
-    const rec: Rec = { run, steps: stepsFor(id, items, createdAt), events: [], progress: 0, ticksLeft: total, ticksTotal: total, chaosRolled: new Set(), unknownTicks: 0 }
+    const rec: Rec = { run, steps: stepsFor(id, items, createdAt, vary), events: [], progress: 0, ticksLeft: total, ticksTotal: total, chaosRolled: new Set(), unknownTicks: 0 }
     recs.set(id, rec)
     return rec
   }
@@ -183,7 +236,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r1, 'run.claimed', { worker: 'w1' }, t - 3 * min + 1000)
     r1.steps.slice(0, 6).forEach((s, i) => {
       s.status = 'succeeded'; s.providerJobId = `cf-${hex(6)}`
-      s.result = { url: placeholder(String(s.item)), seconds: 6 }
+      s.result = placeholderMedia(placeholder(String(s.item)), 6)
       r1.run.spentCredits += 6
       emit(r1, 'step.submitted', { seq: s.seq }, t - 3 * min + 2000 + i * 7000)
       emit(r1, 'step.succeeded', { seq: s.seq, seconds: 6 }, t - 3 * min + 8000 + i * 7000)
@@ -208,7 +261,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r4, 'run.claimed', { worker: 'w1' }, t - 55 * min + 1000)
     r4.steps.forEach((s, i) => {
       s.status = 'succeeded'; s.providerJobId = `cf-${hex(6)}`
-      s.result = { url: placeholder(`сид ${s.item}`), seconds: 47 + i * 3 }
+      s.result = placeholderMedia(placeholder(`сид ${s.item}`), 47 + i * 3)
       r4.run.spentCredits += s.result.seconds
       emit(r4, 'step.submitted', { seq: s.seq }, t - 54 * min + i * 55_000)
       if (i === 1) emit(r4, 'run.reclaimed', { from: 'w1', to: 'w2', reason: 'воркер умер, аренда истекла' }, t - 54 * min + i * 55_000 + 20_000)
@@ -225,7 +278,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r5, 'run.failed', { error: r5.run.error }, t - 90 * min + 3500)
     const r6 = makeRec('upscale', { model: '4xLSDIR.pth' }, ['a.png', 'b.png', 'c.png', 'd.png'], t - 130 * min, 'cancelled')
     r6.run.attempt = 1
-    r6.steps[0]!.status = 'succeeded'; r6.steps[0]!.result = { url: placeholder('a.png'), seconds: 6 }; r6.run.spentCredits = 6
+    r6.steps[0]!.status = 'succeeded'; r6.steps[0]!.result = placeholderMedia(placeholder('a.png'), 6); r6.run.spentCredits = 6
     r6.steps.slice(1).forEach((s) => { s.status = 'cancelled' })
     emit(r6, 'run.queued', {}, t - 130 * min)
     emit(r6, 'run.claimed', {}, t - 130 * min + 1000)
@@ -244,7 +297,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r8, 'run.queued', {}, t - 6 * min)
     emit(r8, 'run.claimed', { worker: 'w1' }, t - 6 * min + 1000)
     const a = r8.steps[0]!
-    a.status = 'succeeded'; a.providerJobId = `cf-${hex(6)}`; a.result = { url: placeholder('сид 21'), seconds: 49 }; r8.run.spentCredits = 49
+    a.status = 'succeeded'; a.providerJobId = `cf-${hex(6)}`; a.result = placeholderMedia(placeholder('сид 21'), 49); r8.run.spentCredits = 49
     emit(r8, 'step.submitted', { seq: 1 }, t - 6 * min + 2000)
     emit(r8, 'step.succeeded', { seq: 1, seconds: 49 }, t - 5 * min)
     emit(r8, 'run.reclaimed', { from: 'w1', to: 'w2', reason: 'воркер умер, аренда истекла' }, t - 4 * min)
@@ -261,9 +314,35 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       s.providerJobId = `cf-${hex(6)}`
       emit(r9, 'step.submitted', { seq: s.seq }, t - 24 * min + i * 8000)
       if (i === 2) { s.status = 'failed'; s.error = 'файл повреждён: не открывается как картинка'; emit(r9, 'step.failed', { seq: 3, error: s.error }, t - 24 * min + i * 8000 + 3000) }
-      else { s.status = 'succeeded'; s.result = { url: placeholder(String(s.item)), seconds: 6 }; r9.run.spentCredits += 6; emit(r9, 'step.succeeded', { seq: s.seq, seconds: 6 }, t - 24 * min + i * 8000 + 6000) }
+      else { s.status = 'succeeded'; s.result = placeholderMedia(placeholder(String(s.item)), 6); r9.run.spentCredits += 6; emit(r9, 'step.succeeded', { seq: s.seq, seconds: 6 }, t - 24 * min + i * 8000 + 6000) }
     })
     emit(r9, 'run.failed', { error: r9.run.error }, t - 23 * min)
+
+    // Готовые сравнения: картинки (2 файла × 4 модели) и видео (1 ролик × 2 модели) — материал для окна сравнения.
+    for (const n of ['fractal', 'chart']) {
+      const m = demoMedia(`${n}-orig.png`)!
+      uploads.set(`${n}.png`, { ...m, name: `${n}.png`, original: `${n}.png`, url: `/demo/${n}-orig.png`, bytes: m.bytes! })
+    }
+    const vm = demoMedia('clip-orig.mp4')!
+    uploads.set('clip.mp4', { ...vm, name: 'clip.mp4', original: 'clip.mp4', url: '/demo/clip-orig.mp4', bytes: vm.bytes! })
+    const finished = (pid: string, items: string[], vary: Vary, at: number) => {
+      const r = makeRec(pid, {}, items, at, 'succeeded', vary)
+      r.run.attempt = 1
+      emit(r, 'run.queued', {}, at)
+      emit(r, 'run.claimed', { worker: 'w1' }, at + 1000)
+      r.steps.forEach((st, i) => {
+        st.status = 'succeeded'; st.providerJobId = `cf-${hex(6)}`
+        const res = resultFor(r, st)
+        st.result = res
+        r.run.spentCredits += res.seconds
+        emit(r, 'step.submitted', { seq: st.seq }, at + 2000 + i * 12_000)
+        emit(r, 'step.succeeded', { seq: st.seq, seconds: res.seconds }, at + 10_000 + i * 12_000)
+      })
+      emit(r, 'run.succeeded', {}, at + 12_000 * r.steps.length)
+    }
+    const models = (pipelines.find((x) => x.id === 'upscale')!.params.find((x) => x.name === 'model')!.options ?? []).filter((m) => m !== 'RealESRGAN_x2plus.pth')
+    finished('upscale', ['fractal.png', 'chart.png'], { param: 'model', values: models }, t - 12 * min)
+    finished('upscale-video', ['clip.mp4'], { param: 'model', values: ['RealESRGAN_x2plus.pth', '4x-UltraSharp.pth'] }, t - 8 * min)
     renumber()
   }
 
@@ -290,6 +369,22 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     if (active) advance(active)
     renumber()
     flush()
+  }
+
+  /**
+   * Результат шага. Для апскейла по знакомым файлам (fractal, chart, clip) — настоящие демо-файлы из public/demo,
+   * разные у каждой модели; для остального — картинка-заглушка.
+   */
+  function resultFor(rec: Rec, step: Step): NonNullable<Step['result']> {
+    const p = pipelineOf(rec.run.pipelineId)
+    const model = String(step.variant ?? rec.run.params.model ?? '').replace(/\.pth$/, '')
+    const base = String(step.item).replace(/\.[a-z0-9]+$/i, '')
+    const ext = p.kind === 'video' ? 'mp4' : 'jpg'
+    const file = `${base}-${model}.${ext}`
+    const m = demoMedia(file)
+    if (m) return { ...m, url: `/demo/${file}`, seconds: DEMO_GPU_SECONDS[model] ?? p.estSeconds }
+    const label = typeof step.item === 'number' && p.each?.param === 'seed' ? `сид ${step.item}` : String(step.item)
+    return placeholderMedia(placeholder(step.variant != null ? `${label} · ${model}` : label), p.estSeconds)
   }
 
   function advance(rec: Rec) {
@@ -330,7 +425,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     rec.run.spentCredits += p.estSeconds / rec.ticksTotal
     if (rec.ticksLeft > 0) { emit(rec, 'step.progress', { seq: step.seq, progress: rec.progress }); return }
     step.status = 'succeeded'
-    step.result = { url: placeholder(typeof step.item === 'number' && p.each?.param === 'seed' ? `сид ${step.item}` : String(step.item)), seconds: p.estSeconds }
+    step.result = resultFor(rec, step)
     emit(rec, 'step.succeeded', { seq: step.seq, seconds: p.estSeconds })
     if (rec.steps.every((s) => s.status === 'succeeded')) {
       rec.run.status = 'succeeded'; emit(rec, 'run.succeeded')
@@ -364,6 +459,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   return {
     tick,
     setStreamUp,
+    originalUrl: (name) => uploads.get(name)?.url ?? placeholder(name),
     stop() { if (timer) clearInterval(timer); if (dropper) clearInterval(dropper) },
 
     async health() { return { ok: true as const, version: 'mock', db: 'up' as const } },
@@ -394,16 +490,23 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         }
         const out = Object.entries(entries).map(([path, bytes]): Upload => {
           const base = path.split('/').pop() ?? path
-          return { name: base, original: base, bytes: bytes.length, url: blobUrl(new Blob([bytes.slice().buffer], { type: mimeOf(base) })) }
+          const u: Upload = { name: base, original: base, bytes: bytes.length, url: blobUrl(new Blob([bytes.slice().buffer], { type: mimeOf(base) })), kind: 'image', width: null, height: null, seconds: null }
+          uploads.set(base, u)
+          return u
         })
         if (!out.length) throw new ApiFail({ error: 'bad_params', message: 'В архиве нет картинок.' })
         if (out.length > 500) throw new ApiFail({ error: 'bad_params', message: 'В архиве больше 500 файлов. Раздели его на части.' })
         return out
       }
-      if (!file.type.startsWith('image/') && !IMAGE_RE.test(name)) {
-        throw new ApiFail({ error: 'bad_params', message: 'Нужна картинка (png, jpg, webp) или zip с картинками.' })
+      const isVideo = file.type.startsWith('video/') || VIDEO_RE.test(name)
+      if (!isVideo && !file.type.startsWith('image/') && !IMAGE_RE.test(name)) {
+        throw new ApiFail({ error: 'bad_params', message: 'Нужна картинка (png, jpg, webp), видео (mp4, mov, webm) или zip с картинками.' })
       }
-      return [{ name, original: name, bytes: file.size, url: blobUrl(file) }]
+      const url = blobUrl(file)
+      const kind = isVideo ? 'video' : 'image'
+      const up: Upload = { name, original: name, bytes: file.size, url, kind, ...(await probeMedia(url, kind)) }
+      uploads.set(name, up)
+      return [up]
     },
 
     async quote(req) { return quoteOf(req) },
@@ -414,7 +517,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const items = itemsOf(req, p)
       const budget = req.budgetCredits ?? DEFAULT_BUDGET
       const over = q.credits > budget
-      const rec = makeRec(req.pipelineId, req.params, items, now(), over ? 'waiting_approval' : 'queued')
+      const rec = makeRec(req.pipelineId, req.params, items, now(), over ? 'waiting_approval' : 'queued', varyOf(req, p))
       rec.run.budgetCredits = budget
       emit(rec, 'run.queued')
       if (over) emit(rec, 'run.waiting_approval', { credits: q.credits, budget })

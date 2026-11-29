@@ -6,6 +6,7 @@ import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
 import { RunStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { runTitle } from '@/entities/run/lib/summary'
 import { isFinished, isPartial } from '@/entities/run/lib/status'
+import { screenStages } from '@/shared/api'
 import { StopButton } from '@/features/stop-run/ui/StopButton'
 import { ConnectionBar } from '@/widgets/run-view/ConnectionBar'
 import { EventLog } from '@/widgets/run-view/EventLog'
@@ -55,6 +56,9 @@ export function RunDetailPage() {
   const p = pipelineById(pipelines, run.pipelineId)
   const failedStep = detail.steps.find((s) => s.status === 'failed')
   const stopped = run.status === 'cancelled'
+  // «Сравнить» есть, когда у прогона по файлам готов хоть один результат: тогда есть что класть рядом с оригиналом.
+  const eachParam = p?.each ? p.params.find((x) => x.name === p.each!.param) : undefined
+  const canCompare = (eachParam?.type === 'image' || eachParam?.type === 'video') && detail.steps.some((s) => s.result)
 
   return (
     <div className="pb-24 md:pb-0">
@@ -72,6 +76,12 @@ export function RunDetailPage() {
         <div className="flex items-center gap-4">
           <span className="text-base"><RunStatusBadge status={run.status} /></span>
           {/* На узком экране «Стоп» уезжает вниз, под большой палец (см. плавающую панель ниже). */}
+          {canCompare && (
+            <Link to={`/runs/${run.id}/compare`} className="inline-flex min-h-9 items-center gap-2 rounded-md bg-accent px-3 py-1.5 font-medium text-accent-ink hover:brightness-110">
+              Сравнить
+              <span className="rounded border border-current px-1 py-px text-[10px] font-normal uppercase tracking-wide opacity-70">шаг {screenStages.compareRun}</span>
+            </Link>
+          )}
           <span className="hidden md:inline"><StopButton run={run} onDone={refetch} /></span>
         </div>
       </header>
