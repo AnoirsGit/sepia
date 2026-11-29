@@ -3,14 +3,21 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "engines": { "node": ">=24" },
-  "workspaces": ["server", "web"],
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "server",
+    "web"
+  ],
   "scripts": {
     "dev": "npm run dev -w server & npm run dev -w web & wait",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
     "test": "npm test -w server && npm test -w web",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
-    "check:pipelines": "npm run check:pipelines -w server"
+    "check:pipelines": "npm run check:pipelines -w server",
+    "build": "npm run build -w web",
+    "start": "ops/start.sh"
   }
 }
