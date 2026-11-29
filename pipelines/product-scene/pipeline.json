@@ -11,6 +11,7 @@
     { "name": "height", "type": "int", "label": "Высота", "node": "Output size", "input": "height", "default": 1280, "min": 512, "max": 1536 }
   ],
   "each": { "param": "seed", "max": 8 },
+  "output": { "node": "Save", "input": "filename_prefix" },
   "vramGb": 14,
   "estSeconds": 50,
   "models": [

@@ -15,7 +15,8 @@ export type RunStatus =
 /** Состояние одного шага. `unknown` — ответ провайдера потерян и сверка не помогла (этап 2). */
 export type StepStatus = 'pending' | 'submitting' | 'submitted' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'
 
-export type StepKind = 'quote' | 'approve' | 'generate' | 'collect'
+/** Слова курса. У нас работает `generate` (один на файл) и позже `assemble` — собрать результаты. */
+export type StepKind = 'plan' | 'quote' | 'approve' | 'generate' | 'assemble'
 
 /** Вид параметра пайплайна: от него зависит поле в форме и проверка. */
 export type ParamType = 'text' | 'image' | 'int' | 'seed' | 'select'
@@ -47,6 +48,8 @@ export interface Pipeline {
    * `image` — «в архиве двадцать картинок — двадцать шагов»; `seed` — «три сида — три генерации».
    */
   each?: { param: string; max: number }
+  /** В какую ноду провайдер подставляет префикс имени результата, чтобы потом найти файл шага. */
+  output: { node: string; input: string }
   vramGb: number // сколько памяти карты нужно — по замеру владельца
   estSeconds: number // оценка одной генерации, пока нет своей истории
   models: string[] // файлы моделей, без которых граф не запустится
@@ -61,7 +64,8 @@ export interface Quote {
   steps: number
   basis: 'manifest' | 'history' // из описания пайплайна или из своих прошлых прогонов
   samples: number // сколько прошлых прогонов в оценке
-  paramsHash: string // к нему привязано согласие (этап 5)
+  /** Хэш того, что будет запущено: пайплайн, параметры, файлы; с шага 5 — ещё граф и потолок цены. К нему привязано согласие. */
+  paramsHash: string
 }
 
 export interface Run {
@@ -71,6 +75,7 @@ export interface Run {
   params: Record<string, string | number>
   items: Array<string | number> // значения параметра `each`, по одному на шаг
   steps: number // сколько шагов в прогоне
+  doneSteps: number // сколько из них закончено — чтобы список очереди не запрашивал каждый прогон отдельно
   budgetCredits: number
   spentCredits: number
   attempt: number // сколько раз прогон брали в работу
@@ -88,7 +93,7 @@ export interface Step {
   status: StepStatus
   idempotencyKey: string // `<run_id>:<seq>` — один и тот же при любом повторе
   providerJobId: string | null
-  item: string | number | null // какое значение `each` обрабатывает этот шаг
+  item: string | number | null // `items[seq − 1]` прогона; отдельной колонки в базе нет
   result: { url: string; seconds: number } | null
   error: string | null
   updatedAt: string
@@ -103,13 +108,15 @@ export interface RunEvent {
     | 'run.claimed'
     | 'run.reclaimed' // прогон подобрал другой воркер после смерти прежнего
     | 'step.submitted'
-    | 'step.progress'
+    | 'step.progress' // в базу не пишется: идёт в поток напрямую, после обрыва не догоняется
     | 'step.succeeded'
     | 'step.failed'
     | 'step.unknown'
     | 'step.reconciled' // сверка нашла задачу у провайдера
     | 'run.waiting_approval'
     | 'run.approved'
+    | 'approval.granted' // согласие дано: одноразовое, со сроком (шаг 5)
+    | 'approval.used'
     | 'run.cancel_requested'
     | 'run.cancelled'
     | 'run.succeeded'
@@ -174,6 +181,14 @@ export interface Api {
   getRun(id: string): Promise<RunDetail>
   cancelRun(id: string): Promise<Run>
   approveRun(id: string, paramsHash: string): Promise<Run>
-  /** Поток событий; возвращает функцию «отписаться». `afterId` — с какого события продолжать. */
-  subscribe(runId: string, afterId: number, onEvent: (e: RunEvent) => void): () => void
+  /**
+   * Поток событий; возвращает функцию «отписаться». `afterId` — с какого события продолжать.
+   * `onState` сообщает, есть ли связь: по нему интерфейс рисует «связь потеряна, переподключаюсь».
+   */
+  subscribe(
+    runId: string,
+    afterId: number,
+    onEvent: (e: RunEvent) => void,
+    onState?: (state: 'open' | 'reconnecting') => void,
+  ): () => void
 }

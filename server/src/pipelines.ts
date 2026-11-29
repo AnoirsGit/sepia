@@ -26,6 +26,7 @@ const pipelineSchema = z.object({
   kind: z.enum(['image', 'video', 'tool']),
   params: z.array(paramSchema),
   each: z.object({ param: z.string(), max: z.number().int().positive() }).optional(),
+  output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
   vramGb: z.number(),
   estSeconds: z.number(),
   models: z.array(z.string()),
@@ -54,6 +55,9 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
     if (!node) errors.push(`параметр «${param.name}»: в графе нет ноды с заголовком «${param.node}»`)
     else if (!(param.input in node.inputs)) errors.push(`параметр «${param.name}»: у ноды «${param.node}» нет входа «${param.input}»`)
   }
+  const out = titles.get(p.output.node)
+  if (!out) errors.push(`output: в графе нет ноды с заголовком «${p.output.node}»`)
+  else if (!(p.output.input in out.inputs)) errors.push(`output: у ноды «${p.output.node}» нет входа «${p.output.input}»`)
   if (p.each && !p.params.some((x) => x.name === p.each!.param)) {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }
