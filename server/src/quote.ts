@@ -1,5 +1,6 @@
 // Оценка до запуска — вид нулевого шага: секунды берём из описания пайплайна (basis 'manifest').
 import { createHash } from 'node:crypto'
+import { validateSave } from './naming.ts'
 import type { NewRun, Pipeline, PipelineParam, Quote, Vary } from '../../shared/types.ts'
 
 /** JSON с отсортированными ключами: одинаковые параметры дают одинаковую строку, а значит и хэш. */
@@ -54,6 +55,7 @@ export function validateParams(p: Pipeline, req: NewRun): string[] {
   const known = new Set(p.params.map((x) => x.name))
   for (const key of Object.keys(params)) if (!known.has(key)) errors.push(`лишний параметр «${key}»`)
 
+  errors.push(...validateSave(req.save))
   const vary = req.vary
   if (vary) errors.push(...validateVary(p, vary))
 
@@ -77,7 +79,7 @@ export function makeQuote(p: Pipeline, req: NewRun): Quote {
   const steps = Math.max(1, req.items?.length ?? 0) * (req.vary?.values.length ?? 1)
   const seconds = p.estSeconds * steps
   const paramsHash = createHash('sha256')
-    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}) }))
+    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}) }))
     .digest('hex')
   return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash }
 }

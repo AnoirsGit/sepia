@@ -1,17 +1,20 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
 import { existsSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import Fastify from 'fastify'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
-import type { ApiError, NewRun } from '../../shared/types.ts'
+import type { ApiError, NewRun, OutputPlan } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog } from './pipelines.ts'
 import { sendFile } from './files.ts'
 import { gpuStatus } from './comfy.ts'
 import { ping } from './db.ts'
+import { planOutputs } from './naming.ts'
 import { makeQuote, validateParams } from './quote.ts'
-import { BadUpload, storeUpload } from './uploads.ts'
+import { BadUpload, readOriginal, storeUpload } from './uploads.ts'
 
 export const VERSION = '0.0.0'
 
@@ -27,7 +30,8 @@ function fail(reply: FastifyReply, status: number, error: string, message: strin
 }
 
 // Заглушки: адрес из контракта есть, настоящая работа — на этапе из таблицы контракта.
-const STUBS: Array<{ method: 'GET' | 'POST'; url: string; stage: number }> = [
+const STUBS: Array<{ method: 'GET' | 'POST'; url: string; stage: number; note?: string }> = [
+  { method: 'GET', url: '/results', stage: 1, note: ' (этап 1б)' }, // ApiError.stage — число, поэтому «1б» говорим словами
   { method: 'POST', url: '/runs', stage: 1 },
   { method: 'GET', url: '/runs', stage: 1 },
   { method: 'GET', url: '/runs/:id', stage: 1 },
@@ -35,6 +39,24 @@ const STUBS: Array<{ method: 'GET' | 'POST'; url: string; stage: number }> = [
   { method: 'POST', url: '/runs/:id/approve', stage: 5 },
   { method: 'GET', url: '/runs/:id/events', stage: 4 },
 ]
+
+/** Подпапки корня результатов до заданной глубины: `клиент`, `клиент/баннеры`. Скрытые пропускаем. */
+async function listDirs(root: string, depth: number, prefix = ''): Promise<string[]> {
+  let entries
+  try {
+    entries = await readdir(join(root, prefix), { withFileTypes: true })
+  } catch {
+    return [] // корня ещё нет — папок тоже
+  }
+  const out: string[] = []
+  for (const e of entries) {
+    if (!e.isDirectory() || e.name.startsWith('.')) continue
+    const rel = prefix ? `${prefix}/${e.name}` : e.name
+    out.push(rel)
+    if (depth > 1) out.push(...(await listDirs(root, depth - 1, rel)))
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'ru'))
+}
 
 export function buildApp(deps: Deps): FastifyInstance {
   const { config, catalog, pool } = deps
@@ -78,6 +100,33 @@ export function buildApp(deps: Deps): FastifyInstance {
     return fail(reply, 500, 'internal', 'Внутренняя ошибка сервера.')
   })
 
+  /** Корень результатов для показа: путь в домашней папке пишем через `~`. */
+  const shownRoot = () => {
+    const home = homedir()
+    return config.outputRoot === home || config.outputRoot.startsWith(home + sep) ? '~' + config.outputRoot.slice(home.length) : config.outputRoot
+  }
+
+  /** Общая проверка тела для /quote и /outputs/plan: пайплайн, params, items, vary, save. Ответ-ошибка уже отправлен, если вернулся null. */
+  function checkRun(body: NewRun, reply: FastifyReply) {
+    if (!body || typeof body !== 'object' || typeof body.pipelineId !== 'string') {
+      fail(reply, 400, 'bad_params', 'Нужно тело JSON с полем pipelineId.')
+      return null
+    }
+    const found = catalog.items.get(body.pipelineId)
+    if (!found) {
+      fail(reply, 404, 'not_found', `Нет пайплайна «${body.pipelineId}».`)
+      return null
+    }
+    const bad = (m: string) => { fail(reply, 400, 'bad_params', m); return null }
+    if (body.params !== undefined && (typeof body.params !== 'object' || body.params === null || Array.isArray(body.params))) return bad('params должен быть объектом.')
+    if (body.items !== undefined && !Array.isArray(body.items)) return bad('items должен быть списком.')
+    if (body.vary !== undefined && (typeof body.vary !== 'object' || body.vary === null || typeof body.vary.param !== 'string' || !Array.isArray(body.vary.values))) {
+      return bad('vary должен быть вида { param, values: [...] }.')
+    }
+    const errors = validateParams(found.pipeline, body)
+    return errors.length ? bad(errors.join('; ') + '.') : found
+  }
+
   // Все адреса контракта — в одном плагине, подключённом дважды: на корне и под /api (один порт, docs/contract.md).
   async function routes(r: FastifyInstance) {
     r.get('/health', async () => ({ ok: true as const, version: VERSION, db: pool && (await ping(pool)) ? 'up' : 'down' }))
@@ -109,39 +158,51 @@ export function buildApp(deps: Deps): FastifyInstance {
       }
     })
 
-    // Отдача файлов: имя только из безопасных символов, поэтому выйти из папки нельзя.
-    async function serve(req: FastifyRequest, reply: FastifyReply, folder: 'uploads' | 'outputs', name: string) {
-      const ok = /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) && !name.includes('..')
-      if (ok && (await sendFile(req, reply, join(config.dataDir, folder, name)))) return reply
+    // Отдача файлов: каждая часть пути — только из безопасных символов, поэтому выйти из папки нельзя.
+    // Результаты лежат во вложенных папках (`клиент/баннеры/cat.png`), загрузки — плоско.
+    async function serve(req: FastifyRequest, reply: FastifyReply, root: string, rel: string, safeChars: RegExp) {
+      const parts = rel.split('/')
+      const ok = parts.length > 0 && parts.every((p) => p !== '' && !p.startsWith('.') && safeChars.test(p))
+      const abs = resolve(root, ...parts)
+      if (ok && abs.startsWith(resolve(root) + sep) && (await sendFile(req, reply, abs))) return reply
       return fail(reply, 404, 'not_found', 'Файла нет.')
     }
-    r.get<{ Params: { name: string } }>('/files/uploads/:name', (req, reply) => serve(req, reply, 'uploads', req.params.name))
-    r.get<{ Params: { name: string } }>('/files/outputs/:name', (req, reply) => serve(req, reply, 'outputs', req.params.name))
+    r.get<{ Params: { name: string } }>('/files/uploads/:name', (req, reply) =>
+      serve(req, reply, join(config.dataDir, 'uploads'), req.params.name, /^[A-Za-z0-9._-]+$/))
+    r.get<{ Params: { '*': string } }>('/files/outputs/*', (req, reply) =>
+      serve(req, reply, config.outputRoot, req.params['*'], /^[^\\\u0000-\u001f\u007f]+$/u))
+
+    r.get('/outputs/dirs', async () => ({ root: shownRoot(), dirs: await listDirs(config.outputRoot, 3) }))
+
+    r.post<{ Body: NewRun }>('/outputs/plan', async (req, reply) => {
+      const found = checkRun(req.body, reply)
+      if (!found) return reply
+      const body = req.body
+      // Исходные имена загрузок — из записей рядом с файлами; заранее, чтобы сам расчёт остался чистым.
+      const originals = new Map<string, string>()
+      for (const it of body.items ?? []) if (typeof it === 'string') originals.set(it, (await readOriginal(config.dataDir, it)) ?? it)
+      const plan: OutputPlan = planOutputs({
+        pipeline: found.pipeline,
+        req: body,
+        originalOf: (n) => originals.get(n),
+        taken: (path) => existsSync(join(config.outputRoot, ...path.split('/'))),
+        now: new Date(),
+        root: shownRoot(),
+      })
+      return plan
+    })
 
     r.post<{ Body: NewRun }>('/quote', async (req, reply) => {
-      const body = req.body
-      if (!body || typeof body !== 'object' || typeof body.pipelineId !== 'string') {
-        return fail(reply, 400, 'bad_params', 'Нужно тело JSON с полем pipelineId.')
-      }
-      const found = catalog.items.get(body.pipelineId)
-      if (!found) return fail(reply, 404, 'not_found', `Нет пайплайна «${body.pipelineId}».`)
-      if (body.params !== undefined && (typeof body.params !== 'object' || body.params === null || Array.isArray(body.params))) {
-        return fail(reply, 400, 'bad_params', 'params должен быть объектом.')
-      }
-      if (body.items !== undefined && !Array.isArray(body.items)) return fail(reply, 400, 'bad_params', 'items должен быть списком.')
-      if (body.vary !== undefined && (typeof body.vary !== 'object' || body.vary === null || typeof body.vary.param !== 'string' || !Array.isArray(body.vary.values))) {
-        return fail(reply, 400, 'bad_params', 'vary должен быть вида { param, values: [...] }.')
-      }
-      const errors = validateParams(found.pipeline, body)
-      if (errors.length) return fail(reply, 400, 'bad_params', errors.join('; ') + '.')
-      return makeQuote(found.pipeline, body)
+      const found = checkRun(req.body, reply)
+      if (!found) return reply
+      return makeQuote(found.pipeline, req.body)
     })
 
     for (const stub of STUBS) {
       r.route({
         method: stub.method,
         url: stub.url,
-        handler: (_req, reply) => fail(reply, 501, 'not_implemented', `Этот адрес заработает на этапе ${stub.stage}.`, stub.stage),
+        handler: (_req, reply) => fail(reply, 501, 'not_implemented', `Этот адрес заработает на этапе ${stub.stage}${stub.note ?? ''}.`, stub.stage),
       })
     }
   }

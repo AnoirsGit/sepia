@@ -1,9 +1,15 @@
 // Настройки из окружения. Значения по умолчанию — для запуска на этой машине без .env.
 import { fileURLToPath } from 'node:url'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 // Корень репозитория: server/src/config.ts → на два уровня выше папки src.
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
+
+/** `~` или `~/папка` в начале — домашняя папка. */
+export function expandHome(p: string): string {
+  return p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p
+}
 
 export interface Config {
   port: number
@@ -13,18 +19,21 @@ export interface Config {
   comfyUrl: string
   dataDir: string
   pipelinesDir: string
+  outputRoot: string // куда кладём результаты; `~` в начале раскрыт
   webDist: string // собранный интерфейс; если index.html там нет — сервер отдаёт только API
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const host = env.HOST ?? '127.0.0.1' // только локально и тейлнет: в контракте нет ключей доступа
+  const dataDir = env.DATA_DIR ?? join(repoRoot, 'data')
   return {
     port: Number(env.PORT ?? 8801),
     host,
     hosts: host.split(',').map((h) => h.trim()).filter(Boolean),
     databaseUrl: env.DATABASE_URL ?? 'postgres://sepia:sepia@127.0.0.1:55432/sepia',
     comfyUrl: env.COMFY_URL ?? 'http://127.0.0.1:8188',
-    dataDir: env.DATA_DIR ?? join(repoRoot, 'data'),
+    dataDir,
+    outputRoot: expandHome(env.OUTPUT_ROOT ?? join(dataDir, 'outputs')),
     pipelinesDir: env.PIPELINES_DIR ?? join(repoRoot, 'pipelines'),
     webDist: env.WEB_DIST ?? join(repoRoot, 'web', 'dist'),
   }

@@ -2,7 +2,7 @@
 // Видео не помещаем в память целиком: оно течёт из запроса прямо в файл.
 import { randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Transform } from 'node:stream'
 import type { Readable } from 'node:stream'
@@ -44,6 +44,22 @@ function safeEntry(name: string): boolean {
 
 /** Имя на диске: случайное, расширение из белого списка. Из имени человека на диск не попадает ничего. */
 const storedName = (ext: string) => `${randomUUID()}.${ext}`
+
+/** Рядом с загрузкой кладём её запись: по ней имя у нас превращается обратно в исходное (для имён результатов).
+ * Лежит в отдельной папке, чтобы не мешать самим файлам. Без базы: она нужна только прогонам. */
+async function writeSidecar(dataDir: string, u: Upload): Promise<void> {
+  const dir = join(dataDir, 'uploads-meta')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, `${u.name}.json`), JSON.stringify(u))
+}
+
+export async function readOriginal(dataDir: string, name: string): Promise<string | undefined> {
+  try {
+    return (JSON.parse(await readFile(join(dataDir, 'uploads-meta', `${name}.json`), 'utf8')) as Upload).original
+  } catch {
+    return undefined // нет записи — берём имя на диске
+  }
+}
 
 async function saveImage(dir: string, original: string, bytes: Uint8Array): Promise<Upload> {
   const name = storedName(extOf(original))
@@ -94,7 +110,7 @@ async function readLimited(source: Readable, limit: number): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-export async function storeUpload(dataDir: string, originalName: string, source: Readable): Promise<Upload[]> {
+async function storeUploadFiles(dataDir: string, originalName: string, source: Readable): Promise<Upload[]> {
   const dir = join(dataDir, 'uploads')
   await mkdir(dir, { recursive: true })
   const original = cleanOriginal(originalName)
@@ -122,4 +138,10 @@ export async function storeUpload(dataDir: string, originalName: string, source:
   const out: Upload[] = []
   for (const entry of names) out.push(await saveImage(dir, cleanOriginal(entry), entries[entry]!)) // имя записи — только как подпись
   return out
+}
+
+export async function storeUpload(dataDir: string, originalName: string, source: Readable): Promise<Upload[]> {
+  const uploads = await storeUploadFiles(dataDir, originalName, source)
+  for (const u of uploads) await writeSidecar(dataDir, u)
+  return uploads
 }
