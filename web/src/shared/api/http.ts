@@ -1,6 +1,5 @@
-import type { Api, ApiError, NewRun, RunEvent } from '@contract'
+import type { Api, ApiError, NewRun, RunEvent, Upload } from '@contract'
 import { ApiFail } from './errors'
-import { useConnection } from './connection'
 
 const BASE = '/api'
 
@@ -36,7 +35,7 @@ const json = (body: unknown): RequestInit => ({
 // Все типы событий: именованные SSE-события не попадают в onmessage, их нужно слушать по имени.
 const EVENT_TYPES: RunEvent['type'][] = [
   'run.queued', 'run.claimed', 'run.reclaimed', 'step.submitted', 'step.progress', 'step.succeeded',
-  'step.failed', 'step.unknown', 'step.reconciled', 'run.waiting_approval', 'run.approved',
+  'step.failed', 'step.unknown', 'step.reconciled', 'run.waiting_approval', 'run.approved', 'approval.granted', 'approval.used',
   'run.cancel_requested', 'run.cancelled', 'run.succeeded', 'run.failed',
 ]
 
@@ -47,12 +46,14 @@ export function createHttpApi(): Api {
     listPipelines: () => call('/pipelines'),
     getPipeline: (id) => call(`/pipelines/${encodeURIComponent(id)}`),
     async upload(file, name) {
-      // Формат тела в контракте не описан — берём обычную форму с полем `file` (см. отчёт).
-      const form = new FormData()
-      form.append('file', file, name)
-      const list = await call<Array<{ url: string }>>('/uploads', { method: 'POST', body: form })
+      // Сервер берёт сырое тело файла, а настоящее имя — в ?name= (не FormData).
+      const list = await call<Upload[]>(`/uploads?name=${encodeURIComponent(name)}`, {
+        method: 'POST',
+        headers: { 'content-type': file.type || 'application/octet-stream' },
+        body: file,
+      })
       // Сервер отдаёт адрес вида /files/uploads/x.png; из браузера он живёт под /api.
-      return list.map((u) => ({ ...u, url: u.url.startsWith('/') ? BASE + u.url : u.url })) as Awaited<ReturnType<Api['upload']>>
+      return list.map((u) => ({ ...u, url: u.url.startsWith('/') ? BASE + u.url : u.url }))
     },
     quote: (req: NewRun) => call('/quote', json(req)),
     createRun: (req) => call('/runs', json(req)),
@@ -60,7 +61,7 @@ export function createHttpApi(): Api {
     getRun: (id) => call(`/runs/${encodeURIComponent(id)}`),
     cancelRun: (id) => call(`/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
     approveRun: (id, paramsHash) => call(`/runs/${encodeURIComponent(id)}/approve`, json({ paramsHash })),
-    subscribe(runId, afterId, onEvent) {
+    subscribe(runId, afterId, onEvent, onState) {
       // Браузер сам переподключается и шлёт Last-Event-ID; на самый первый раз номер идёт в адресе.
       const es = new EventSource(`${BASE}/runs/${encodeURIComponent(runId)}/events?afterId=${afterId}`)
       const handle = (m: MessageEvent) => {
@@ -70,14 +71,12 @@ export function createHttpApi(): Api {
           /* битое событие пропускаем: следующий перезапрос списка всё выправит */
         }
       }
-      es.onopen = () => useConnection.getState().set('open')
-      es.onerror = () => useConnection.getState().set('lost')
+      es.onopen = () => onState?.('open')
+      // EventSource сам переподключается и шлёт Last-Event-ID: нам остаётся сказать об этом словами.
+      es.onerror = () => onState?.('reconnecting')
       es.onmessage = handle
       for (const t of EVENT_TYPES) es.addEventListener(t, handle as EventListener)
-      return () => {
-        es.close()
-        useConnection.getState().set('idle')
-      }
+      return () => es.close()
     },
   }
 }

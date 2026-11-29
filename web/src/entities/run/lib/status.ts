@@ -34,7 +34,11 @@ export const STEP_TONE: Record<StepStatus, Tone> = {
 
 /** Простыми словами, что значит `unknown` и что система делает сама (правило 2 контракта). */
 export const UNKNOWN_EXPLAIN =
-  'Ответ потерялся. Проверяю, приняла ли карта задачу. Заново не отправляю: сначала сверка.'
+  'Ответ потерялся. Проверяю, приняла ли карта задачу. Заново не отправляю: сначала сверка. Не нашла — посмотри вручную в очереди ComfyUI: задача могла пройти; решай, повторять ли шаг.'
+
+/** Упал, но часть шагов готова: «готово частично», а не просто «упало». */
+export const isPartial = (r: { status: RunStatus; doneSteps: number; steps: number }) =>
+  r.status === 'failed' && r.doneSteps > 0 && r.doneSteps < r.steps
 
 export const isFinished = (s: RunStatus) => s === 'succeeded' || s === 'failed' || s === 'cancelled'
 export const isActive = (s: RunStatus) => s === 'running' || s === 'cancelling'

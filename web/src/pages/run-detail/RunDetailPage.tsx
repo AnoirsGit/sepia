@@ -4,8 +4,8 @@ import type { RunDetail } from '@contract'
 import { api, errorText } from '@/shared/api'
 import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
 import { RunStatusBadge } from '@/entities/run/ui/RunStatusBadge'
-import { runPercent, runTitle } from '@/entities/run/lib/summary'
-import { isFinished } from '@/entities/run/lib/status'
+import { runTitle } from '@/entities/run/lib/summary'
+import { isFinished, isPartial } from '@/entities/run/lib/status'
 import { StopButton } from '@/features/stop-run/ui/StopButton'
 import { ConnectionBar } from '@/widgets/run-view/ConnectionBar'
 import { EventLog } from '@/widgets/run-view/EventLog'
@@ -20,6 +20,8 @@ export function RunDetailPage() {
   const [error, setError] = useState<string | null>(null)
   const pipelines = usePipelines((s) => s.pipelines)
   const load = usePipelines((s) => s.load)
+  const [reconnecting, setReconnecting] = useState(false)
+  const [live, setLive] = useState<{ seq: number; progress: number } | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => { void load() }, [load])
 
@@ -36,10 +38,12 @@ export function RunDetailPage() {
       if (dead) return
       setDetail(d)
       const last = d.events.at(-1)?.id ?? 0
-      off = api.subscribe(id, last, () => {
+      off = api.subscribe(id, last, (e) => {
+        // Прогресс шага приходит только живьём — держим его отдельно; остальное означает «перечитай прогон».
+        if (e.type === 'step.progress') { setLive({ seq: Number(e.payload.seq), progress: Number(e.payload.progress) || 0 }); return }
         clearTimeout(timer.current)
         timer.current = setTimeout(() => void refetch(), 150)
-      })
+      }, (st) => setReconnecting(st === 'reconnecting'))
     }, (e) => !dead && setError(errorText(e)))
     return () => { dead = true; off?.(); clearTimeout(timer.current) }
   }, [id, refetch])
@@ -55,14 +59,14 @@ export function RunDetailPage() {
   return (
     <div className="pb-24 md:pb-0">
       <p className="mb-2"><Link to="/" className="text-mute hover:text-ink">← Очередь</Link></p>
-      <ConnectionBar />
+      <ConnectionBar reconnecting={reconnecting} />
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold">{runTitle(run, p)}</h1>
           <p className="mt-1 text-mute">
             поставлен <span className="num">{formatClock(run.createdAt)}</span> · попытка <span className="num">{run.attempt}</span> · потрачено{' '}
             <span className="num">{formatDuration(run.spentCredits)}</span> из <span className="num">{formatDuration(run.budgetCredits)}</span>
-            {run.status === 'running' && <> · готово <span className="num">{runPercent(detail)}%</span></>}
+            {run.status === 'running' && <></>}
           </p>
         </div>
         <div className="flex items-center gap-4">
@@ -73,13 +77,14 @@ export function RunDetailPage() {
       </header>
 
       {run.status === 'waiting_approval' && <div className="mt-3"><Notice>Цена выше лимита, прогон ждёт согласия. Согласие дают при постановке: оно привязано к параметрам.</Notice></div>}
+      {isPartial(run) && <div className="mt-3"><Notice><span className="font-medium text-st-cancelling">Готово частично:</span> <span className="num">{run.doneSteps} из {run.steps}</span>. Упавшие шаги стоят первыми в списке; готовые остались и заново не пойдут.</Notice></div>}
       {run.status === 'failed' && <div className="mt-3"><Notice tone="error">Прогон упал: {run.error ?? failedStep?.error ?? 'причина не записана'}. Готовые шаги остались, заново они не пойдут.</Notice></div>}
       {stopped && <div className="mt-3"><Notice>Остановлено. Карта всё равно отработала <span className="num">{formatDuration(run.spentCredits)}</span> — это время списано.</Notice></div>}
       {run.status === 'cancelling' && <div className="mt-3"><Notice>Останавливаю: гашу задачу у карты, а не только перестаю ставить новые шаги.</Notice></div>}
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
 
       <SectionTitle>Шаги</SectionTitle>
-      <StepsTable detail={detail} />
+      <StepsTable detail={detail} live={live} />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_22rem]">
         <div>

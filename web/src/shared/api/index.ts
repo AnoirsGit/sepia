@@ -5,7 +5,7 @@ import { createHttpApi } from './http'
 
 export { apiMode, isDemo, stageInfo, stages, screenStages } from './stages'
 export { ApiFail, errorText } from './errors'
-export { useConnection } from './connection'
+// Бюджет по умолчанию, 300 кредитов (5 мин карты). Настоящее значение придёт с сервера настройкой на шаге 5.
 export { DEFAULT_BUDGET } from './mock'
 
 // В браузере подделка идёт сама: шаг раз в секунду и редкий обрыв потока — чтобы экран было на что смотреть.
@@ -31,5 +31,5 @@ export const api: Api = {
   getRun: (id) => pick('getRun').getRun(id),
   cancelRun: (id) => pick('cancelRun').cancelRun(id),
   approveRun: (id, h) => pick('approveRun').approveRun(id, h),
-  subscribe: (id, after, cb) => pick('subscribe').subscribe(id, after, cb),
+  subscribe: (id, after, cb, st) => pick('subscribe').subscribe(id, after, cb, st),
 }
