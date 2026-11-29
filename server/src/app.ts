@@ -54,7 +54,10 @@ export function buildApp(deps: Deps): FastifyInstance {
 
   app.get('/gpu', async () => gpuStatus(config.comfyUrl))
 
-  app.get('/pipelines', async () => [...catalog.items.values()].map((x) => x.pipeline))
+  // Быстрые сверху: первым идёт то, что запускают чаще и что дешевле по времени карты (апскейл).
+  app.get('/pipelines', async () =>
+    [...catalog.items.values()].map((x) => x.pipeline).sort((p, q) => p.estSeconds - q.estSeconds || p.id.localeCompare(q.id)),
+  )
 
   app.get<{ Params: { id: string } }>('/pipelines/:id', async (req, reply) => {
     const found = catalog.items.get(req.params.id)
