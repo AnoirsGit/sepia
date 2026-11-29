@@ -1,0 +1,179 @@
+// Общие типы сервера и фронта — единственное место, где описан контракт данных.
+// Только типы: файл стирается при запуске (Node 24 запускает .ts как есть), кода здесь нет.
+// Слова и статусы — те же, что в уроках курса agent-execution и в db/schema.sql.
+
+/** Состояние прогона. Переходы — docs/architecture.md, «Состояния прогона». */
+export type RunStatus =
+  | 'queued' // ждёт воркера
+  | 'running' // воркер держит аренду и ведёт шаги
+  | 'waiting_approval' // цена выше бюджета — ждёт «да» человека (этап 5)
+  | 'cancelling' // нажат «Стоп», воркер ещё гасит задачу у провайдера (этап 4)
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+
+/** Состояние одного шага. `unknown` — ответ провайдера потерян и сверка не помогла (этап 2). */
+export type StepStatus = 'pending' | 'submitting' | 'submitted' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'
+
+export type StepKind = 'quote' | 'approve' | 'generate' | 'collect'
+
+/** Вид параметра пайплайна: от него зависит поле в форме и проверка. */
+export type ParamType = 'text' | 'image' | 'int' | 'seed' | 'select'
+
+/** Один параметр пайплайна: куда в графе ComfyUI подставить значение. */
+export interface PipelineParam {
+  name: string // имя в API и в форме: prompt, image, seed
+  type: ParamType
+  label: string // подпись поля по-русски
+  node: string // заголовок ноды в графе (`_meta.title`), не её номер: номера меняются при правке графа
+  input: string // имя входа этой ноды
+  required?: boolean
+  default?: string | number
+  min?: number
+  max?: number
+  options?: string[] // для select
+  hint?: string
+}
+
+/** Пайплайн — граф ComfyUI в API-формате плюс описание того, что в нём можно менять. */
+export interface Pipeline {
+  id: string // имя папки в pipelines/
+  title: string
+  description: string
+  kind: 'image' | 'video' | 'tool'
+  params: PipelineParam[]
+  /**
+   * По значениям какого параметра прогон делится на шаги: по одному шагу на значение.
+   * `image` — «в архиве двадцать картинок — двадцать шагов»; `seed` — «три сида — три генерации».
+   */
+  each?: { param: string; max: number }
+  vramGb: number // сколько памяти карты нужно — по замеру владельца
+  estSeconds: number // оценка одной генерации, пока нет своей истории
+  models: string[] // файлы моделей, без которых граф не запустится
+  /** Проверка «ноды и модели на месте»; null — ещё не проверяли (ComfyUI был выключен). */
+  check?: { ok: boolean; missing: string[]; at: string } | null
+}
+
+/** Оценка до запуска. 1 кредит = 1 секунда работы видеокарты. */
+export interface Quote {
+  credits: number
+  seconds: number
+  steps: number
+  basis: 'manifest' | 'history' // из описания пайплайна или из своих прошлых прогонов
+  samples: number // сколько прошлых прогонов в оценке
+  paramsHash: string // к нему привязано согласие (этап 5)
+}
+
+export interface Run {
+  id: string
+  pipelineId: string
+  status: RunStatus
+  params: Record<string, string | number>
+  items: Array<string | number> // значения параметра `each`, по одному на шаг
+  steps: number // сколько шагов в прогоне
+  budgetCredits: number
+  spentCredits: number
+  attempt: number // сколько раз прогон брали в работу
+  cancelRequested: boolean
+  error: string | null
+  position: number | null // место в очереди, пока queued
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Step {
+  runId: string
+  seq: number
+  kind: StepKind
+  status: StepStatus
+  idempotencyKey: string // `<run_id>:<seq>` — один и тот же при любом повторе
+  providerJobId: string | null
+  item: string | number | null // какое значение `each` обрабатывает этот шаг
+  result: { url: string; seconds: number } | null
+  error: string | null
+  updatedAt: string
+}
+
+/** Событие прогона. `id` растёт: по нему поток продолжается после обрыва (Last-Event-ID). */
+export interface RunEvent {
+  id: number
+  runId: string
+  type:
+    | 'run.queued'
+    | 'run.claimed'
+    | 'run.reclaimed' // прогон подобрал другой воркер после смерти прежнего
+    | 'step.submitted'
+    | 'step.progress'
+    | 'step.succeeded'
+    | 'step.failed'
+    | 'step.unknown'
+    | 'step.reconciled' // сверка нашла задачу у провайдера
+    | 'run.waiting_approval'
+    | 'run.approved'
+    | 'run.cancel_requested'
+    | 'run.cancelled'
+    | 'run.succeeded'
+    | 'run.failed'
+  payload: Record<string, unknown>
+  createdAt: string
+}
+
+export interface RunDetail {
+  run: Run
+  steps: Step[]
+  events: RunEvent[]
+}
+
+/** Что с картой и с ComfyUI прямо сейчас. */
+export interface GpuStatus {
+  comfy: 'up' | 'down'
+  device: string | null
+  vramTotalMb: number | null
+  vramFreeMb: number | null
+  queueRunning: number // сколько задач ComfyUI выполняет
+  queuePending: number // сколько ждёт в его собственной очереди (в т.ч. чужих, не наших)
+}
+
+export interface NewRun {
+  pipelineId: string
+  params: Record<string, string | number> // общие для всех шагов
+  /** Значения параметра `each`: имена загруженных файлов или сиды. Сколько значений — столько шагов. */
+  items?: Array<string | number>
+  budgetCredits?: number
+}
+
+/** Загруженный файл. Архив с картинками сервер распаковывает и отдаёт по записи на каждую. */
+export interface Upload {
+  name: string // имя, под которым файл лежит у нас; его и передают в `items` или в параметр-картинку
+  original: string // как файл назывался у человека
+  bytes: number
+  url: string // откуда фронт берёт превью
+}
+
+/** Ошибка API: одно тело на все отказы. */
+export interface ApiError {
+  error: string // короткий код: not_found, bad_params, not_implemented
+  message: string // по-русски, для человека
+  stage?: number // для not_implemented: на каком этапе docs/roadmap.md это появится
+}
+
+/**
+ * Весь API одной строкой на метод. Фронт ходит только через этот интерфейс:
+ * сегодня за ним подделка (web/src/shared/api/mock.ts), по мере этапов — настоящий сервер.
+ */
+export interface Api {
+  health(): Promise<{ ok: true; version: string; db: 'up' | 'down' }>
+  gpu(): Promise<GpuStatus>
+  listPipelines(): Promise<Pipeline[]>
+  getPipeline(id: string): Promise<Pipeline>
+  /** Одна картинка или zip с картинками. */
+  upload(file: Blob, name: string): Promise<Upload[]>
+  quote(req: NewRun): Promise<Quote>
+  createRun(req: NewRun): Promise<Run>
+  listRuns(): Promise<Run[]>
+  getRun(id: string): Promise<RunDetail>
+  cancelRun(id: string): Promise<Run>
+  approveRun(id: string, paramsHash: string): Promise<Run>
+  /** Поток событий; возвращает функцию «отписаться». `afterId` — с какого события продолжать. */
+  subscribe(runId: string, afterId: number, onEvent: (e: RunEvent) => void): () => void
+}

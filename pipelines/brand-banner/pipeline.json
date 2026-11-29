@@ -1,0 +1,24 @@
+{
+  "id": "brand-banner",
+  "title": "Баннер бренда",
+  "description": "От одного до трёх товаров в одной сцене, сверху оставлен воздух под заголовок. Qwen-Image-Edit 2511, 4 шага.",
+  "kind": "image",
+  "params": [
+    { "name": "image1", "type": "image", "label": "Товар 1", "node": "Packshot 1", "input": "image", "required": true },
+    { "name": "image2", "type": "image", "label": "Товар 2", "node": "Packshot 2", "input": "image" },
+    { "name": "image3", "type": "image", "label": "Товар 3", "node": "Packshot 3", "input": "image" },
+    { "name": "prompt", "type": "text", "label": "Сцена", "node": "Positive (scene prompt)", "input": "prompt", "required": true, "hint": "Что вокруг товаров и где оставить место под текст" },
+    { "name": "seed", "type": "seed", "label": "Сид", "node": "KSampler", "input": "seed", "default": 42 },
+    { "name": "width", "type": "int", "label": "Ширина", "node": "Output size", "input": "width", "default": 1024, "min": 512, "max": 1536 },
+    { "name": "height", "type": "int", "label": "Высота", "node": "Output size", "input": "height", "default": 1280, "min": 512, "max": 1536 }
+  ],
+  "each": { "param": "seed", "max": 8 },
+  "vramGb": 14,
+  "estSeconds": 60,
+  "models": [
+    "unet/qwen-image-edit-2511-Q5_K_M.gguf",
+    "loras/qwen/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+    "text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "vae/qwen_image_vae.safetensors"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "upscale",
+  "title": "Апскейл",
+  "description": "Увеличить картинку в четыре раза моделью-апскейлером. Дал архив — увеличит каждую картинку в нём.",
+  "kind": "image",
+  "params": [
+    { "name": "image", "type": "image", "label": "Картинки", "node": "Input image", "input": "image", "required": true, "hint": "Одна картинка или zip с картинками" },
+    { "name": "model", "type": "select", "label": "Модель", "node": "Upscale model", "input": "model_name", "default": "4x-UltraSharp.pth", "options": ["4x-UltraSharp.pth", "4x_NMKD-Siax_200k.pth", "4xLSDIR.pth", "RealESRGAN_x4plus.pth"], "hint": "UltraSharp — резкость и детали; Siax — мягче, меньше шума" }
+  ],
+  "each": { "param": "image", "max": 500 },
+  "vramGb": 4,
+  "estSeconds": 6,
+  "models": ["upscale_models/4x-UltraSharp.pth"]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "product-scene",
+  "title": "Товар в сцене",
+  "description": "Одно фото товара на белом фоне → тот же товар в сцене: шёлк, вода, мрамор. Qwen-Image-Edit 2511, 4 шага.",
+  "kind": "image",
+  "params": [
+    { "name": "image", "type": "image", "label": "Фото товара", "node": "Packshot 1", "input": "image", "required": true, "hint": "PNG или JPG, товар целиком в кадре" },
+    { "name": "prompt", "type": "text", "label": "Сцена", "node": "Positive (scene prompt)", "input": "prompt", "required": true, "hint": "Что вокруг товара, свет, материал. Сам товар не описывать" },
+    { "name": "seed", "type": "seed", "label": "Сид", "node": "KSampler", "input": "seed", "default": 42 },
+    { "name": "width", "type": "int", "label": "Ширина", "node": "Output size", "input": "width", "default": 1024, "min": 512, "max": 1536 },
+    { "name": "height", "type": "int", "label": "Высота", "node": "Output size", "input": "height", "default": 1280, "min": 512, "max": 1536 }
+  ],
+  "each": { "param": "seed", "max": 8 },
+  "vramGb": 14,
+  "estSeconds": 50,
+  "models": [
+    "unet/qwen-image-edit-2511-Q5_K_M.gguf",
+    "loras/qwen/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+    "text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "vae/qwen_image_vae.safetensors"
+  ]
+}
