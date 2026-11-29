@@ -19,6 +19,10 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   upload: { live: true, stage: 0 },
   // Оценка работает с шага 0 по `estSeconds` из описания; «по своей истории» придёт на шаге 5.
   quote: { live: true, stage: 0 },
+  // Папки и имена результатов сервер считает уже сейчас; сравнение по файлу появится вместе с настоящими результатами (1б).
+  listOutputDirs: { live: true, stage: 0 },
+  planOutputs: { live: true, stage: 0 },
+  resultsFor: { live: false, stage: '1б' },
   createRun: { live: false, stage: 1 },
   listRuns: { live: false, stage: 1 },
   getRun: { live: false, stage: 1 },

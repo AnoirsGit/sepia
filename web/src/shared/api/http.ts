@@ -56,6 +56,9 @@ export function createHttpApi(): Api {
       return list.map((u) => ({ ...u, url: u.url.startsWith('/') ? BASE + u.url : u.url }))
     },
     quote: (req: NewRun) => call('/quote', json(req)),
+    listOutputDirs: () => call('/outputs/dirs'),
+    planOutputs: (req) => call('/outputs/plan', json(req)),
+    resultsFor: (item) => call(`/results?item=${encodeURIComponent(item)}`),
     createRun: (req) => call('/runs', json(req)),
     listRuns: () => call('/runs'),
     getRun: (id) => call(`/runs/${encodeURIComponent(id)}`),

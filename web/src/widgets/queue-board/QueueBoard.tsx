@@ -7,7 +7,8 @@ import { runTitle } from '@/entities/run/lib/summary'
 import { isActive, isFinished, isPartial } from '@/entities/run/lib/status'
 import { StopButton } from '@/features/stop-run/ui/StopButton'
 import { Notice, Panel, SectionTitle } from '@/shared/ui/Panel'
-import { countWord, formatClock, formatDuration, isSameLocalDay, secondsBetween } from '@/shared/lib/format'
+import { resultWord } from '@/shared/lib/units'
+import { formatClock, formatDuration, isSameLocalDay, secondsBetween } from '@/shared/lib/format'
 
 export function QueueBoard() {
   const { runs, loaded, error, refresh } = useRuns()
@@ -72,7 +73,7 @@ export function QueueBoard() {
                   <span className="font-medium">{runTitle(r, pl(r.pipelineId))}</span>
                   <span className="num text-mute">{formatClock(r.updatedAt)}</span>
                   <span className="ml-auto text-mute">
-                    {r.status === 'succeeded' && <><span className="num">{formatDuration(r.spentCredits)}</span> · {countWord(pics, 'картинка', 'картинки', 'картинок')}</>}
+                    {r.status === 'succeeded' && <><span className="num">{formatDuration(r.spentCredits)}</span> · {resultWord(pl(r.pipelineId)?.kind, pics)}</>}
                     {isPartial(r) && <span className="text-st-cancelling">готово частично: <span className="num">{r.doneSteps} из {r.steps}</span> · </span>}
                     {r.status === 'failed' && <>упало: {r.error ?? 'причина не записана'}</>}
                     {r.status === 'cancelled' && <>списано <span className="num">{formatDuration(r.spentCredits)}</span></>}

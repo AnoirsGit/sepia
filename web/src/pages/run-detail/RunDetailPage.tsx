@@ -100,6 +100,13 @@ export function RunDetailPage() {
         <div>
           <SectionTitle>Результаты</SectionTitle>
           <ResultsGrid steps={detail.steps} />
+          {canCompare && (
+            <ul className="mt-3 flex flex-col gap-1 text-[13px]" aria-label="Все результаты файла">
+              {[...new Set(detail.steps.filter((s) => s.result && s.item != null).map((s) => String(s.item)))].map((n) => (
+                <li key={n}><Link to={`/compare/file/${encodeURIComponent(n)}`} className="text-accent underline-offset-2 hover:underline">все результаты этого файла: {n}</Link></li>
+              ))}
+            </ul>
+          )}
         </div>
         <div>
           <SectionTitle>События</SectionTitle>

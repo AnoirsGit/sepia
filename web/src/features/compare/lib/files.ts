@@ -1,4 +1,5 @@
-import type { Media, Pipeline, RunDetail, Step } from '@contract'
+import type { Media, Pipeline, Run, RunDetail, Step } from '@contract'
+import { formatShortDate } from '@/shared/lib/format'
 
 /** Одна сторона сравнения: оригинал или вариант результата. */
 export interface Candidate {
@@ -62,3 +63,28 @@ export const findCandidate = (file: CompareFile, id: string): Candidate => file.
 
 /** Только варианты, без оригинала: по ним идут цифры 1–9. */
 export const variantsOf = (file: CompareFile) => file.candidates.filter((c) => c.starrable)
+
+/**
+ * Все результаты одного исходника из любых прогонов (`Api.resultsFor`) — как варианты одного файла.
+ * Подпись — «пайплайн · модель · дата»: так видно и что за граф, и что за модель, и когда считали.
+ */
+export function buildFileResults(
+  name: string, results: Array<{ run: Run; step: Step }>, pipelines: Pipeline[], originalUrl: (name: string) => string,
+): CompareFile | null {
+  const ok = results.filter((r) => r.step.status === 'succeeded' && r.step.result)
+  if (!ok.length) return null
+  return {
+    name,
+    candidates: [
+      { id: ORIGINAL_ID, label: 'Оригинал', url: originalUrl(name), kind: ok[0]!.step.result!.kind, media: null, gpuSeconds: null, starrable: false },
+      ...ok.map(({ run, step }): Candidate => {
+        const pipeline = pipelines.find((p) => p.id === run.pipelineId)?.title ?? run.pipelineId
+        const model = step.variant ?? run.params.model ?? null
+        return {
+          id: `${run.id}:${step.seq}`, label: [pipeline, model === null ? null : variantLabel(model), formatShortDate(run.createdAt)].filter(Boolean).join(' · '),
+          url: step.result!.url, kind: step.result!.kind, media: step.result!, gpuSeconds: step.result!.gpuSeconds, starrable: true,
+        }
+      }),
+    ],
+  }
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Pipeline, RunDetail } from '@contract'
 import { clampPan, clampZoom, fitScale, gridColumns, panBy, percentOf, referenceSize, viewAt100, wipeFraction, zoomAt, zoomFor100, FIT } from './view'
 import { clampTime, needsSeek, stepTime, timecode } from './video'
-import { buildFiles, defaultSides, variantLabel, variantsOf } from './files'
+import { buildFiles, buildFileResults, defaultSides, variantLabel, variantsOf } from './files'
 import { parseStars, toggleStar } from './stars'
 import { keyAction, neighborIndex, swipeDirection } from './keys'
 
@@ -131,5 +131,26 @@ describe('клавиши и жесты', () => {
     expect(swipeDirection(120, 10)).toBe(-1)
     expect(swipeDirection(-30, 0)).toBeNull()
     expect(swipeDirection(-100, 90)).toBeNull()
+  })
+})
+
+describe('по файлу: результаты из разных прогонов', () => {
+  const res = (url: string) => ({ url, path: 'x', gpuSeconds: 5, kind: 'video' as const, width: 640, height: 360, seconds: 3, bytes: 1, fps: 24 })
+  const row = (runId: string, pipelineId: string, params: Record<string, string>, variant: string | null, createdAt: string) => ({
+    run: { id: runId, pipelineId, params, createdAt },
+    step: { seq: 1, status: 'succeeded', variant, item: 'clip.mp4', result: res(`/${runId}`) },
+  })
+  const pipelines = [{ id: 'upscale-video', title: 'Апскейл видео' }] as unknown as Pipeline[]
+  it('подпись «пайплайн · модель · дата», оригинал первым, у каждого варианта своя звезда', () => {
+    const f = buildFileResults('clip.mp4', [
+      row('r1', 'upscale-video', {}, 'RealESRGAN_x2plus.pth', '2026-11-30T10:05:00'),
+      row('r2', 'upscale-video', { model: '4x_NMKD-Siax_200k.pth' }, null, '2026-11-29T09:00:00'),
+    ] as never, pipelines, (n) => `/up/${n}`)!
+    expect(f.candidates.map((c) => c.label)).toEqual(['Оригинал', 'Апскейл видео · RealESRGAN_x2plus · 30.11 10:05', 'Апскейл видео · 4x_NMKD-Siax_200k · 29.11 09:00'])
+    expect(new Set(f.candidates.map((c) => c.id)).size).toBe(3)
+    expect(f.candidates[0]!.url).toBe('/up/clip.mp4')
+  })
+  it('нет готовых результатов — нет и файла', () => {
+    expect(buildFileResults('x', [], pipelines, (n) => n)).toBeNull()
   })
 })

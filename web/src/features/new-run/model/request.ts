@@ -1,4 +1,4 @@
-import type { NewRun, Pipeline, PipelineParam, Upload } from '@contract'
+import type { NewRun, Pipeline, PipelineParam, SaveOptions, Upload } from '@contract'
 import { countWord } from '@/shared/lib/format'
 import { eachWord, varyWord } from '@/shared/lib/units'
 
@@ -12,6 +12,8 @@ export interface Draft {
   seedCount: number
   /** «Сравнить варианты»: параметр с `compare` и выбранные для сравнения значения; null — обычный прогон. */
   vary: { param: string; values: string[] } | null
+  /** «Куда сохранить»: пустая папка — корень, пустой шаблон — по умолчанию (в запрос не попадают). */
+  save: { dir: string; pattern: string }
 }
 
 /** Параметр, который можно сравнивать между вариантами (в описании пайплайна помечен `compare`). */
@@ -61,7 +63,7 @@ export function buildRequest(p: Pipeline, d: Draft): NewRun {
       params[prm.name] = d.values[prm.name]!
     }
   }
-  return { pipelineId: p.id, params, ...(items ? { items } : {}), ...(d.vary ? { vary: { param: d.vary.param, values: d.vary.values } } : {}) }
+  return { pipelineId: p.id, params, ...(items ? { items } : {}), ...(d.vary ? { vary: { param: d.vary.param, values: d.vary.values } } : {}), ...saveOf(d) }
 }
 
 export function clampInt(prm: PipelineParam, raw: number): number {
@@ -79,4 +81,34 @@ export function stepsFormula(p: Pipeline, req: NewRun, steps: number): string {
   const eachParam = p.each ? p.params.find((x) => x.name === p.each!.param) : undefined
   const files = req.items?.length ?? 1
   return `${eachParam ? eachWord(eachParam.type, files) : `${files}`} × ${varyWord(req.vary.param, req.vary.values.length)} = ${stepsWord}`
+}
+
+/** `save` в запрос — только если что-то вписано: пустое значит «как по умолчанию». */
+function saveOf(d: Draft): { save?: SaveOptions } {
+  const dir = d.save.dir.trim()
+  const pattern = d.save.pattern.trim()
+  if (!dir && !pattern) return {}
+  return { save: { ...(dir ? { dir } : {}), ...(pattern ? { pattern } : {}) } }
+}
+
+const saveKey = (pipelineId: string) => `sepia.save.${pipelineId}`
+
+/** Последние папка и шаблон этого пайплайна — из браузера (память может быть закрыта, тогда пусто). */
+export function loadSave(pipelineId: string): Draft['save'] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(saveKey(pipelineId)) ?? 'null')
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>
+      return { dir: typeof o.dir === 'string' ? o.dir : '', pattern: typeof o.pattern === 'string' ? o.pattern : '' }
+    }
+  } catch { /* нет или битое — как в первый раз */ }
+  return { dir: '', pattern: '' }
+}
+export function rememberSave(pipelineId: string, save: Draft['save']): void {
+  try { localStorage.setItem(saveKey(pipelineId), JSON.stringify(save)) } catch { /* ничего: просто не запомнится */ }
+}
+
+/** Какому полю принадлежит ошибка сервера: сообщения начинаются с «Папка:» или «Шаблон:». */
+export function saveErrorField(message: string): 'dir' | 'pattern' | null {
+  return message.startsWith('Папка') ? 'dir' : message.startsWith('Шаблон') ? 'pattern' : null
 }

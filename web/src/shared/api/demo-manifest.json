@@ -39,21 +39,32 @@
   "width": 1280,
   "height": 720,
   "seconds": 3.0,
-  "bytes": 529202
+  "bytes": 529202,
+  "fps": 24.0
+ },
+ "clip-4x_NMKD-Siax_200k.mp4": {
+  "kind": "video",
+  "width": 960,
+  "height": 540,
+  "seconds": 3.0,
+  "bytes": 319912,
+  "fps": 24.0
  },
  "clip-RealESRGAN_x2plus.mp4": {
   "kind": "video",
   "width": 640,
   "height": 360,
   "seconds": 3.0,
-  "bytes": 191406
+  "bytes": 191406,
+  "fps": 24.0
  },
  "clip-orig.mp4": {
   "kind": "video",
   "width": 320,
   "height": 180,
   "seconds": 3.0,
-  "bytes": 257285
+  "bytes": 257285,
+  "fps": 24.0
  },
  "fractal-4x-UltraSharp.jpg": {
   "kind": "image",

@@ -8,6 +8,7 @@ import { NewRunPage } from '@/pages/new-run/NewRunPage'
 import { PipelinesPage } from '@/pages/pipelines/PipelinesPage'
 import { QueuePage } from '@/pages/queue/QueuePage'
 import { ComparePage } from '@/pages/compare/ComparePage'
+import { FileComparePage } from '@/pages/compare/FileComparePage'
 import { RunComparePage } from '@/pages/run-compare/RunComparePage'
 import { RunDetailPage } from '@/pages/run-detail/RunDetailPage'
 
@@ -32,6 +33,7 @@ export function App() {
           <Route path="new" element={<NewRunPage />} />
           <Route path="runs/:id" element={<RunDetailPage />} />
           <Route path="compare" element={<ComparePage />} />
+          <Route path="compare/file/:name" element={<FileComparePage />} />
           <Route path="runs/:id/compare" element={<RunComparePage />} />
           <Route path="pipelines" element={<PipelinesPage />} />
           <Route path="journal" element={<JournalPage />} />
