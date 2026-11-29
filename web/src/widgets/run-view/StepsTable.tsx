@@ -1,14 +1,15 @@
 import type { RunDetail, Step } from '@contract'
 import { StepStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { UNKNOWN_EXPLAIN } from '@/entities/run/lib/status'
-import { currentProgress } from '@/entities/run/lib/summary'
 import { formatDuration } from '@/shared/lib/format'
 
 // Ключ показываем коротко, как в макете: «…a91f:1»; целиком — в подсказке и для копирования.
 const shortKey = (k: string) => k.replace(/^.*?(.{4}:\d+)$/, '…$1')
 
-export function StepsTable({ detail }: { detail: RunDetail }) {
-  const progress = currentProgress(detail)
+/** `live` — последний живой прогресс шага: step.progress не сохраняется и после переподключения не повторяется. */
+export function StepsTable({ detail, live }: { detail: RunDetail; live?: { seq: number; progress: number } | null }) {
+  // Готово частично: упавшие шаги наверху, чтобы причину не искать среди готовых.
+  const rows = detail.steps.slice().sort((a, b) => Number(b.status === 'failed') - Number(a.status === 'failed') || a.seq - b.seq)
   return (
     <div className="overflow-x-auto rounded-md border border-line bg-panel">
       <table className="w-full min-w-[34rem] text-left">
@@ -22,7 +23,7 @@ export function StepsTable({ detail }: { detail: RunDetail }) {
           </tr>
         </thead>
         <tbody>
-          {detail.steps.map((s) => <Row key={s.seq} s={s} progress={s.status === 'submitted' ? progress : null} />)}
+          {rows.map((s) => <Row key={s.seq} s={s} progress={s.status === 'submitted' && live?.seq === s.seq ? live.progress : null} />)}
         </tbody>
       </table>
     </div>

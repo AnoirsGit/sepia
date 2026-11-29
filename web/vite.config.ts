@@ -22,7 +22,8 @@ export default defineConfig({
     fs: { allow: [here('..')] },
     proxy: {
       // Фронт зовёт /api/…, сервер слушает без префикса.
-      '/api': { target: 'http://127.0.0.1:8801', changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, '') },
+      '/api': { // Куда проксировать /api: по умолчанию сервер на 8801, для проверок можно поменять.
+      target: process.env.VITE_API_TARGET ?? 'http://127.0.0.1:8801', changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, '') },
     },
   },
   test: { environment: 'node', include: ['src/**/*.test.{ts,tsx}'] },

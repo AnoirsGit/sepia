@@ -9,7 +9,6 @@ import upscale from '@pipelines/upscale/pipeline.json'
 import productScene from '@pipelines/product-scene/pipeline.json'
 import brandBanner from '@pipelines/brand-banner/pipeline.json'
 import { ApiFail } from './errors'
-import { useConnection } from './connection'
 
 /** Бюджет прогона по умолчанию, кредитов (1 кредит = 1 с карты): 5 минут, как в примере docs/ui.md. */
 export const DEFAULT_BUDGET = 300
@@ -96,7 +95,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   const rng = mulberry32(opts.seed ?? 7)
   const chaos = opts.chaos ?? { died: 0.05, unknown: 0.06 }
   const recs = new Map<string, Rec>()
-  const subs = new Set<{ runId: string; lastId: number; cb: (e: RunEvent) => void }>()
+  const subs = new Set<{ runId: string; lastId: number; cb: (e: RunEvent) => void; onState?: (s: 'open' | 'reconnecting') => void }>()
+  // Прогоны, которые воркер не берёт: показывают «некому взять» и зависшую сверку всегда, а не по случаю.
+  const parked = new Set<string>()
   let eventId = 0
   let streamUp = true
   const iso = (t = now()) => new Date(t).toISOString()
@@ -109,7 +110,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
   function emit(rec: Rec, type: RunEvent['type'], payload: Record<string, unknown> = {}, at = now()) {
     const ev: RunEvent = { id: ++eventId, runId: rec.run.id, type, payload, createdAt: iso(at) }
-    rec.events.push(ev)
+    // step.progress приходит только живьём и после переподключения не повторяется (docs/contract.md).
+    if (type !== 'step.progress') rec.events.push(ev)
     for (const s of subs) if (s.runId === rec.run.id && streamUp && ev.id > s.lastId) { s.lastId = ev.id; s.cb(ev) }
   }
 
@@ -123,6 +125,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   }
 
   const touch = (rec: Rec) => { rec.run.updatedAt = iso() }
+  /** Копия прогона для клиента: `doneSteps` считается из шагов, чтобы список не ходил за каждым прогоном отдельно. */
+  const view = (rec: Rec): Run => ({ ...structuredClone(rec.run), doneSteps: rec.steps.filter((s) => s.status === 'succeeded').length })
 
   function stepsFor(runId: string, items: Array<string | number>, at: number): Step[] {
     return items.map((item, i) => ({
@@ -149,8 +153,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
   function renumber() {
     // Место в очереди: идущий прогон — 1-й, дальше по времени постановки (как на макете в docs/ui.md).
-    const running = [...recs.values()].filter((r) => r.run.status === 'running' || r.run.status === 'cancelling').length
-    const queued = [...recs.values()].filter((r) => r.run.status === 'queued').sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt))
+    const running = [...recs.values()].filter((r) => (r.run.status === 'running' || r.run.status === 'cancelling') && !parked.has(r.run.id)).length
+    const queued = [...recs.values()].filter((r) => r.run.status === 'queued' && !parked.has(r.run.id)).sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt))
     queued.forEach((r, i) => { r.run.position = running + i + 1 })
     for (const r of recs.values()) if (r.run.status !== 'queued') r.run.position = null
   }
@@ -159,7 +163,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const id = `run_${hex(8)}`
     const p = pipelineOf(pipelineId)
     const run: Run = {
-      id, pipelineId, status, params, items, steps: items.length, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
+      id, pipelineId, status, params, items, steps: items.length, doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
       attempt: 0, cancelRequested: false, error: null, position: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
@@ -227,6 +231,39 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r6, 'run.claimed', {}, t - 130 * min + 1000)
     emit(r6, 'run.cancel_requested', {}, t - 129 * min)
     emit(r6, 'run.cancelled', { spent: 6 }, t - 129 * min + 3000)
+
+    // Состояния настоящего движка (docs/ui.md): всегда на виду, не по случаю. Воркер их не трогает.
+    // 1) Некому взять: в очереди давно, воркер не запущен. Причину кладём в `error` — отдельного поля в Run нет.
+    const r7 = makeRec('upscale', { model: '4x-UltraSharp.pth' }, ['x1.png', 'x2.png'], t - 20 * min, 'queued')
+    r7.run.error = 'некому взять: воркер не запущен'
+    emit(r7, 'run.queued', {}, t - 20 * min)
+    parked.add(r7.run.id)
+    // 2) Шаг unknown: ответ потерялся, сверка не помогла.
+    const r8 = makeRec('product-scene', { image: 'tube.png', prompt: 'камень, вода, холодный свет', width: 1024, height: 1280 }, [21, 22, 23], t - 6 * min, 'running')
+    r8.run.attempt = 2
+    emit(r8, 'run.queued', {}, t - 6 * min)
+    emit(r8, 'run.claimed', { worker: 'w1' }, t - 6 * min + 1000)
+    const a = r8.steps[0]!
+    a.status = 'succeeded'; a.providerJobId = `cf-${hex(6)}`; a.result = { url: placeholder('сид 21'), seconds: 49 }; r8.run.spentCredits = 49
+    emit(r8, 'step.submitted', { seq: 1 }, t - 6 * min + 2000)
+    emit(r8, 'step.succeeded', { seq: 1, seconds: 49 }, t - 5 * min)
+    emit(r8, 'run.reclaimed', { from: 'w1', to: 'w2', reason: 'воркер умер, аренда истекла' }, t - 4 * min)
+    r8.steps[1]!.status = 'unknown'; r8.steps[1]!.providerJobId = `cf-${hex(6)}`
+    emit(r8, 'step.submitted', { seq: 2 }, t - 4 * min + 5000)
+    emit(r8, 'step.unknown', { seq: 2, reason: 'ответ провайдера потерялся, сверка не нашла задачу' }, t - 3 * min)
+    parked.add(r8.run.id)
+    // 3) Готово частично: 4 из 5, один шаг упал.
+    const r9 = makeRec('upscale', { model: '4xLSDIR.pth' }, ['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png'], t - 25 * min, 'failed')
+    r9.run.attempt = 1; r9.run.error = 'шаг 3 упал: файл повреждён'
+    emit(r9, 'run.queued', {}, t - 25 * min)
+    emit(r9, 'run.claimed', {}, t - 25 * min + 1000)
+    r9.steps.forEach((s, i) => {
+      s.providerJobId = `cf-${hex(6)}`
+      emit(r9, 'step.submitted', { seq: s.seq }, t - 24 * min + i * 8000)
+      if (i === 2) { s.status = 'failed'; s.error = 'файл повреждён: не открывается как картинка'; emit(r9, 'step.failed', { seq: 3, error: s.error }, t - 24 * min + i * 8000 + 3000) }
+      else { s.status = 'succeeded'; s.result = { url: placeholder(String(s.item)), seconds: 6 }; r9.run.spentCredits += 6; emit(r9, 'step.succeeded', { seq: s.seq, seconds: 6 }, t - 24 * min + i * 8000 + 6000) }
+    })
+    emit(r9, 'run.failed', { error: r9.run.error }, t - 23 * min)
     renumber()
   }
 
@@ -240,9 +277,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   function tick() {
     for (const rec of recs.values()) if (rec.run.status === 'cancelling') finalizeCancel(rec)
 
-    let active = [...recs.values()].find((r) => r.run.status === 'running')
+    let active = [...recs.values()].find((r) => r.run.status === 'running' && !parked.has(r.run.id))
     if (!active) {
-      active = [...recs.values()].filter((r) => r.run.status === 'queued').sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt))[0]
+      active = [...recs.values()].filter((r) => r.run.status === 'queued' && !parked.has(r.run.id)).sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt))[0]
       if (active) {
         active.run.status = 'running'
         active.run.attempt += 1
@@ -312,7 +349,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   let dropper: ReturnType<typeof setInterval> | undefined
   const setStreamUp = (up: boolean) => {
     streamUp = up
-    useConnection.getState().set(up ? 'open' : 'lost')
+    for (const s of subs) s.onState?.(up ? 'open' : 'reconnecting')
     if (up) flush()
   }
   if (opts.autoTickMs) timer = setInterval(tick, opts.autoTickMs)
@@ -333,8 +370,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
     async gpu(): Promise<GpuStatus> {
       const list = [...recs.values()]
-      const running = list.filter((r) => r.run.status === 'running' || r.run.status === 'cancelling').length
-      const pending = list.filter((r) => r.run.status === 'queued').length
+      const running = list.filter((r) => (r.run.status === 'running' || r.run.status === 'cancelling') && !parked.has(r.run.id)).length
+      const pending = list.filter((r) => r.run.status === 'queued' && !parked.has(r.run.id)).length
       return {
         comfy: 'up', device: 'RTX 5060 Ti', vramTotalMb: 16384,
         vramFreeMb: running ? 2100 + Math.round(rng() * 300) : 15100,
@@ -360,6 +397,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
           return { name: base, original: base, bytes: bytes.length, url: blobUrl(new Blob([bytes.slice().buffer], { type: mimeOf(base) })) }
         })
         if (!out.length) throw new ApiFail({ error: 'bad_params', message: 'В архиве нет картинок.' })
+        if (out.length > 500) throw new ApiFail({ error: 'bad_params', message: 'В архиве больше 500 файлов. Раздели его на части.' })
         return out
       }
       if (!file.type.startsWith('image/') && !IMAGE_RE.test(name)) {
@@ -381,16 +419,16 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       emit(rec, 'run.queued')
       if (over) emit(rec, 'run.waiting_approval', { credits: q.credits, budget })
       renumber()
-      return copy(rec.run)
+      return view(rec)
     },
 
     async listRuns() {
-      return [...recs.values()].map((r) => copy(r.run)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      return [...recs.values()].map(view).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     },
 
     async getRun(id): Promise<RunDetail> {
       const r = get(id)
-      return copy({ run: r.run, steps: r.steps, events: r.events })
+      return copy({ run: view(r), steps: r.steps, events: r.events })
     },
 
     async cancelRun(id) {
@@ -400,7 +438,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         emit(r, 'run.cancel_requested')
         renumber()
       }
-      return copy(r.run)
+      return view(r)
     },
 
     async approveRun(id, hash) {
@@ -412,15 +450,15 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       r.run.status = 'queued'; touch(r)
       emit(r, 'run.approved', { paramsHash: hash })
       renumber()
-      return copy(r.run)
+      return view(r)
     },
 
-    subscribe(runId, afterId, onEvent) {
-      const sub = { runId, lastId: afterId, cb: onEvent }
+    subscribe(runId, afterId, onEvent, onState) {
+      const sub = { runId, lastId: afterId, cb: onEvent, onState }
       subs.add(sub)
-      useConnection.getState().set(streamUp ? 'open' : 'lost')
+      onState?.(streamUp ? 'open' : 'reconnecting')
       queueMicrotask(flush) // догнать пропущенное после afterId
-      return () => { subs.delete(sub); if (subs.size === 0) useConnection.getState().set('idle') }
+      return () => { subs.delete(sub) }
     },
   }
 }

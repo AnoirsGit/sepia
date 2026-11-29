@@ -3,14 +3,14 @@ import type { Pipeline, Run } from '@contract'
 import { useRuns } from '@/entities/run/model/store'
 import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
 import { RunStatusBadge } from '@/entities/run/ui/RunStatusBadge'
-import { currentProgress, runPercent, runTitle, stepsDone } from '@/entities/run/lib/summary'
-import { isActive, isFinished } from '@/entities/run/lib/status'
+import { runTitle } from '@/entities/run/lib/summary'
+import { isActive, isFinished, isPartial } from '@/entities/run/lib/status'
 import { StopButton } from '@/features/stop-run/ui/StopButton'
 import { Notice, Panel, SectionTitle } from '@/shared/ui/Panel'
 import { countWord, formatClock, formatDuration, isSameLocalDay, secondsBetween } from '@/shared/lib/format'
 
 export function QueueBoard() {
-  const { runs, details, loaded, error, refresh } = useRuns()
+  const { runs, loaded, error, refresh } = useRuns()
   const pipelines = usePipelines((s) => s.pipelines)
   const now = Date.now()
   const pl = (id: string) => pipelineById(pipelines, id)
@@ -49,7 +49,7 @@ export function QueueBoard() {
                   <span className="font-medium">{runTitle(r, pl(r.pipelineId))}</span>
                   <span className="num col-start-2 text-mute sm:col-start-auto">~{formatDuration(est)}</span>
                   <span className="col-start-2 sm:col-start-auto sm:text-right">
-                    {r.status === 'waiting_approval' ? <span className="font-medium text-st-approval">ждёт согласия →</span> : <span className="text-mute">ждёт <span className="num">{formatDuration(secondsBetween(r.createdAt, now))}</span></span>}
+                    {r.status === 'waiting_approval' ? <span className="font-medium text-st-approval">ждёт согласия →</span> : r.error ? <span className="font-medium text-st-cancelling">{r.error}</span> : <span className="text-mute">ждёт <span className="num">{formatDuration(secondsBetween(r.createdAt, now))}</span></span>}
                   </span>
                 </Link>
               </li>
@@ -64,8 +64,7 @@ export function QueueBoard() {
       ) : (
         <ul className="divide-y divide-line rounded-md border border-line bg-panel">
           {finished.map((r) => {
-            const d = details[r.id]
-            const pics = d ? d.steps.filter((s) => s.result).length : 0
+            const pics = r.doneSteps
             return (
               <li key={r.id}>
                 <Link to={`/runs/${r.id}`} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2 hover:bg-raise">
@@ -74,6 +73,7 @@ export function QueueBoard() {
                   <span className="num text-mute">{formatClock(r.updatedAt)}</span>
                   <span className="ml-auto text-mute">
                     {r.status === 'succeeded' && <><span className="num">{formatDuration(r.spentCredits)}</span> · {countWord(pics, 'картинка', 'картинки', 'картинок')}</>}
+                    {isPartial(r) && <span className="text-st-cancelling">готово частично: <span className="num">{r.doneSteps} из {r.steps}</span> · </span>}
                     {r.status === 'failed' && <>упало: {r.error ?? 'причина не записана'}</>}
                     {r.status === 'cancelled' && <>списано <span className="num">{formatDuration(r.spentCredits)}</span></>}
                   </span>
@@ -88,11 +88,10 @@ export function QueueBoard() {
 }
 
 function RunningCard({ run, pipeline, onStopped }: { run: Run; pipeline: Pipeline | undefined; onStopped: () => void }) {
-  const d = useRuns((s) => s.details[run.id])
-  const pct = d ? runPercent(d) : 0
-  const done = stepsDone(d)
-  // Остаток по описанию пайплайна: шагов осталось × время шага, минус уже прошедшая доля текущего.
-  const left = Math.max(0, run.steps - done - (d ? currentProgress(d) / 100 : 0)) * (pipeline?.estSeconds ?? 0)
+  const done = run.doneSteps
+  const pct = run.steps ? Math.round((done / run.steps) * 100) : 0
+  // Остаток по описанию пайплайна: оставшиеся шаги × время шага.
+  const left = Math.max(0, run.steps - done) * (pipeline?.estSeconds ?? 0)
   return (
     <Panel className="p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">

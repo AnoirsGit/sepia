@@ -110,6 +110,41 @@ describe('mock api', () => {
     const api = createMockApi({ chaos: quiet })
     const st = (await api.listRuns()).map((r) => r.status)
     for (const s of ['running', 'queued', 'waiting_approval', 'succeeded', 'failed', 'cancelled']) expect(st).toContain(s)
-    expect(st.filter((s) => s === 'running')).toHaveLength(1)
+    expect(st.filter((s) => s === 'running')).toHaveLength(2) // идущий и «замороженный» с шагом unknown
+  })
+})
+
+describe('новые состояния и контракт', () => {
+  it('doneSteps растёт вместе с шагами, step.progress не сохраняется в событиях', async () => {
+    const api = fresh()
+    const run = await api.createRun({ pipelineId: 'upscale', params: {}, items: ['a.png', 'b.png'] })
+    for (let i = 0; i < 6; i++) api.tick()
+    const d = await api.getRun(run.id)
+    expect(d.run.doneSteps).toBe(d.steps.filter((s) => s.status === 'succeeded').length)
+    expect(d.run.doneSteps).toBeGreaterThan(0)
+    expect(d.events.some((e) => e.type === 'step.progress')).toBe(false)
+  })
+  it('subscribe сообщает onState при обрыве и возврате', async () => {
+    const api = fresh()
+    const run = await api.createRun({ pipelineId: 'upscale', params: {}, items: ['a.png'] })
+    const states: string[] = []
+    api.subscribe(run.id, 0, () => {}, (s) => states.push(s))
+    api.setStreamUp(false); api.setStreamUp(true)
+    expect(states).toEqual(['open', 'reconnecting', 'open'])
+  })
+  it('сид: некому взять, unknown и «готово частично» всегда на месте и воркер их не трогает', async () => {
+    const api = createMockApi({ chaos: quiet })
+    for (let i = 0; i < 30; i++) api.tick()
+    const runs = await api.listRuns()
+    expect(runs.find((r) => r.error?.includes('некому взять'))?.status).toBe('queued')
+    const unk = runs.find((r) => r.status === 'running' && r.pipelineId === 'product-scene')!
+    expect((await api.getRun(unk.id)).steps.some((s) => s.status === 'unknown')).toBe(true)
+    expect(runs.some((r) => r.status === 'failed' && r.doneSteps === 4 && r.steps === 5)).toBe(true)
+  })
+  it('плохой архив: пустой и больше 500 файлов', async () => {
+    const api = fresh()
+    const zip = (n: number) => zipSync(Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${i}.png`, new Uint8Array([1])])))
+    await expect(api.upload(new Blob([zipSync({ 'a.txt': new Uint8Array([1]) }).slice().buffer]), 'x.zip')).rejects.toMatchObject({ message: expect.stringContaining('нет картинок') })
+    await expect(api.upload(new Blob([zip(501).slice().buffer]), 'big.zip')).rejects.toMatchObject({ message: expect.stringContaining('больше 500') })
   })
 })
