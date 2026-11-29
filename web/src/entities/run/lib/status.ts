@@ -1,0 +1,63 @@
+import type { RunStatus, StepStatus } from '@contract'
+import type { Tone } from '@/shared/ui/StateBadge'
+
+// Названия — ровно из docs/ui.md. Новых слов не вводим.
+export const RUN_LABEL: Record<RunStatus, string> = {
+  running: 'идёт',
+  queued: 'в очереди',
+  waiting_approval: 'ждёт согласия',
+  cancelling: 'останавливается',
+  succeeded: 'готово',
+  failed: 'упало',
+  cancelled: 'остановлено',
+}
+
+export const RUN_TONE: Record<RunStatus, Tone> = {
+  running: 'running', queued: 'queued', waiting_approval: 'approval', cancelling: 'cancelling',
+  succeeded: 'ok', failed: 'fail', cancelled: 'stopped',
+}
+
+export const STEP_LABEL: Record<StepStatus, string> = {
+  pending: 'ждёт',
+  submitting: 'отправляется',
+  submitted: 'идёт',
+  succeeded: 'готово',
+  failed: 'упало',
+  cancelled: 'остановлено',
+  unknown: 'исход неизвестен',
+}
+
+export const STEP_TONE: Record<StepStatus, Tone> = {
+  pending: 'queued', submitting: 'running', submitted: 'running', succeeded: 'ok',
+  failed: 'fail', cancelled: 'stopped', unknown: 'unknown',
+}
+
+/** Простыми словами, что значит `unknown` и что система делает сама (правило 2 контракта). */
+export const UNKNOWN_EXPLAIN =
+  'Ответ потерялся. Проверяю, приняла ли карта задачу. Заново не отправляю: сначала сверка.'
+
+export const isFinished = (s: RunStatus) => s === 'succeeded' || s === 'failed' || s === 'cancelled'
+export const isActive = (s: RunStatus) => s === 'running' || s === 'cancelling'
+
+/** Слова события для человека. Чего не знаем — пишем как есть, но не прячем. */
+export function eventText(type: string, payload: Record<string, unknown>): string {
+  const seq = payload.seq as number | undefined
+  switch (type) {
+    case 'run.queued': return 'прогон поставлен в очередь'
+    case 'run.claimed': return 'прогон взят в работу'
+    case 'run.reclaimed': return 'воркер упал, прогон подобрал другой'
+    case 'step.submitted': return `шаг ${seq} отправлен`
+    case 'step.progress': return `шаг ${seq}: ${payload.progress}%`
+    case 'step.succeeded': return `шаг ${seq} готов${payload.seconds ? ` за ${payload.seconds} с` : ''}`
+    case 'step.failed': return `шаг ${seq} упал${payload.error ? `: ${payload.error}` : ''}`
+    case 'step.unknown': return `шаг ${seq}: ответ потерялся, исход неизвестен`
+    case 'step.reconciled': return `шаг ${seq}: сверка нашла задачу у карты, заново не отправляю`
+    case 'run.waiting_approval': return 'цена выше лимита, жду согласия'
+    case 'run.approved': return 'согласие получено'
+    case 'run.cancel_requested': return 'нажат «Стоп», гашу задачу у карты'
+    case 'run.cancelled': return 'прогон остановлен'
+    case 'run.succeeded': return 'прогон готов'
+    case 'run.failed': return `прогон упал${payload.error ? `: ${payload.error}` : ''}`
+    default: return type
+  }
+}

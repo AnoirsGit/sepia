@@ -1,0 +1,44 @@
+@import "tailwindcss";
+
+/* Тёмный, плотный, без украшений. Один акцент (охра, от слова sepia); остальные цвета — только у состояний. */
+@theme {
+  --color-bg: #0d0f11;
+  --color-panel: #14171a;
+  --color-raise: #1b1f23;
+  --color-line: #272c31;
+  --color-ink: #dadee2;
+  --color-mute: #8d96a0;
+  --color-accent: #d6a46a;
+  --color-accent-ink: #1a1206;
+
+  --color-st-running: #5aa9ff;
+  --color-st-queued: #9aa3ad;
+  --color-st-approval: #b794f4;
+  --color-st-cancelling: #e3c34a;
+  --color-st-ok: #56c271;
+  --color-st-fail: #ef6a6a;
+  --color-st-stopped: #7d8791;
+  --color-st-unknown: #ee7fc8;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* Числа — моноширинным, цифры одной ширины, чтобы колонки не прыгали. */
+@utility num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+html { color-scheme: dark; }
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+}
+/* Фокус с клавиатуры всегда виден. */
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+button, a, input, select, textarea { font: inherit; }

@@ -1,0 +1,48 @@
+import type { Api } from '@contract'
+
+/**
+ * ЕДИНСТВЕННОЕ место, где решается, что на сервере уже живое.
+ *
+ * Как пользоваться: шаг пути (docs/roadmap.md) сделан → найди его строки ниже и поменяй `live: false` на
+ * `live: true`. При VITE_API=http этот метод пойдёт на настоящий сервер (http.ts), кнопка потеряет метку
+ * «шаг N» и перестанет быть выключенной. Больше ничего менять не надо.
+ *
+ * `stage` — на каком шаге метод оживает; по нему рисуется метка «шаг N» у кнопок.
+ */
+export type Stage = 0 | 1 | '1б' | 2 | 3 | 4 | 5 | 6
+
+export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
+  health: { live: true, stage: 0 },
+  gpu: { live: true, stage: 0 },
+  listPipelines: { live: true, stage: 0 },
+  getPipeline: { live: true, stage: 0 },
+  upload: { live: true, stage: 0 },
+  // Оценка работает с шага 0 по `estSeconds` из описания; «по своей истории» придёт на шаге 5.
+  quote: { live: true, stage: 0 },
+  createRun: { live: false, stage: 1 },
+  listRuns: { live: false, stage: 1 },
+  getRun: { live: false, stage: 1 },
+  cancelRun: { live: false, stage: 4 },
+  approveRun: { live: false, stage: 5 },
+  subscribe: { live: false, stage: 4 },
+}
+
+/** Экраны без своего метода в `Api`. */
+export const screenStages = { journal: 6 as Stage }
+
+export type ApiMode = 'mock' | 'http'
+export const apiMode: ApiMode = import.meta.env.VITE_API === 'http' ? 'http' : 'mock'
+
+/** Живо ли на сервере и что писать на метке. */
+export function stageInfo(method: keyof Api): { live: boolean; locked: boolean; label: string | null } {
+  const s = stages[method]
+  return {
+    live: s.live,
+    // Выключаем кнопку только против настоящего сервера: на подделке всё работает.
+    locked: apiMode === 'http' && !s.live,
+    label: s.live ? null : `шаг ${s.stage}`,
+  }
+}
+
+/** Идёт ли хоть что-то на подделке: тогда сверху полоса «демо-данные». */
+export const isDemo: boolean = apiMode === 'mock' || Object.values(stages).some((s) => !s.live)
