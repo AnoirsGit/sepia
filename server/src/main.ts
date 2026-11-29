@@ -1,5 +1,6 @@
 // Запуск сервера. Недоступная база не роняет его: /health честно скажет db: 'down'.
 import { buildApp } from './app.ts'
+import { listenAll } from './listen.ts'
 import { loadConfig } from './config.ts'
 import { createPool, migrate } from './db.ts'
 import { loadPipelines } from './pipelines.ts'
@@ -18,5 +19,9 @@ try {
 }
 
 const app = buildApp({ config, catalog, pool })
-await app.listen({ port: config.port, host: config.host })
-console.log(`sepia слушает http://${config.host}:${config.port}`)
+const servers = await listenAll(app, config.hosts, config.port)
+if (servers.length === 0) {
+  console.error('ни один адрес не поднялся, выхожу')
+  process.exit(1)
+}
+for (const srv of servers) console.log(`sepia: http://${(srv.address() as { address: string }).address}:${config.port}`)

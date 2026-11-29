@@ -1,6 +1,6 @@
 // Оценка до запуска — вид нулевого шага: секунды берём из описания пайплайна (basis 'manifest').
 import { createHash } from 'node:crypto'
-import type { NewRun, Pipeline, Quote } from '../../shared/types.ts'
+import type { NewRun, Pipeline, PipelineParam, Quote, Vary } from '../../shared/types.ts'
 
 /** JSON с отсортированными ключами: одинаковые параметры дают одинаковую строку, а значит и хэш. */
 export function canonical(value: unknown): string {
@@ -12,6 +12,40 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value)
 }
 
+const VARY_MIN = 2
+const VARY_MAX = 12
+
+/** Подходит ли значение под параметр; текст ошибки или null. Общая проверка для params и для vary.values. */
+function checkValue(spec: PipelineParam, value: unknown, label: string): string | null {
+  if (spec.type === 'int' || spec.type === 'seed') {
+    if (typeof value !== 'number' || !Number.isInteger(value)) return `${label} должно быть целым числом`
+    if (spec.min !== undefined && value < spec.min) return `${label} меньше ${spec.min}`
+    if (spec.max !== undefined && value > spec.max) return `${label} больше ${spec.max}`
+    return null
+  }
+  if (typeof value !== 'string') return `${label} должно быть строкой`
+  if (spec.type === 'select' && !spec.options?.includes(value)) return `${label}: значение «${value}» не из списка (${spec.options?.join(', ')})`
+  return null
+}
+
+/** Ошибки сравнения вариантов; пусто — vary годен. */
+function validateVary(p: Pipeline, vary: Vary): string[] {
+  const spec = p.params.find((x) => x.name === vary.param)
+  if (!spec) return [`vary: в пайплайне нет параметра «${vary.param}»`]
+  if (!(spec.type === 'select' || spec.type === 'int' || spec.type === 'seed' || spec.compare)) {
+    return [`vary: параметр «${vary.param}» нельзя сравнивать (нужен select, int, seed или compare)`]
+  }
+  if (!Array.isArray(vary.values)) return ['vary.values должен быть списком']
+  const errors: string[] = []
+  if (vary.values.length < VARY_MIN || vary.values.length > VARY_MAX) errors.push(`vary: значений должно быть от ${VARY_MIN} до ${VARY_MAX}, а их ${vary.values.length}`)
+  if (new Set(vary.values).size !== vary.values.length) errors.push('vary: значения повторяются')
+  for (const v of vary.values) {
+    const err = checkValue(spec, v, `vary: «${vary.param}»`)
+    if (err) errors.push(err)
+  }
+  return errors
+}
+
 /** Список ошибок проверки параметров по описанию пайплайна; пусто — параметры годны. */
 export function validateParams(p: Pipeline, req: NewRun): string[] {
   const errors: string[] = []
@@ -20,35 +54,30 @@ export function validateParams(p: Pipeline, req: NewRun): string[] {
   const known = new Set(p.params.map((x) => x.name))
   for (const key of Object.keys(params)) if (!known.has(key)) errors.push(`лишний параметр «${key}»`)
 
+  const vary = req.vary
+  if (vary) errors.push(...validateVary(p, vary))
+
   for (const spec of p.params) {
     const isEach = p.each?.param === spec.name
     const value = params[spec.name]
-    // Параметр `each` задаётся списком items, поэтому отдельного значения от него не требуем.
+    // Параметр `each` задаётся списком items, а варьируемый — списком vary.values: отдельного значения не требуем.
     if (value === undefined || value === '') {
-      if (spec.required && !(isEach && items.length > 0)) errors.push(`нет обязательного параметра «${spec.name}» (${spec.label})`)
+      if (spec.required && !(isEach && items.length > 0) && vary?.param !== spec.name) errors.push(`нет обязательного параметра «${spec.name}» (${spec.label})`)
       continue
     }
-    if (spec.type === 'int' || spec.type === 'seed') {
-      if (typeof value !== 'number' || !Number.isInteger(value)) errors.push(`«${spec.name}» должно быть целым числом`)
-      else {
-        if (spec.min !== undefined && value < spec.min) errors.push(`«${spec.name}» меньше ${spec.min}`)
-        if (spec.max !== undefined && value > spec.max) errors.push(`«${spec.name}» больше ${spec.max}`)
-      }
-    } else if (typeof value !== 'string') {
-      errors.push(`«${spec.name}» должно быть строкой`)
-    } else if (spec.type === 'select' && !spec.options?.includes(value)) {
-      errors.push(`«${spec.name}»: значение «${value}» не из списка (${spec.options?.join(', ')})`)
-    }
+    const err = checkValue(spec, value, `«${spec.name}»`)
+    if (err) errors.push(err)
   }
   if (p.each && items.length > p.each.max) errors.push(`шагов ${items.length}, а в этом пайплайне не больше ${p.each.max}`)
   return errors
 }
 
 export function makeQuote(p: Pipeline, req: NewRun): Quote {
-  const steps = req.items && req.items.length > 0 ? req.items.length : 1
+  // Шагов «файлы × варианты»: шаг seq = i × V + v + 1 (docs/architecture.md, «База»).
+  const steps = Math.max(1, req.items?.length ?? 0) * (req.vary?.values.length ?? 1)
   const seconds = p.estSeconds * steps
   const paramsHash = createHash('sha256')
-    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [] }))
+    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}) }))
     .digest('hex')
   return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash }
 }

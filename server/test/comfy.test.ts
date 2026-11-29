@@ -59,5 +59,5 @@ test('check:pipelines печатает итог по каждому пайпла
 
   const down: string[] = []
   assert.equal(await run('http://127.0.0.1:9', repoPipelines, (s) => down.push(s)), 1)
-  assert.equal(down.filter((l) => l.includes('ComfyUI не отвечает')).length, 3)
+  assert.equal(down.filter((l) => l.includes("ComfyUI не отвечает")).length, 4)
 })

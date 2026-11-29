@@ -7,7 +7,7 @@ import type { Pipeline } from '../../shared/types.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
-  type: z.enum(['text', 'image', 'int', 'seed', 'select']),
+  type: z.enum(['text', 'image', 'video', 'int', 'seed', 'select']),
   label: z.string(),
   node: z.string().min(1),
   input: z.string().min(1),
@@ -16,6 +16,7 @@ const paramSchema = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
   options: z.array(z.string()).optional(),
+  compare: z.boolean().optional(),
   hint: z.string().optional(),
 })
 

@@ -1,15 +1,24 @@
-// Приём загрузок: одна картинка или zip с картинками. Каждая картинка — отдельный Upload.
+// Приём загрузок: картинка, видео или zip с картинками. Каждая картинка и каждое видео — отдельный Upload.
+// Видео не помещаем в память целиком: оно течёт из запроса прямо в файл.
 import { randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Transform } from 'node:stream'
+import type { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { unzipSync } from 'fflate'
 import type { Upload } from '../../shared/types.ts'
+import { imageSize } from './imagesize.ts'
+import { probeVideo } from './probe.ts'
 
 export const MAX_IMAGES = 500
-export const MAX_BYTES = 200 * 1024 * 1024 // одна загрузка целиком
+export const MAX_BYTES = 200 * 1024 * 1024 // картинка или zip целиком
+export const MAX_VIDEO_BYTES = 4 * 1024 * 1024 * 1024 // одно видео
 const MAX_ENTRY_BYTES = 50 * 1024 * 1024 // одна картинка в архиве
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp'])
+export const VIDEO_EXT = new Set(['mp4', 'mov', 'webm', 'mkv', 'm4v'])
 
 export class BadUpload extends Error {}
 
@@ -25,11 +34,6 @@ export function cleanOriginal(raw: string): string {
   return cleaned || 'file'
 }
 
-/** Имя на диске: случайное, расширение из белого списка. Из имени человека на диск не попадает ничего. */
-function storedName(ext: string): string {
-  return `${randomUUID()}.${ext}`
-}
-
 /** Запись архива берём, только если путь честный: без «..», без абсолютного пути, без служебных файлов. */
 function safeEntry(name: string): boolean {
   if (name.endsWith('/') || name.startsWith('/') || name.includes('\\') || /^[a-zA-Z]:/.test(name)) return false
@@ -38,22 +42,70 @@ function safeEntry(name: string): boolean {
   return !parts[parts.length - 1]!.startsWith('.')
 }
 
-async function save(dir: string, original: string, bytes: Uint8Array): Promise<Upload> {
+/** Имя на диске: случайное, расширение из белого списка. Из имени человека на диск не попадает ничего. */
+const storedName = (ext: string) => `${randomUUID()}.${ext}`
+
+async function saveImage(dir: string, original: string, bytes: Uint8Array): Promise<Upload> {
   const name = storedName(extOf(original))
   await writeFile(join(dir, name), bytes)
-  return { name, original, bytes: bytes.length, url: `/files/uploads/${name}` }
+  const size = imageSize(bytes)
+  return { name, original, url: `/files/uploads/${name}`, kind: 'image', width: size?.width ?? null, height: size?.height ?? null, seconds: null, bytes: bytes.length }
 }
 
-export async function storeUpload(dataDir: string, originalName: string, body: Uint8Array): Promise<Upload[]> {
-  if (body.length === 0) throw new BadUpload('Файл пустой.')
-  if (body.length > MAX_BYTES) throw new BadUpload('Файл слишком большой: больше 200 МБ.')
+/** Считает байты на лету и обрывает поток, когда их больше лимита. */
+function limiter(limit: number, message: string): Transform {
+  let seen = 0
+  return new Transform({
+    transform(chunk, _enc, cb) {
+      seen += chunk.length
+      if (seen > limit) cb(new BadUpload(message))
+      else cb(null, chunk)
+    },
+  })
+}
+
+async function saveVideo(dir: string, original: string, source: Readable): Promise<Upload> {
+  const name = storedName(extOf(original))
+  const path = join(dir, name)
+  try {
+    await pipeline(source, limiter(MAX_VIDEO_BYTES, 'Видео слишком большое: больше 4 ГБ.'), createWriteStream(path, { flags: 'wx' }))
+  } catch (e) {
+    await rm(path, { force: true }) // оборванная загрузка или лимит: недописанный файл не оставляем
+    if (e instanceof BadUpload) throw e
+    throw new BadUpload('Загрузка оборвалась.')
+  }
+  const { size } = await stat(path)
+  if (size === 0) {
+    await rm(path, { force: true })
+    throw new BadUpload('Файл пустой.')
+  }
+  const info = await probeVideo(path)
+  return { name, original, url: `/files/uploads/${name}`, kind: 'video', ...info, bytes: size }
+}
+
+async function readLimited(source: Readable, limit: number): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let seen = 0
+  for await (const chunk of source) {
+    seen += chunk.length
+    if (seen > limit) throw new BadUpload('Файл слишком большой: больше 200 МБ.')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
+}
+
+export async function storeUpload(dataDir: string, originalName: string, source: Readable): Promise<Upload[]> {
   const dir = join(dataDir, 'uploads')
   await mkdir(dir, { recursive: true })
   const original = cleanOriginal(originalName)
   const ext = extOf(original)
 
-  if (IMAGE_EXT.has(ext)) return [await save(dir, original, body)]
-  if (ext !== 'zip') throw new BadUpload('Нужна картинка (png, jpg, webp) или zip с картинками.')
+  if (VIDEO_EXT.has(ext)) return [await saveVideo(dir, original, source)]
+  if (!IMAGE_EXT.has(ext) && ext !== 'zip') throw new BadUpload('Нужна картинка (png, jpg, webp), видео (mp4, mov, webm, mkv, m4v) или zip с картинками.')
+
+  const body = await readLimited(source, MAX_BYTES)
+  if (body.length === 0) throw new BadUpload('Файл пустой.')
+  if (ext !== 'zip') return [await saveImage(dir, original, body)]
 
   let entries: Record<string, Uint8Array>
   try {
@@ -68,6 +120,6 @@ export async function storeUpload(dataDir: string, originalName: string, body: U
   if (names.length === 0) throw new BadUpload('В архиве нет картинок (png, jpg, webp).')
   if (names.length > MAX_IMAGES) throw new BadUpload(`В архиве больше ${MAX_IMAGES} картинок.`)
   const out: Upload[] = []
-  for (const entry of names) out.push(await save(dir, cleanOriginal(entry), entries[entry]!)) // имя записи — только как подпись
+  for (const entry of names) out.push(await saveImage(dir, cleanOriginal(entry), entries[entry]!)) // имя записи — только как подпись
   return out
 }

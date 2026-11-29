@@ -12,8 +12,8 @@ test('/quote: секунды = estSeconds × число элементов, кр
   const three = await quote(app, { pipelineId: 'upscale', params: { model: '4xLSDIR.pth' }, items: ['a.png', 'b.png', 'c.png'] })
   assert.equal(three.statusCode, 200)
   const q = three.json()
-  assert.equal(q.seconds, 18)
-  assert.equal(q.credits, 18)
+  assert.equal(q.seconds, 24)
+  assert.equal(q.credits, 24)
   assert.equal(q.steps, 3)
   assert.equal(q.basis, 'manifest')
   assert.equal(q.samples, 0)
@@ -50,7 +50,8 @@ test('/quote: bad_params и not_found', async () => {
 
 test('/pipelines и /pipelines/:id', async () => {
   const { app } = await testApp()
-  assert.equal((await app.inject({ url: '/pipelines' })).json().length, 3)
+  assert.equal((await app.inject({ url: '/pipelines' })).json().length, 4)
+  assert.equal((await app.inject({ url: '/api/pipelines' })).json().length, 4)
   assert.equal((await app.inject({ url: '/pipelines/upscale' })).json().id, 'upscale')
   const miss = await app.inject({ url: '/pipelines/нет' })
   assert.equal(miss.statusCode, 404)
@@ -95,4 +96,41 @@ test('/health с недоступной базой в пуле — тоже db d
   const app = buildApp({ config, catalog: await loadPipelines(config.pipelinesDir), pool })
   assert.equal((await app.inject({ url: '/health' })).json().db, 'down')
   await pool.end()
+})
+
+test('/quote с vary: шагов файлы × значения, хэш зависит от vary', async () => {
+  const { app } = await testApp()
+  const base = { pipelineId: 'upscale', params: {}, items: ['a.png', 'b.png'] }
+  const two = await quote(app, { ...base, vary: { param: 'model', values: ['4x-UltraSharp.pth', '4xLSDIR.pth', 'RealESRGAN_x4plus.pth'] } })
+  assert.equal(two.statusCode, 200) // model в params не нужен, он варьируется
+  const q = two.json()
+  assert.equal(q.steps, 6)
+  assert.equal(q.seconds, 8 * 6)
+  assert.equal(q.credits, q.seconds)
+  const other = (await quote(app, { ...base, vary: { param: 'model', values: ['4x-UltraSharp.pth', '4xLSDIR.pth'] } })).json()
+  assert.notEqual(q.paramsHash, other.paramsHash)
+  assert.notEqual(other.paramsHash, (await quote(app, base)).json().paramsHash)
+  // без items — один файл на вариант
+  assert.equal((await quote(app, { pipelineId: 'upscale', params: { image: 'a.png' }, vary: { param: 'model', values: ['4xLSDIR.pth', 'RealESRGAN_x4plus.pth'] } })).json().steps, 2)
+})
+
+test('/quote с vary: bad_params', async () => {
+  const { app } = await testApp()
+  const p = { pipelineId: 'product-scene', params: { image: 'x.png', prompt: 'x' } }
+  const cases: Array<[unknown, RegExp]> = [
+    [{ ...p, vary: { param: 'нет', values: [1, 2] } }, /нет параметра/],
+    [{ ...p, vary: { param: 'prompt', values: ['a', 'b'] } }, /нельзя сравнивать/],
+    [{ ...p, vary: { param: 'seed', values: [1] } }, /от 2 до 12/],
+    [{ ...p, vary: { param: 'seed', values: Array.from({ length: 13 }, (_, i) => i) } }, /от 2 до 12/],
+    [{ ...p, vary: { param: 'seed', values: [1, 1] } }, /повторяются/],
+    [{ ...p, vary: { param: 'width', values: [512, 4000] } }, /больше 1536/],
+    [{ ...p, vary: { param: 'width', values: [512, 'x'] } }, /целым числом/],
+    [{ pipelineId: 'upscale', params: { image: 'a.png' }, vary: { param: 'model', values: ['4xLSDIR.pth', 'нет.pth'] } }, /не из списка/],
+    [{ ...p, vary: 5 }, /vary должен быть/],
+  ]
+  for (const [body, re] of cases) {
+    const res = await quote(app, body)
+    assert.equal(res.statusCode, 400, JSON.stringify(body))
+    assert.match(res.json().message, re)
+  }
 })
