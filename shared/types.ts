@@ -207,7 +207,7 @@ export interface Upload extends Media {
 export interface ApiError {
   error: string // короткий код: not_found, bad_params, not_implemented
   message: string // по-русски, для человека
-  stage?: number // для not_implemented: на каком этапе docs/roadmap.md это появится
+  stage?: number | string // для not_implemented: на каком шаге docs/roadmap.md это появится (бывает «1б», «4б»)
 }
 
 /**
