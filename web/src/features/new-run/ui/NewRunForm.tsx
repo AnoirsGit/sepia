@@ -5,15 +5,15 @@ import { api, DEFAULT_BUDGET, errorText } from '@/shared/api'
 import { Button } from '@/shared/ui/Button'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { countWord, formatDuration } from '@/shared/lib/format'
-import { buildRequest, defaultValues, missingFields, type Draft } from '../model/request'
+import { buildRequest, compareParam, defaultValues, missingFields, stepsFormula, type Draft } from '../model/request'
 import { useQuote } from '../model/useQuote'
-import { ImageField } from './ImageField'
-import { IntField, SeedField, SelectField, TextField } from './ParamFields'
+import { MediaField } from './MediaField'
+import { CompareSelectField, IntField, SeedField, SelectField, TextField } from './ParamFields'
 
 /** Форма строится из `params` описания пайплайна: новый пайплайн не требует нового кода. */
 export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
   const nav = useNavigate()
-  const [draft, setDraft] = useState<Draft>(() => ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1 }))
+  const [draft, setDraft] = useState<Draft>(() => ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null }))
   // Хэш, для которого человек уже нажал «Разрешить». Поменял поле — хэш другой — согласие не действует.
   const [approvedHash, setApprovedHash] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -47,8 +47,9 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
         const isEach = pipeline.each?.param === prm.name
         switch (prm.type) {
           case 'image':
+          case 'video':
             return (
-              <ImageField
+              <MediaField
                 key={prm.name} param={prm} many={isEach} max={isEach ? pipeline.each!.max : undefined}
                 value={draft.uploads[prm.name] ?? []}
                 onChange={(u) => setDraft((d) => ({ ...d, uploads: { ...d.uploads, [prm.name]: u } }))}
@@ -66,6 +67,15 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
               />
             )
           case 'select':
+            if (compareParam(pipeline)?.name === prm.name) {
+              return (
+                <CompareSelectField
+                  key={prm.name} param={prm} value={String(draft.values[prm.name] ?? prm.default ?? '')} onChange={(v) => set(prm.name, v)}
+                  vary={draft.vary?.param === prm.name ? draft.vary.values : null} word={prm.name === 'model' ? 'модели' : 'варианты'}
+                  onVary={(vals) => setDraft((d) => ({ ...d, vary: vals ? { param: prm.name, values: vals as string[] } : null }))}
+                />
+              )
+            }
             return <SelectField key={prm.name} param={prm} value={String(draft.values[prm.name] ?? prm.default ?? '')} onChange={(v) => set(prm.name, v)} />
         }
       })}
@@ -77,7 +87,7 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
           <p role="alert" className="text-st-fail">{quoteError}</p>
         ) : quote ? (
           <p className="num" aria-live="polite">
-            Оценка: {countWord(quote.steps, 'шаг', 'шага', 'шагов')} · ~{formatDuration(quote.seconds)} карты ·{' '}
+            Оценка: {req ? stepsFormula(pipeline, req, quote.steps) : countWord(quote.steps, 'шаг', 'шага', 'шагов')} · ~{formatDuration(quote.seconds)} карты ·{' '}
             <span className="font-sans text-mute">
               {quote.basis === 'manifest' ? 'по описанию пайплайна (своих замеров пока нет)' : `по ${countWord(quote.samples, 'прошлому прогону', 'прошлым прогонам', 'прошлым прогонам')}`}
             </span>

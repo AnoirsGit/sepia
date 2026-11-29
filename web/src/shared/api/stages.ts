@@ -27,8 +27,8 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   subscribe: { live: false, stage: 4 },
 }
 
-/** Экраны без своего метода в `Api`. */
-export const screenStages = { journal: 6 as Stage }
+/** Экраны без своего метода в `Api`. Сравнение двух файлов с диска работает сразу (шаг 0), сравнение по прогону — с картинками карты (1б). */
+export const screenStages = { journal: 6 as Stage, compareRun: '1б' as Stage }
 
 export type ApiMode = 'mock' | 'http'
 export const apiMode: ApiMode = import.meta.env.VITE_API === 'http' ? 'http' : 'mock'

@@ -19,6 +19,13 @@ const http = createHttpApi()
  */
 const pick = <K extends keyof Api>(k: K): Api => (apiMode === 'http' && stages[k].live ? http : mock)
 
+/**
+ * Откуда взять оригинал по имени загруженного файла. На сервере это GET /files/uploads/:name (контракт),
+ * на подделке — адрес из браузера или демо-папки. Нужен окну сравнения по прогону.
+ */
+export const originalUrl = (name: string): string =>
+  apiMode === 'http' && stages.upload.live ? `/api/files/uploads/${encodeURIComponent(name)}` : mock.originalUrl(name)
+
 export const api: Api = {
   health: () => pick('health').health(),
   gpu: () => pick('gpu').gpu(),

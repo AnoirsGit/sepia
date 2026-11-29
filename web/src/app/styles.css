@@ -1,25 +1,75 @@
 @import "tailwindcss";
 
-/* Тёмный, плотный, без украшений. Один акцент (охра, от слова sepia); остальные цвета — только у состояний. */
+/*
+ * Вид как у атласа: нейтральные — zinc, акцент — sea (600 в светлой теме, 400 в тёмной).
+ * Цвета лежат в обычных переменных, а Tailwind читает их через `@theme inline`: так одна и та же
+ * утилита (`bg-panel`, `text-mute`) меняет цвет вместе с темой устройства, без `dark:` на каждом элементе.
+ */
+:root {
+  color-scheme: light dark;
+  --bg: #fafafa;       /* zinc-50 */
+  --panel: #ffffff;
+  --raise: #f4f4f5;    /* zinc-100 */
+  --line: #e4e4e7;     /* zinc-200 */
+  --ink: #18181b;      /* zinc-900 */
+  --mute: #52525b;     /* zinc-600: на белом и на zinc-100 держит контраст ≥ 7 */
+  --accent: #0e7c86;   /* sea-600 */
+  --accent-ink: #ffffff;
+  --accent-soft: #d6f1f3; /* sea-100 */
+  --st-running: #2563eb;
+  --st-queued: #71717a;
+  --st-approval: #7c3aed;
+  --st-cancelling: #b45309;
+  --st-ok: #15803d;
+  --st-fail: #dc2626;
+  --st-stopped: #71717a;
+  --st-unknown: #be185d;
+  --stage: #e4e4e7;    /* фон под картинкой в окне сравнения */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #09090b;     /* zinc-950 */
+    --panel: #18181b;  /* zinc-900 */
+    --raise: #27272a;  /* zinc-800 */
+    --line: #3f3f46;   /* zinc-700 */
+    --ink: #f4f4f5;
+    --mute: #a1a1aa;   /* zinc-400 */
+    --accent: #45b7c1; /* sea-400 */
+    --accent-ink: #072c31;
+    --accent-soft: #15454b;
+    --st-running: #5aa9ff;
+    --st-queued: #9aa3ad;
+    --st-approval: #b794f4;
+    --st-cancelling: #e3c34a;
+    --st-ok: #56c271;
+    --st-fail: #ef6a6a;
+    --st-stopped: #7d8791;
+    --st-unknown: #ee7fc8;
+    --stage: #000000;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raise: var(--raise);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-mute: var(--mute);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-stage: var(--stage);
+  --color-st-running: var(--st-running);
+  --color-st-queued: var(--st-queued);
+  --color-st-approval: var(--st-approval);
+  --color-st-cancelling: var(--st-cancelling);
+  --color-st-ok: var(--st-ok);
+  --color-st-fail: var(--st-fail);
+  --color-st-stopped: var(--st-stopped);
+  --color-st-unknown: var(--st-unknown);
+}
 @theme {
-  --color-bg: #0d0f11;
-  --color-panel: #14171a;
-  --color-raise: #1b1f23;
-  --color-line: #272c31;
-  --color-ink: #dadee2;
-  --color-mute: #8d96a0;
-  --color-accent: #d6a46a;
-  --color-accent-ink: #1a1206;
-
-  --color-st-running: #5aa9ff;
-  --color-st-queued: #9aa3ad;
-  --color-st-approval: #b794f4;
-  --color-st-cancelling: #e3c34a;
-  --color-st-ok: #56c271;
-  --color-st-fail: #ef6a6a;
-  --color-st-stopped: #7d8791;
-  --color-st-unknown: #ee7fc8;
-
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -30,15 +80,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-html { color-scheme: dark; }
 body {
   margin: 0;
-  background: var(--color-bg);
-  color: var(--color-ink);
+  background: var(--bg);
+  color: var(--ink);
   font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.45;
 }
 /* Фокус с клавиатуры всегда виден. */
-:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button, a, input, select, textarea { font: inherit; }

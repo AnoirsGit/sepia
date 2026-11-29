@@ -1,0 +1,93 @@
+{
+ "chart-4x-UltraSharp.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 44174
+ },
+ "chart-4xLSDIR.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 43311
+ },
+ "chart-4x_NMKD-Siax_200k.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 42246
+ },
+ "chart-RealESRGAN_x4plus.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 41947
+ },
+ "chart-orig.png": {
+  "kind": "image",
+  "width": 192,
+  "height": 192,
+  "seconds": null,
+  "bytes": 7527
+ },
+ "clip-4x-UltraSharp.mp4": {
+  "kind": "video",
+  "width": 1280,
+  "height": 720,
+  "seconds": 3.0,
+  "bytes": 529202
+ },
+ "clip-RealESRGAN_x2plus.mp4": {
+  "kind": "video",
+  "width": 640,
+  "height": 360,
+  "seconds": 3.0,
+  "bytes": 191406
+ },
+ "clip-orig.mp4": {
+  "kind": "video",
+  "width": 320,
+  "height": 180,
+  "seconds": 3.0,
+  "bytes": 257285
+ },
+ "fractal-4x-UltraSharp.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 110994
+ },
+ "fractal-4xLSDIR.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 107243
+ },
+ "fractal-4x_NMKD-Siax_200k.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 102872
+ },
+ "fractal-RealESRGAN_x4plus.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 100323
+ },
+ "fractal-orig.png": {
+  "kind": "image",
+  "width": 192,
+  "height": 192,
+  "seconds": null,
+  "bytes": 66100
+ }
+}

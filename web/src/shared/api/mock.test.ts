@@ -148,3 +148,50 @@ describe('новые состояния и контракт', () => {
     await expect(api.upload(new Blob([zip(501).slice().buffer]), 'big.zip')).rejects.toMatchObject({ message: expect.stringContaining('больше 500') })
   })
 })
+
+describe('сравнение вариантов в подделке', () => {
+  const models = ['4x-UltraSharp.pth', '4xLSDIR.pth']
+  it('оценка и шаги считаются «файлы × значения», seq = i × значений + v + 1', async () => {
+    const api = fresh()
+    const req = { pipelineId: 'upscale', params: {}, items: ['a.png', 'b.png', 'c.png'], vary: { param: 'model', values: models } }
+    const q = await api.quote(req)
+    expect(q.steps).toBe(6)
+    expect(q.seconds).toBe(6 * 8)
+    const run = await api.createRun(req)
+    expect(run.steps).toBe(6)
+    expect(run.vary).toEqual(req.vary)
+    const d = await api.getRun(run.id)
+    expect(d.steps.map((s) => [s.seq, s.item, s.variant])).toEqual([
+      [1, 'a.png', models[0]], [2, 'a.png', models[1]], [3, 'b.png', models[0]], [4, 'b.png', models[1]], [5, 'c.png', models[0]], [6, 'c.png', models[1]],
+    ])
+  })
+  it('согласие привязано и к vary: другие значения — другой хэш', async () => {
+    const api = fresh()
+    const base = { pipelineId: 'upscale', params: {}, items: ['a.png'] }
+    const q1 = await api.quote({ ...base, vary: { param: 'model', values: models } })
+    const q2 = await api.quote({ ...base, vary: { param: 'model', values: [models[0]!] } })
+    expect(q1.paramsHash).not.toBe(q2.paramsHash)
+  })
+  it('сравнивать нельзя то, чего нет в описании', async () => {
+    await expect(fresh().quote({ pipelineId: 'upscale', params: {}, items: ['a.png'], vary: { param: 'nope', values: [1] } })).rejects.toMatchObject({ error: 'bad_params' })
+  })
+  it('сид-данные: готовые сравнения картинок (2×4) и видео (1×2) с настоящими демо-файлами и разными результатами', async () => {
+    const api = createMockApi({ chaos: quiet })
+    const runs = await api.listRuns()
+    const img = runs.find((r) => r.pipelineId === 'upscale' && r.vary)!
+    const vid = runs.find((r) => r.pipelineId === 'upscale-video' && r.vary)!
+    expect(img.status).toBe('succeeded'); expect(img.steps).toBe(8); expect(img.doneSteps).toBe(8)
+    expect(vid.steps).toBe(2)
+    const d = await api.getRun(img.id)
+    const urls = d.steps.filter((s) => s.item === 'fractal.png').map((s) => s.result!.url)
+    expect(new Set(urls).size).toBe(4)
+    expect(urls.every((u) => u.startsWith('/demo/'))).toBe(true)
+    expect(d.steps[0]!.result).toMatchObject({ kind: 'image', width: 768, height: 768 })
+    expect((await api.getRun(vid.id)).steps[0]!.result).toMatchObject({ kind: 'video', width: 640 })
+    expect(api.originalUrl('fractal.png')).toBe('/demo/fractal-orig.png')
+  })
+  it('видео принимается при загрузке и получает вид video', async () => {
+    const up = await fresh().upload(new Blob(['x'], { type: 'video/mp4' }), 'clip.mp4')
+    expect(up[0]).toMatchObject({ kind: 'video', name: 'clip.mp4' })
+  })
+})

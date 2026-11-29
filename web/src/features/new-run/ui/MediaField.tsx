@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { PipelineParam, Upload } from '@contract'
 import { api, errorText } from '@/shared/api'
-import { countWord, formatBytes } from '@/shared/lib/format'
+import { countWord, formatBytes, formatDuration } from '@/shared/lib/format'
 
 interface Props {
   param: PipelineParam
@@ -12,7 +12,7 @@ interface Props {
   onChange: (u: Upload[]) => void
 }
 
-export function ImageField({ param, many, max, value, onChange }: Props) {
+export function MediaField({ param, many, max, value, onChange }: Props) {
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
@@ -20,12 +20,16 @@ export function ImageField({ param, many, max, value, onChange }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
 
+  const kind = param.type === 'video' ? 'video' : 'image'
+
   async function take(files: File[]) {
     if (!files.length) return
     setBusy(true); setError(null)
     try {
       const batches = await Promise.all(files.map((f) => api.upload(f, f.name)))
       const got = batches.flat()
+      // Поле «картинки» не берёт ролики и наоборот: иначе шаг упал бы уже на карте.
+      if (got.some((u) => u.kind !== kind)) throw new Error(kind === 'video' ? 'Здесь нужны видео (mp4, mov, webm), а не картинки.' : 'Здесь нужны картинки, а не видео.')
       const next = many ? [...value, ...got] : got.slice(0, 1)
       if (max && next.length > max) throw new Error(`Слишком много: у этого пайплайна не больше ${max}.`)
       onChange(next)
@@ -35,7 +39,7 @@ export function ImageField({ param, many, max, value, onChange }: Props) {
         many
           ? zip
             ? `в архиве ${countWord(got.length, 'картинка', 'картинки', 'картинок')} → ${countWord(next.length, 'шаг', 'шага', 'шагов')}`
-            : `${countWord(next.length, 'картинка', 'картинки', 'картинок')} → ${countWord(next.length, 'шаг', 'шага', 'шагов')}`
+            : `${kind === 'video' ? countWord(next.length, 'ролик', 'ролика', 'роликов') : countWord(next.length, 'картинка', 'картинки', 'картинок')} → ${countWord(next.length, 'шаг', 'шага', 'шагов')}`
           : null,
       )
     } catch (e) {
@@ -60,7 +64,7 @@ export function ImageField({ param, many, max, value, onChange }: Props) {
       >
         <input
           ref={input} id={id} type="file" className="sr-only" multiple={many}
-          accept={many ? 'image/*,.zip,application/zip' : 'image/*'}
+          accept={kind === 'video' ? 'video/*' : many ? 'image/*,.zip,application/zip' : 'image/*'}
           onChange={(e) => void take([...(e.target.files ?? [])])}
         />
         <div className="flex flex-wrap items-center gap-3">
@@ -68,19 +72,22 @@ export function ImageField({ param, many, max, value, onChange }: Props) {
             type="button" onClick={() => input.current?.click()} disabled={busy}
             className="min-h-9 cursor-pointer rounded border border-line px-3 py-1.5 hover:bg-raise disabled:opacity-50"
           >
-            {busy ? 'Загружаю…' : many ? 'Выбрать файлы или архив' : 'Выбрать картинку'}
+            {busy ? 'Загружаю…' : kind === 'video' ? (many ? 'Выбрать видео' : 'Выбрать видео') : many ? 'Выбрать файлы или архив' : 'Выбрать картинку'}
           </button>
-          <span className="text-mute">или перетащи сюда{many ? ' (картинки или zip)' : ''}</span>
+          <span className="text-mute">или перетащи сюда{kind === 'video' ? ' (mp4, mov, webm)' : many ? ' (картинки или zip)' : ''}</span>
         </div>
         {param.hint && <p className="mt-2 text-[12px] text-mute">{param.hint}</p>}
         {note && <p className="num mt-2 text-accent" aria-live="polite">{note}</p>}
         {value.length > 0 && (
           <>
-            <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(64px,1fr))] gap-2">
+            <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2">
               {shown.map((u, i) => (
                 <li key={u.name + i} className="overflow-hidden rounded border border-line bg-bg" title={`${u.original} · ${formatBytes(u.bytes)}`}>
-                  {u.url ? <img src={u.url} alt={u.original} className="aspect-square w-full object-cover" /> : <div className="aspect-square" />}
+                  {u.kind === 'video'
+                    ? <video src={`${u.url}#t=0.1`} muted preload="metadata" className="aspect-square w-full bg-stage object-cover" />
+                    : u.url ? <img src={u.url} alt={u.original} className="aspect-square w-full object-cover" /> : <div className="aspect-square" />}
                   <div className="truncate px-1 py-0.5 text-[10px] text-mute">{u.original}</div>
+                  {u.kind === 'video' && <div className="num truncate px-1 pb-0.5 text-[10px] text-mute">{u.seconds != null ? formatDuration(u.seconds) : '—'}{u.width && u.height ? ` · ${u.width}×${u.height}` : ''}</div>}
                 </li>
               ))}
             </ul>
