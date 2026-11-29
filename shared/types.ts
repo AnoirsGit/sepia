@@ -98,8 +98,8 @@ export interface Step {
   providerJobId: string | null
   item: string | number | null // какой файл или сид обрабатывает шаг; считается из `seq`, колонки в базе нет
   variant: string | number | null // значение параметра сравнения у этого шага; null — сравнения нет
-  /** `seconds` — сколько карта считала шаг; остальное — что получилось. */
-  result: ({ url: string; seconds: number } & Media) | null
+  /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика. */
+  result: ({ url: string; gpuSeconds: number } & Media) | null
   error: string | null
   updatedAt: string
 }
@@ -170,6 +170,7 @@ export interface Media {
   width: number | null // null — не смогли прочитать
   height: number | null
   seconds: number | null // длина видео; у картинки null
+  fps?: number | null // частота кадров видео, если удалось прочитать: нужна шагу «кадр вперёд»
   bytes: number | null
 }
 

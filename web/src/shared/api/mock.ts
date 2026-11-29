@@ -92,7 +92,7 @@ const DEMO_GPU_SECONDS: Record<string, number> = {
   '4x-UltraSharp': 9, '4x_NMKD-Siax_200k': 7, '4xLSDIR': 8, RealESRGAN_x4plus: 12, RealESRGAN_x2plus: 38,
 }
 /** Результат-картинка без настоящего файла (заглушка). */
-const placeholderMedia = (url: string, seconds: number): NonNullable<Step['result']> => ({ url, seconds, kind: 'image', width: 320, height: 400, bytes: null })
+const placeholderMedia = (url: string, gpuSeconds: number): NonNullable<Step['result']> => ({ url, gpuSeconds, kind: 'image', width: 320, height: 400, seconds: null, bytes: null })
 
 /** Размеры и длина загруженного файла: читаем его же в браузере. В тестах (без document) честно null. */
 function probeMedia(url: string, kind: 'image' | 'video'): Promise<Pick<Media, 'width' | 'height' | 'seconds'>> {
@@ -262,7 +262,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     r4.steps.forEach((s, i) => {
       s.status = 'succeeded'; s.providerJobId = `cf-${hex(6)}`
       s.result = placeholderMedia(placeholder(`сид ${s.item}`), 47 + i * 3)
-      r4.run.spentCredits += s.result.seconds
+      r4.run.spentCredits += s.result.gpuSeconds
       emit(r4, 'step.submitted', { seq: s.seq }, t - 54 * min + i * 55_000)
       if (i === 1) emit(r4, 'run.reclaimed', { from: 'w1', to: 'w2', reason: 'воркер умер, аренда истекла' }, t - 54 * min + i * 55_000 + 20_000)
       emit(r4, 'step.succeeded', { seq: s.seq, seconds: s.result.seconds }, t - 54 * min + i * 55_000 + 48_000)
@@ -334,7 +334,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         st.status = 'succeeded'; st.providerJobId = `cf-${hex(6)}`
         const res = resultFor(r, st)
         st.result = res
-        r.run.spentCredits += res.seconds
+        r.run.spentCredits += res.gpuSeconds
         emit(r, 'step.submitted', { seq: st.seq }, at + 2000 + i * 12_000)
         emit(r, 'step.succeeded', { seq: st.seq, seconds: res.seconds }, at + 10_000 + i * 12_000)
       })
@@ -382,7 +382,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const ext = p.kind === 'video' ? 'mp4' : 'jpg'
     const file = `${base}-${model}.${ext}`
     const m = demoMedia(file)
-    if (m) return { ...m, url: `/demo/${file}`, seconds: DEMO_GPU_SECONDS[model] ?? p.estSeconds }
+    if (m) return { ...m, url: `/demo/${file}`, gpuSeconds: DEMO_GPU_SECONDS[model] ?? p.estSeconds }
     const label = typeof step.item === 'number' && p.each?.param === 'seed' ? `сид ${step.item}` : String(step.item)
     return placeholderMedia(placeholder(step.variant != null ? `${label} · ${model}` : label), p.estSeconds)
   }

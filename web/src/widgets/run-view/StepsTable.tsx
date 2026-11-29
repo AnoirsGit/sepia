@@ -43,7 +43,7 @@ function Row({ s, progress }: { s: Step; progress: number | null }) {
           <StepStatusBadge status={s.status} />
           {progress != null && <span className="num ml-2 text-mute">{progress}%</span>}
         </td>
-        <td className="num px-3 py-2 text-mute">{s.result ? formatDuration(s.result.seconds) : '—'}</td>
+        <td className="num px-3 py-2 text-mute">{s.result ? formatDuration(s.result.gpuSeconds) : '—'}</td>
         <td className="num px-3 py-2 text-mute" title={s.idempotencyKey}>{shortKey(s.idempotencyKey)}</td>
       </tr>
       {s.status === 'unknown' && (

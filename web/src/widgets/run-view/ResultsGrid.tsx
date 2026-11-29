@@ -12,7 +12,7 @@ export function ResultsGrid({ steps }: { steps: Step[] }) {
             <img src={s.result!.url} alt={`Результат шага ${s.seq}`} className="aspect-[4/5] w-full object-cover" />
           </a>
           <div className="num flex justify-between px-2 py-1 text-[11px] text-mute">
-            <span>шаг {s.seq}</span><span>{formatDuration(s.result!.seconds)}</span>
+            <span>шаг {s.seq}</span><span>{formatDuration(s.result!.gpuSeconds)}</span>
           </div>
         </li>
       ))}

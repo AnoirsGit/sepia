@@ -46,7 +46,7 @@ export function buildFiles(detail: RunDetail, pipeline: Pipeline | undefined, or
         { id: ORIGINAL_ID, label: 'Оригинал', url: originalUrl(name), kind, media: null, gpuSeconds: null, starrable: false },
         ...steps.map((s): Candidate => ({
           id: String(s.variant ?? 'result'), label: variantLabel(s.variant), url: s.result!.url, kind: s.result!.kind,
-          media: s.result!, gpuSeconds: s.result!.seconds, starrable: true,
+          media: s.result!, gpuSeconds: s.result!.gpuSeconds, starrable: true,
         })),
       ],
     }
