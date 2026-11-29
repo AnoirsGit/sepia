@@ -10,3 +10,10 @@ export function eachWord(param: 'image' | 'video' | 'seed' | string, n: number):
 export function varyWord(paramName: string, n: number): string {
   return paramName === 'model' ? countWord(n, 'модель', 'модели', 'моделей') : countWord(n, 'вариант', 'варианта', 'вариантов')
 }
+
+/** Что получилось в результате — по виду пайплайна: «2 ролика», «3 картинки», «1 файл». */
+export function resultWord(kind: 'image' | 'video' | 'tool' | string | undefined, n: number): string {
+  if (kind === 'video') return countWord(n, 'ролик', 'ролика', 'роликов')
+  if (kind === 'tool') return countWord(n, 'файл', 'файла', 'файлов')
+  return countWord(n, 'картинка', 'картинки', 'картинок')
+}

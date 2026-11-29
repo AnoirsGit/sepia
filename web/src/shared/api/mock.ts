@@ -3,7 +3,7 @@
 // воркер «умирает», ответ «теряется» и сверяется — чтобы экраны видели всё, чему учит курс.
 import { unzipSync } from 'fflate'
 import type {
-  Api, GpuStatus, Media, NewRun, Pipeline, Quote, Run, RunDetail, RunEvent, Step, Upload, Vary,
+  Api, GpuStatus, Media, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
 } from '@contract'
 import upscale from '@pipelines/upscale/pipeline.json'
 import productScene from '@pipelines/product-scene/pipeline.json'
@@ -11,6 +11,7 @@ import brandBanner from '@pipelines/brand-banner/pipeline.json'
 import upscaleVideo from '@pipelines/upscale-video/pipeline.json'
 import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
+import { NamingError, planNames } from '../lib/naming'
 
 /** Бюджет прогона по умолчанию, кредитов (1 кредит = 1 с карты): 5 минут, как в примере docs/ui.md. */
 export const DEFAULT_BUDGET = 300
@@ -91,8 +92,9 @@ const demoMedia = (file: string): Media | null => MANIFEST[file] ?? null
 const DEMO_GPU_SECONDS: Record<string, number> = {
   '4x-UltraSharp': 9, '4x_NMKD-Siax_200k': 7, '4xLSDIR': 8, RealESRGAN_x4plus: 12, RealESRGAN_x2plus: 38,
 }
+const DEMO_GPU_SECONDS_VIDEO: Record<string, number> = { RealESRGAN_x2plus: 38, '4x-UltraSharp': 71, '4x_NMKD-Siax_200k': 55 }
 /** Результат-картинка без настоящего файла (заглушка). */
-const placeholderMedia = (url: string, gpuSeconds: number): NonNullable<Step['result']> => ({ url, gpuSeconds, kind: 'image', width: 320, height: 400, seconds: null, bytes: null })
+const placeholderMedia = (url: string, gpuSeconds: number): NonNullable<Step['result']> => ({ url, path: '', gpuSeconds, kind: 'image', width: 320, height: 400, seconds: null, bytes: null })
 
 /** Размеры и длина загруженного файла: читаем его же в браузере. В тестах (без document) честно null. */
 function probeMedia(url: string, kind: 'image' | 'video'): Promise<Pick<Media, 'width' | 'height' | 'seconds'>> {
@@ -125,6 +127,7 @@ interface Rec {
   ticksTotal: number
   chaosRolled: Set<number>
   unknownTicks: number
+  paths: string[] // куда лягут результаты шагов (по seq − 1): считается при постановке
 }
 
 export function createMockApi(opts: MockOptions = {}): MockApi {
@@ -137,6 +140,10 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   const parked = new Set<string>()
   // Загруженные файлы по имени: на сервере их отдаёт /files/uploads/:name, здесь — адреса из браузера и демо-папки.
   const uploads = new Map<string, Upload>()
+  // Что уже лежит в корне результатов: «пара готовых» файлов и результаты всех прогонов. Нужно правилу «занятое не затираем».
+  const takenPaths = new Set<string>(['cat__4x-UltraSharp.png', 'cat__upscale.png', 'клиент/баннеры/cat__4x-UltraSharp.png'])
+  const ROOT = '~/Pictures/sepia'
+  const OUTPUT_DIRS = ['клиент/баннеры', 'клиент/апскейл', 'личное/видео', 'тесты']
   let eventId = 0
   let streamUp = true
   const iso = (t = now()) => new Date(t).toISOString()
@@ -212,15 +219,18 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     for (const r of recs.values()) if (r.run.status !== 'queued') r.run.position = null
   }
 
-  function makeRec(pipelineId: string, params: Run['params'], items: Array<string | number>, createdAt: number, status: Run['status'], vary: Vary | null = null): Rec {
+  function makeRec(pipelineId: string, params: Run['params'], items: Array<string | number>, createdAt: number, status: Run['status'], vary: Vary | null = null, save: SaveOptions | null = null, at: Date = new Date(now())): Rec {
     const id = `run_${hex(8)}`
     const p = pipelineOf(pipelineId)
     const run: Run = {
-      id, pipelineId, status, params, items, vary, steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
+      id, pipelineId, status, params, items, vary, save, steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
       attempt: 0, cancelRequested: false, error: null, position: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
-    const rec: Rec = { run, steps: stepsFor(id, items, createdAt, vary), events: [], progress: 0, ticksLeft: total, ticksTotal: total, chaosRolled: new Set(), unknownTicks: 0 }
+    // Имена считаем сразу, при постановке: так «Получится» и итог совпадают, а занятые имена видны следующему прогону.
+    const plan = planNames({ req: { pipelineId, params, items, vary: vary ?? undefined, save: save ?? undefined }, pipeline: p, taken: takenPaths, now: at, run: id.slice(4, 10), items })
+    plan.files.forEach((f) => takenPaths.add(f.path))
+    const rec: Rec = { run, steps: stepsFor(id, items, createdAt, vary), events: [], progress: 0, ticksLeft: total, ticksTotal: total, chaosRolled: new Set(), unknownTicks: 0, paths: plan.files.map((f) => f.path) }
     recs.set(id, rec)
     return rec
   }
@@ -292,7 +302,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r7, 'run.queued', {}, t - 20 * min)
     parked.add(r7.run.id)
     // 2) Шаг unknown: ответ потерялся, сверка не помогла.
-    const r8 = makeRec('product-scene', { image: 'tube.png', prompt: 'камень, вода, холодный свет', width: 1024, height: 1280 }, [21, 22, 23], t - 6 * min, 'running')
+    const r8 = makeRec('product-scene', { image: 'tube.png', prompt: 'камень, вода, холодный свет', width: 1024, height: 1280 }, [21, 22, 23], t - 6 * min, 'failed')
     r8.run.attempt = 2
     emit(r8, 'run.queued', {}, t - 6 * min)
     emit(r8, 'run.claimed', { worker: 'w1' }, t - 6 * min + 1000)
@@ -304,7 +314,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     r8.steps[1]!.status = 'unknown'; r8.steps[1]!.providerJobId = `cf-${hex(6)}`
     emit(r8, 'step.submitted', { seq: 2 }, t - 4 * min + 5000)
     emit(r8, 'step.unknown', { seq: 2, reason: 'ответ провайдера потерялся, сверка не нашла задачу' }, t - 3 * min)
-    parked.add(r8.run.id)
+    // Карта одна — активный прогон один: прогон с неизвестным шагом остановлен до ручной проверки, а не «идёт».
+    r8.run.error = 'шаг 2: исход неизвестен, нужна ручная проверка'
+    emit(r8, 'run.failed', { error: r8.run.error }, t - 2 * min)
     // 3) Готово частично: 4 из 5, один шаг упал.
     const r9 = makeRec('upscale', { model: '4xLSDIR.pth' }, ['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png'], t - 25 * min, 'failed')
     r9.run.attempt = 1; r9.run.error = 'шаг 3 упал: файл повреждён'
@@ -343,6 +355,17 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const models = (pipelines.find((x) => x.id === 'upscale')!.params.find((x) => x.name === 'model')!.options ?? []).filter((m) => m !== 'RealESRGAN_x2plus.pth')
     finished('upscale', ['fractal.png', 'chart.png'], { param: 'model', values: models }, t - 12 * min)
     finished('upscale-video', ['clip.mp4'], { param: 'model', values: ['RealESRGAN_x2plus.pth', '4x-UltraSharp.pth'] }, t - 8 * min)
+    // Тот же ролик, прогнанный вчера другой моделью: окно «по файлу» показывает результаты из двух разных прогонов.
+    const old = makeRec('upscale-video', { model: '4x_NMKD-Siax_200k.pth' }, ['clip.mp4'], t - 26 * 60 * min, 'succeeded', null, null, new Date(t - 26 * 60 * min))
+    old.run.attempt = 1
+    emit(old, 'run.queued', {}, t - 26 * 60 * min)
+    emit(old, 'run.claimed', { worker: 'w1' }, t - 26 * 60 * min + 1000)
+    const os = old.steps[0]!
+    os.status = 'succeeded'; os.providerJobId = `cf-${hex(6)}`; os.result = resultFor(old, os); old.run.spentCredits = os.result.gpuSeconds
+    emit(old, 'step.succeeded', { seq: 1, seconds: os.result.gpuSeconds }, t - 26 * 60 * min + 60_000)
+    emit(old, 'run.succeeded', {}, t - 26 * 60 * min + 61_000)
+    // Результаты без настоящих файлов тоже получают путь — тот, что посчитан при постановке.
+    for (const r of recs.values()) for (const st of r.steps) if (st.result && !st.result.path) st.result.path = r.paths[st.seq - 1] ?? ''
     renumber()
   }
 
@@ -382,9 +405,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const ext = p.kind === 'video' ? 'mp4' : 'jpg'
     const file = `${base}-${model}.${ext}`
     const m = demoMedia(file)
-    if (m) return { ...m, url: `/demo/${file}`, gpuSeconds: DEMO_GPU_SECONDS[model] ?? p.estSeconds }
+    if (m) return { ...m, url: `/demo/${file}`, path: rec.paths[step.seq - 1] ?? '', gpuSeconds: (ext === 'mp4' ? DEMO_GPU_SECONDS_VIDEO : DEMO_GPU_SECONDS)[model] ?? p.estSeconds }
     const label = typeof step.item === 'number' && p.each?.param === 'seed' ? `сид ${step.item}` : String(step.item)
-    return placeholderMedia(placeholder(step.variant != null ? `${label} · ${model}` : label), p.estSeconds)
+    return { ...placeholderMedia(placeholder(step.variant != null ? `${label} · ${model}` : label), p.estSeconds), path: rec.paths[step.seq - 1] ?? '' }
   }
 
   function advance(rec: Rec) {
@@ -433,6 +456,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   }
 
   const copy = <T,>(x: T): T => structuredClone(x)
+  /** Ошибка имён → тело контракта `bad_params`: сообщение по-русски, с названием поля в начале («Папка: …»). */
+  const toApiFail = (e: unknown) => (e instanceof NamingError ? new ApiFail({ error: 'bad_params', message: e.message }) : e)
   const get = (id: string) => {
     const r = recs.get(id)
     if (!r) throw new ApiFail({ error: 'not_found', message: `Прогона ${id} нет.` })
@@ -511,13 +536,33 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
     async quote(req) { return quoteOf(req) },
 
+    async listOutputDirs() { return { root: ROOT, dirs: OUTPUT_DIRS.slice() } },
+
+    async planOutputs(req): Promise<OutputPlan> {
+      const p = pipelineOf(req.pipelineId)
+      const items = itemsOf(req, p)
+      varyOf(req, p)
+      try {
+        const r = planNames({ req, pipeline: p, taken: takenPaths, now: new Date(now()), run: paramsHash({ ...req, items }).slice(0, 6), items })
+        return { root: ROOT, files: r.files, warnings: r.warnings }
+      } catch (e) { throw toApiFail(e) }
+    },
+
+    /** Все готовые результаты одного исходника — из любых прогонов и пайплайнов, старые первыми. */
+    async resultsFor(item) {
+      return [...recs.values()]
+        .flatMap((r) => r.steps.filter((st) => st.status === 'succeeded' && st.result && String(st.item) === item).map((st) => ({ run: view(r), step: copy(st) })))
+        .sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt) || a.step.seq - b.step.seq)
+    },
+
     async createRun(req) {
       const p = pipelineOf(req.pipelineId)
       const q = quoteOf(req)
       const items = itemsOf(req, p)
       const budget = req.budgetCredits ?? DEFAULT_BUDGET
       const over = q.credits > budget
-      const rec = makeRec(req.pipelineId, req.params, items, now(), over ? 'waiting_approval' : 'queued', varyOf(req, p))
+      let rec: Rec
+      try { rec = makeRec(req.pipelineId, req.params, items, now(), over ? 'waiting_approval' : 'queued', varyOf(req, p), req.save ?? null) } catch (e) { throw toApiFail(e) }
       rec.run.budgetCredits = budget
       emit(rec, 'run.queued')
       if (over) emit(rec, 'run.waiting_approval', { credits: q.credits, budget })

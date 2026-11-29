@@ -68,7 +68,9 @@ export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, 
   const audibleSlot = audio === 'off' ? null : mode === 'blink' ? (showB ? 'b' : 'a') : audio
   const audibleCand = audio === 'a' ? a : audio === 'b' ? b : null
   const audibleKey = mode === 'grid' ? (audibleCand ? `g-${audibleCand.id}` : null) : audibleSlot
-  const sync = useVideoSync(audibleKey)
+  // Шаг по кадру — по настоящей частоте кадров ролика, если её удалось прочитать; иначе 24.
+  const fps = ([audibleCand, a, b].find((c) => c?.kind === 'video' && c.media?.fps)?.media?.fps) ?? 24
+  const sync = useVideoSync(audibleKey, fps)
   const hasVideo = (mode === 'grid' ? candidates : [a, b]).some((c) => c.kind === 'video')
 
   const pan = useCallback((dx: number, dy: number, box: Size) => setView((v) => panBy(v, dx, dy, box, content)), [content])

@@ -6,7 +6,7 @@ import { clampTime, masterIndex, needsSeek, stepTime } from '../lib/video'
  * Элементы <video> регистрируются под ключами ('a', 'b' или 'g-<вариант>'); первый из них (или тот, чей звук включён)
  * считается главным, остальные подтягиваются к нему, если разошлись больше порога.
  */
-export function useVideoSync(audibleKey: string | null) {
+export function useVideoSync(audibleKey: string | null, fps = 24) {
   const els = useRef(new Map<string, HTMLVideoElement>())
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
@@ -75,9 +75,9 @@ export function useVideoSync(audibleKey: string | null) {
   const step = useCallback((dir: 1 | -1) => {
     pause()
     const m = master()
-    if (m) seek(stepTime(m.currentTime, dir, m.duration))
+    if (m) seek(stepTime(m.currentTime, dir, m.duration, fps))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pause, seek])
+  }, [pause, seek, fps])
   const setSpeed = useCallback((s: number) => {
     state.current.speed = s; setSpeedState(s)
     for (const v of els.current.values()) v.playbackRate = s

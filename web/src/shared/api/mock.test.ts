@@ -110,7 +110,7 @@ describe('mock api', () => {
     const api = createMockApi({ chaos: quiet })
     const st = (await api.listRuns()).map((r) => r.status)
     for (const s of ['running', 'queued', 'waiting_approval', 'succeeded', 'failed', 'cancelled']) expect(st).toContain(s)
-    expect(st.filter((s) => s === 'running')).toHaveLength(2) // идущий и «замороженный» с шагом unknown
+    expect(st.filter((s) => s === 'running')).toHaveLength(1) // карта одна — активный прогон один
   })
 })
 
@@ -137,7 +137,8 @@ describe('новые состояния и контракт', () => {
     for (let i = 0; i < 30; i++) api.tick()
     const runs = await api.listRuns()
     expect(runs.find((r) => r.error?.includes('некому взять'))?.status).toBe('queued')
-    const unk = runs.find((r) => r.status === 'running' && r.pipelineId === 'product-scene')!
+    // прогон с шагом unknown остановлен до ручной проверки: он не «идёт», хотя шаг остался неизвестным
+    const unk = runs.find((r) => r.status === 'failed' && r.pipelineId === 'product-scene')!
     expect((await api.getRun(unk.id)).steps.some((s) => s.status === 'unknown')).toBe(true)
     expect(runs.some((r) => r.status === 'failed' && r.doneSteps === 4 && r.steps === 5)).toBe(true)
   })
@@ -193,5 +194,37 @@ describe('сравнение вариантов в подделке', () => {
   it('видео принимается при загрузке и получает вид video', async () => {
     const up = await fresh().upload(new Blob(['x'], { type: 'video/mp4' }), 'clip.mp4')
     expect(up[0]).toMatchObject({ kind: 'video', name: 'clip.mp4' })
+  })
+})
+
+describe('папка и имена результатов в подделке', () => {
+  it('planOutputs: по умолчанию, с папкой, с занятым именем, с ошибками по-русски', async () => {
+    const api = createMockApi({ chaos: quiet })
+    expect((await api.listOutputDirs()).dirs.length).toBeGreaterThan(2)
+    const base = { pipelineId: 'upscale', params: {}, items: ['cat.png'] }
+    const free = await api.planOutputs({ ...base, vary: { param: 'model', values: ['4x-UltraSharp.pth', '4xLSDIR.pth'] } })
+    // cat__4x-UltraSharp.png «уже лежит» в корне — первое имя получает -2
+    expect(free.files.map((f) => f.path)).toEqual(['cat__4x-UltraSharp-2.png', 'cat__4xLSDIR.png'])
+    expect(free.warnings).toEqual(['имя занято, будет cat__4x-UltraSharp-2.png'])
+    const inDir = await api.planOutputs({ ...base, save: { dir: 'тесты', pattern: '{date}_{name}' } })
+    expect(inDir.files[0]!.path).toMatch(/^тесты\/\d{4}-\d\d-\d\d_cat\.png$/)
+    await expect(api.planOutputs({ ...base, save: { dir: '../x' } })).rejects.toMatchObject({ error: 'bad_params', message: expect.stringContaining('Папка') })
+    await expect(api.planOutputs({ ...base, save: { pattern: '{что}' } })).rejects.toMatchObject({ error: 'bad_params', message: expect.stringContaining('Шаблон') })
+  })
+  it('createRun хранит save, результаты получают path; занятое следующий прогон обходит', async () => {
+    const api = createMockApi({ seedData: false, chaos: quiet })
+    const req = { pipelineId: 'upscale', params: {}, items: ['a.png'], save: { dir: 'x', pattern: '{name}' } }
+    const r1 = await api.createRun(req)
+    expect(r1.save).toEqual(req.save)
+    for (let i = 0; i < 12; i++) api.tick()
+    expect((await api.getRun(r1.id)).steps[0]!.result!.path).toBe('x/a.png')
+    expect((await api.planOutputs(req)).files[0]!.path).toBe('x/a-2.png')
+  })
+  it('resultsFor: ролик из двух разных прогонов', async () => {
+    const api = createMockApi({ chaos: quiet })
+    const res = await api.resultsFor('clip.mp4')
+    expect(new Set(res.map((r) => r.run.id)).size).toBe(2)
+    expect(res.length).toBe(3)
+    expect(res.every((r) => r.step.result!.kind === 'video')).toBe(true)
   })
 })

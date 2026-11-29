@@ -5,15 +5,16 @@ import { api, DEFAULT_BUDGET, errorText } from '@/shared/api'
 import { Button } from '@/shared/ui/Button'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { countWord, formatDuration } from '@/shared/lib/format'
-import { buildRequest, compareParam, defaultValues, missingFields, stepsFormula, type Draft } from '../model/request'
+import { buildRequest, compareParam, defaultValues, loadSave, missingFields, rememberSave, stepsFormula, type Draft } from '../model/request'
 import { useQuote } from '../model/useQuote'
 import { MediaField } from './MediaField'
+import { SaveBlock } from './SaveBlock'
 import { CompareSelectField, IntField, SeedField, SelectField, TextField } from './ParamFields'
 
 /** Форма строится из `params` описания пайплайна: новый пайплайн не требует нового кода. */
 export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
   const nav = useNavigate()
-  const [draft, setDraft] = useState<Draft>(() => ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null }))
+  const [draft, setDraft] = useState<Draft>(() => ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null, save: loadSave(pipeline.id) }))
   // Хэш, для которого человек уже нажал «Разрешить». Поменял поле — хэш другой — согласие не действует.
   const [approvedHash, setApprovedHash] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -79,6 +80,8 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
             return <SelectField key={prm.name} param={prm} value={String(draft.values[prm.name] ?? prm.default ?? '')} onChange={(v) => set(prm.name, v)} />
         }
       })}
+
+      <SaveBlock save={draft.save} compare={!!draft.vary} req={req} onChange={(save) => { rememberSave(pipeline.id, save); setDraft((d) => ({ ...d, save })) }} />
 
       <Panel className="p-3">
         {missing.length > 0 ? (

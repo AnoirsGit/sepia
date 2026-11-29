@@ -3,7 +3,7 @@ import { formatDuration } from '@/shared/lib/format'
 
 export function ResultsGrid({ steps }: { steps: Step[] }) {
   const done = steps.filter((s) => s.result)
-  if (!done.length) return <p className="text-mute">Картинок пока нет.</p>
+  if (!done.length) return <p className="text-mute">Результатов пока нет.</p>
   return (
     <ul className="grid grid-cols-[repeat(auto-fill,minmax(110px,1fr))] gap-2">
       {done.map((s) => (

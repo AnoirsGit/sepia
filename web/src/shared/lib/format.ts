@@ -53,3 +53,10 @@ export function isSameLocalDay(iso: string, now: number): boolean {
   const b = new Date(now)
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
+
+/** «30.11 14:05» — когда сделан результат; год не нужен, пока смотрим на свежее. */
+export function formatShortDate(iso: string): string {
+  const d = new Date(iso)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`
+}

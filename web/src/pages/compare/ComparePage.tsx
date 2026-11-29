@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { Candidate } from '@/features/compare/lib/files'
 import { CompareViewer } from '@/features/compare/ui/CompareViewer'
+import { Link } from 'react-router'
+import { useSources } from '@/features/compare/model/useSources'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { IconUpload } from '@/shared/ui/icons'
 import { formatBytes } from '@/shared/lib/format'
@@ -44,6 +46,8 @@ export function ComparePage() {
     else { if (b) URL.revokeObjectURL(b.url); setB(toCandidate(f, 'free-b', k)) }
   }
 
+  const [picking, setPicking] = useState(false)
+  const { sources, error: sourcesError } = useSources(picking)
   const ready = a && b
   return (
     <>
@@ -69,6 +73,34 @@ export function ComparePage() {
           </div>
         ))}
         <p className="text-[12px] text-mute sm:col-span-2">Можно перетащить оба сразу. С телефона файлы берутся из галереи.</p>
+      </div>
+
+      <div className="mb-4">
+        <button type="button" aria-expanded={picking} onClick={() => setPicking((v) => !v)} className="min-h-9 cursor-pointer rounded-md border border-line px-3 py-1.5 hover:bg-raise">
+          Выбрать исходник
+        </button>
+        <span className="ml-3 text-[12px] text-mute">все результаты одного файла из любых прогонов</span>
+        {picking && (
+          <Panel className="mt-3 p-3">
+            {sourcesError ? <Notice tone="error">{sourcesError}</Notice>
+              : !sources ? <p className="text-mute">Ищу файлы с результатами…</p>
+              : sources.length === 0 ? <p className="text-mute">Пока нет ни одного файла с готовым результатом.</p>
+              : (
+                <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2">
+                  {sources.map((s) => (
+                    <li key={s.name}>
+                      <Link to={`/compare/file/${encodeURIComponent(s.name)}`} className="flex items-center gap-2 rounded-md border border-line bg-panel p-1.5 hover:bg-raise">
+                        {s.kind === 'video'
+                          ? <video src={`${s.url}#t=0.1`} muted preload="metadata" className="size-12 shrink-0 rounded bg-stage object-cover" />
+                          : <img src={s.url} alt="" className="size-12 shrink-0 rounded bg-stage object-cover" />}
+                        <span className="min-w-0"><span className="block truncate font-medium">{s.name}</span><span className="num block text-[12px] text-mute">{s.results} рез. · {s.runs} {s.runs === 1 ? 'прогон' : 'прогона'}</span></span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+          </Panel>
+        )}
       </div>
 
       {error && <div className="mb-3"><Notice tone="error">{error}</Notice></div>}
