@@ -1,0 +1,25 @@
+{
+  "name": "@sepia/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "node --watch src/main.ts",
+    "start": "node src/main.ts",
+    "test": "node --test --test-concurrency=2 test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "check:pipelines": "node src/cli/check-pipelines.ts"
+  },
+  "dependencies": {
+    "fastify": "^5.0.0",
+    "fflate": "^0.8.2",
+    "pg": "^8.13.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.11.0",
+    "typescript": "^5.7.0"
+  }
+}

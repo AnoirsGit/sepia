@@ -1,0 +1,91 @@
+// Каталог пайплайнов: читаем pipelines/<id>/pipeline.json и сверяем с графом workflow.api.json.
+// Сломанный пайплайн не роняет сервер: он попадает в `problems`, остальные работают.
+import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { z } from 'zod'
+import type { Pipeline } from '../../shared/types.ts'
+
+const paramSchema = z.object({
+  name: z.string().min(1),
+  type: z.enum(['text', 'image', 'int', 'seed', 'select']),
+  label: z.string(),
+  node: z.string().min(1),
+  input: z.string().min(1),
+  required: z.boolean().optional(),
+  default: z.union([z.string(), z.number()]).optional(),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  options: z.array(z.string()).optional(),
+  hint: z.string().optional(),
+})
+
+const pipelineSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  description: z.string(),
+  kind: z.enum(['image', 'video', 'tool']),
+  params: z.array(paramSchema),
+  each: z.object({ param: z.string(), max: z.number().int().positive() }).optional(),
+  vramGb: z.number(),
+  estSeconds: z.number(),
+  models: z.array(z.string()),
+})
+
+/** Граф ComfyUI в API-формате: номер ноды → нода. */
+export type Workflow = Record<string, { class_type: string; inputs: Record<string, unknown>; _meta?: { title?: string } }>
+
+export interface LoadedPipeline {
+  pipeline: Pipeline
+  workflow: Workflow
+}
+
+export interface Catalog {
+  items: Map<string, LoadedPipeline>
+  problems: string[] // по-русски, по одной строке на сломанный пайплайн
+}
+
+/** Ошибки сверки описания с графом; пусто — всё сходится. */
+export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
+  const errors: string[] = []
+  const titles = new Map<string, Workflow[string]>()
+  for (const node of Object.values(wf)) if (node._meta?.title) titles.set(node._meta.title, node)
+  for (const param of p.params) {
+    const node = titles.get(param.node)
+    if (!node) errors.push(`параметр «${param.name}»: в графе нет ноды с заголовком «${param.node}»`)
+    else if (!(param.input in node.inputs)) errors.push(`параметр «${param.name}»: у ноды «${param.node}» нет входа «${param.input}»`)
+  }
+  if (p.each && !p.params.some((x) => x.name === p.each!.param)) {
+    errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
+  }
+  return errors
+}
+
+export async function loadPipelines(dir: string): Promise<Catalog> {
+  const catalog: Catalog = { items: new Map(), problems: [] }
+  let names: string[]
+  try {
+    names = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort()
+  } catch {
+    catalog.problems.push(`папка пайплайнов не читается: ${dir}`)
+    return catalog
+  }
+  for (const name of names) {
+    try {
+      const raw = JSON.parse(await readFile(join(dir, name, 'pipeline.json'), 'utf8'))
+      const parsed = pipelineSchema.safeParse(raw)
+      if (!parsed.success) {
+        const why = parsed.error.issues.map((i) => `${i.path.join('.') || 'корень'}: ${i.message}`).join('; ')
+        throw new Error(`описание не подходит под тип Pipeline (${why})`)
+      }
+      const pipeline: Pipeline = parsed.data
+      if (pipeline.id !== name) throw new Error(`id «${pipeline.id}» не совпадает с именем папки`)
+      const workflow = JSON.parse(await readFile(join(dir, name, 'workflow.api.json'), 'utf8')) as Workflow
+      const errors = checkAgainstWorkflow(pipeline, workflow)
+      if (errors.length) throw new Error(errors.join('; '))
+      catalog.items.set(name, { pipeline, workflow })
+    } catch (e) {
+      catalog.problems.push(`пайплайн «${name}» пропущен: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  return catalog
+}

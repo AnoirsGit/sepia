@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createHash } from 'node:crypto'
+import { canonical } from '../src/quote.ts'
+import { testApp } from './helpers.ts'
+
+const quote = async (app: Awaited<ReturnType<typeof testApp>>['app'], body: unknown) =>
+  app.inject({ method: 'POST', url: '/quote', payload: body as object })
+
+test('/quote: секунды = estSeconds × число элементов, кредиты = секунды', async () => {
+  const { app } = await testApp()
+  const three = await quote(app, { pipelineId: 'upscale', params: { model: '4xLSDIR.pth' }, items: ['a.png', 'b.png', 'c.png'] })
+  assert.equal(three.statusCode, 200)
+  const q = three.json()
+  assert.equal(q.seconds, 18)
+  assert.equal(q.credits, 18)
+  assert.equal(q.steps, 3)
+  assert.equal(q.basis, 'manifest')
+  assert.equal(q.samples, 0)
+  const expected = createHash('sha256').update('{"items":["a.png","b.png","c.png"],"params":{"model":"4xLSDIR.pth"},"pipelineId":"upscale"}').digest('hex')
+  assert.equal(q.paramsHash, expected)
+
+  const one = (await quote(app, { pipelineId: 'product-scene', params: { image: 'x.png', prompt: 'шёлк' } })).json()
+  assert.equal(one.seconds, 50)
+  assert.equal(one.steps, 1)
+})
+
+test('хэш не зависит от порядка ключей, но зависит от значений', () => {
+  assert.equal(canonical({ b: 1, a: { d: 2, c: 3 } }), canonical({ a: { c: 3, d: 2 }, b: 1 }))
+  assert.notEqual(canonical({ a: 1 }), canonical({ a: 2 }))
+})
+
+test('/quote: bad_params и not_found', async () => {
+  const { app } = await testApp()
+  const cases: Array<[unknown, number, RegExp]> = [
+    [{ pipelineId: 'product-scene', params: { prompt: 'x' } }, 400, /обязательного параметра «image»/],
+    [{ pipelineId: 'product-scene', params: { image: 'x.png', prompt: 'x', width: 100 } }, 400, /меньше 512/],
+    [{ pipelineId: 'product-scene', params: { image: 'x.png', prompt: 'x', width: 'широко' } }, 400, /целым числом/],
+    [{ pipelineId: 'upscale', params: { image: 'x.png', model: 'нет.pth' } }, 400, /не из списка/],
+    [{ pipelineId: 'upscale', params: { image: 'x.png', лишний: 1 } }, 400, /лишний параметр/],
+    [{ pipelineId: 'нет-такого', params: {} }, 404, /Нет пайплайна/],
+  ]
+  for (const [body, status, re] of cases) {
+    const res = await quote(app, body)
+    assert.equal(res.statusCode, status, JSON.stringify(body))
+    assert.equal(res.json().error, status === 404 ? 'not_found' : 'bad_params')
+    assert.match(res.json().message, re)
+  }
+})
+
+test('/pipelines и /pipelines/:id', async () => {
+  const { app } = await testApp()
+  assert.equal((await app.inject({ url: '/pipelines' })).json().length, 3)
+  assert.equal((await app.inject({ url: '/pipelines/upscale' })).json().id, 'upscale')
+  const miss = await app.inject({ url: '/pipelines/нет' })
+  assert.equal(miss.statusCode, 404)
+  assert.equal(miss.json().error, 'not_found')
+})
+
+test('заглушки отвечают 501 с номером этапа из контракта', async () => {
+  const { app } = await testApp()
+  const stubs: Array<[string, string, number]> = [
+    ['POST', '/runs', 1],
+    ['GET', '/runs', 1],
+    ['GET', '/runs/abc', 1],
+    ['POST', '/runs/abc/cancel', 4],
+    ['POST', '/runs/abc/approve', 5],
+    ['GET', '/runs/abc/events', 4],
+  ]
+  for (const [method, url, stage] of stubs) {
+    const res = await app.inject({ method: method as 'GET' | 'POST', url })
+    assert.equal(res.statusCode, 501, `${method} ${url}`)
+    assert.deepEqual(Object.keys(res.json()).sort(), ['error', 'message', 'stage'])
+    assert.equal(res.json().error, 'not_implemented')
+    assert.equal(res.json().stage, stage, `${method} ${url}`)
+  }
+})
+
+test('/health без базы: сервер жив, db down; неизвестный адрес — not_found', async () => {
+  const { app } = await testApp()
+  assert.deepEqual((await app.inject({ url: '/health' })).json(), { ok: true, version: '0.0.0', db: 'down' })
+  const res = await app.inject({ url: '/nowhere' })
+  assert.equal(res.statusCode, 404)
+  assert.equal(res.json().error, 'not_found')
+})
+
+test('/health с недоступной базой в пуле — тоже db down, без падения', async () => {
+  const { createPool } = await import('../src/db.ts')
+  const { buildApp } = await import('../src/app.ts')
+  const { loadPipelines } = await import('../src/pipelines.ts')
+  const { loadConfig } = await import('../src/config.ts')
+  const { repoPipelines } = await import('./helpers.ts')
+  const config = loadConfig({ PIPELINES_DIR: repoPipelines })
+  const pool = createPool('postgres://x:x@127.0.0.1:9/x')
+  const app = buildApp({ config, catalog: await loadPipelines(config.pipelinesDir), pool })
+  assert.equal((await app.inject({ url: '/health' })).json().db, 'down')
+  await pool.end()
+})
