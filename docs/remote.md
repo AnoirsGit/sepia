@@ -18,7 +18,7 @@ ops/install.sh        # собрать интерфейс, поставить с
 systemctl --user status sepia
 ```
 
-После этого с телефона: `http://anoir-pc:8801`.
+После этого с телефона: `http://<имя-этого-компьютера-в-тейлнете>:8801` (скрипт запуска печатает точный адрес).
 
 Выключить: `systemctl --user disable --now sepia`. Посмотреть журнал: `journalctl --user -u sepia -f`.
 
