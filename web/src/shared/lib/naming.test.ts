@@ -38,7 +38,7 @@ describe('имена результатов', () => {
     expect(r.warnings).toEqual([])
   })
   it('сид вместо файла', () => {
-    expect(plan({ items: [42], req: { pipelineId: 'upscale', params: {}, save: { pattern: '{name}' } } }).files[0]!.path).toBe('seed42.png')
+    expect(plan({ items: [42], req: { pipelineId: 'upscale', params: {}, save: { pattern: '{name}' } } }).files[0]!.path).toBe('seed-42.png')
   })
   it('значение параметра не выводит имя из папки', () => {
     const r = plan({ items: ['cat.png'], req: { pipelineId: 'upscale', params: {}, vary: { param: 'model', values: ['../evil'] } } })
