@@ -1,0 +1,35 @@
+import { useEffect } from 'react'
+import { useSearchParams } from 'react-router'
+import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
+import { PipelineCard } from '@/entities/pipeline/ui/PipelineCard'
+import { NewRunForm } from '@/features/new-run/ui/NewRunForm'
+import { Notice } from '@/shared/ui/Panel'
+
+export function NewRunPage() {
+  const { pipelines, loaded, error, load } = usePipelines()
+  const [params, setParams] = useSearchParams()
+  useEffect(() => { void load() }, [load])
+
+  // Первым стоит «Апскейл» (docs/ui.md); выбранный пайплайн живёт в адресе — «Запустить с этим» ведёт сюда.
+  const ordered = [...pipelines].sort((a, b) => Number(b.id === 'upscale') - Number(a.id === 'upscale'))
+  const chosen = pipelineById(pipelines, params.get('pipeline') ?? '') ?? ordered[0]
+
+  return (
+    <>
+      <h1 className="mb-4 text-lg font-semibold">Новый прогон</h1>
+      {error && <Notice tone="error">{error}</Notice>}
+      {!loaded && <p className="text-mute">Загружаю пайплайны…</p>}
+      {chosen && (
+        <div className="grid gap-6 md:grid-cols-[17rem_1fr]">
+          <div className="flex flex-col gap-2">
+            {ordered.map((p) => <PipelineCard key={p.id} p={p} selected={p.id === chosen.id} onSelect={() => setParams({ pipeline: p.id })} />)}
+          </div>
+          <div className="max-w-xl">
+            {/* key: смена пайплайна — новая форма с чистыми полями, а не перетёкшие значения. */}
+            <NewRunForm key={chosen.id} pipeline={chosen} />
+          </div>
+        </div>
+      )}
+    </>
+  )
+}

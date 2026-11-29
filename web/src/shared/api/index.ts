@@ -1,0 +1,35 @@
+import type { Api } from '@contract'
+import { apiMode, stages } from './stages'
+import { createMockApi } from './mock'
+import { createHttpApi } from './http'
+
+export { apiMode, isDemo, stageInfo, stages, screenStages } from './stages'
+export { ApiFail, errorText } from './errors'
+export { useConnection } from './connection'
+export { DEFAULT_BUDGET } from './mock'
+
+// В браузере подделка идёт сама: шаг раз в секунду и редкий обрыв потока — чтобы экран было на что смотреть.
+const mock = createMockApi({ autoTickMs: 1000, dropEveryMs: 45_000 })
+const http = createHttpApi()
+
+/**
+ * Единственный `api`, которым пользуются экраны. Метод идёт на настоящий сервер, только если
+ * VITE_API=http И в stages.ts он помечен live; иначе — на подделку. Выбор каждый раз, а не при старте,
+ * чтобы правка одной строки в stages.ts была всем, что нужно сделать.
+ */
+const pick = <K extends keyof Api>(k: K): Api => (apiMode === 'http' && stages[k].live ? http : mock)
+
+export const api: Api = {
+  health: () => pick('health').health(),
+  gpu: () => pick('gpu').gpu(),
+  listPipelines: () => pick('listPipelines').listPipelines(),
+  getPipeline: (id) => pick('getPipeline').getPipeline(id),
+  upload: (f, n) => pick('upload').upload(f, n),
+  quote: (r) => pick('quote').quote(r),
+  createRun: (r) => pick('createRun').createRun(r),
+  listRuns: () => pick('listRuns').listRuns(),
+  getRun: (id) => pick('getRun').getRun(id),
+  cancelRun: (id) => pick('cancelRun').cancelRun(id),
+  approveRun: (id, h) => pick('approveRun').approveRun(id, h),
+  subscribe: (id, after, cb) => pick('subscribe').subscribe(id, after, cb),
+}

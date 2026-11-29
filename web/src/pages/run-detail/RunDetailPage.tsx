@@ -1,0 +1,102 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useParams } from 'react-router'
+import type { RunDetail } from '@contract'
+import { api, errorText } from '@/shared/api'
+import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
+import { RunStatusBadge } from '@/entities/run/ui/RunStatusBadge'
+import { runPercent, runTitle } from '@/entities/run/lib/summary'
+import { isFinished } from '@/entities/run/lib/status'
+import { StopButton } from '@/features/stop-run/ui/StopButton'
+import { ConnectionBar } from '@/widgets/run-view/ConnectionBar'
+import { EventLog } from '@/widgets/run-view/EventLog'
+import { ResultsGrid } from '@/widgets/run-view/ResultsGrid'
+import { StepsTable } from '@/widgets/run-view/StepsTable'
+import { Notice, SectionTitle } from '@/shared/ui/Panel'
+import { formatClock, formatDuration } from '@/shared/lib/format'
+
+export function RunDetailPage() {
+  const { id = '' } = useParams()
+  const [detail, setDetail] = useState<RunDetail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const pipelines = usePipelines((s) => s.pipelines)
+  const load = usePipelines((s) => s.load)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => { void load() }, [load])
+
+  const refetch = useCallback(async () => {
+    try { setDetail(await api.getRun(id)); setError(null) } catch (e) { setError(errorText(e)) }
+  }, [id])
+
+  // Первая загрузка, затем поток: каждое событие говорит «что-то изменилось» — перечитываем прогон
+  // (не чаще раза в 150 мс). Поток после обрыва догоняет с последнего номера, поэтому пропусков нет.
+  useEffect(() => {
+    let off: (() => void) | undefined
+    let dead = false
+    api.getRun(id).then((d) => {
+      if (dead) return
+      setDetail(d)
+      const last = d.events.at(-1)?.id ?? 0
+      off = api.subscribe(id, last, () => {
+        clearTimeout(timer.current)
+        timer.current = setTimeout(() => void refetch(), 150)
+      })
+    }, (e) => !dead && setError(errorText(e)))
+    return () => { dead = true; off?.(); clearTimeout(timer.current) }
+  }, [id, refetch])
+
+  if (error && !detail) return <><Notice tone="error">{error}</Notice><p className="mt-3"><Link className="underline" to="/">К очереди</Link></p></>
+  if (!detail) return <p className="text-mute">Загружаю…</p>
+
+  const { run } = detail
+  const p = pipelineById(pipelines, run.pipelineId)
+  const failedStep = detail.steps.find((s) => s.status === 'failed')
+  const stopped = run.status === 'cancelled'
+
+  return (
+    <div className="pb-24 md:pb-0">
+      <p className="mb-2"><Link to="/" className="text-mute hover:text-ink">← Очередь</Link></p>
+      <ConnectionBar />
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold">{runTitle(run, p)}</h1>
+          <p className="mt-1 text-mute">
+            поставлен <span className="num">{formatClock(run.createdAt)}</span> · попытка <span className="num">{run.attempt}</span> · потрачено{' '}
+            <span className="num">{formatDuration(run.spentCredits)}</span> из <span className="num">{formatDuration(run.budgetCredits)}</span>
+            {run.status === 'running' && <> · готово <span className="num">{runPercent(detail)}%</span></>}
+          </p>
+        </div>
+        <div className="flex items-center gap-4">
+          <span className="text-base"><RunStatusBadge status={run.status} /></span>
+          {/* На узком экране «Стоп» уезжает вниз, под большой палец (см. плавающую панель ниже). */}
+          <span className="hidden md:inline"><StopButton run={run} onDone={refetch} /></span>
+        </div>
+      </header>
+
+      {run.status === 'waiting_approval' && <div className="mt-3"><Notice>Цена выше лимита, прогон ждёт согласия. Согласие дают при постановке: оно привязано к параметрам.</Notice></div>}
+      {run.status === 'failed' && <div className="mt-3"><Notice tone="error">Прогон упал: {run.error ?? failedStep?.error ?? 'причина не записана'}. Готовые шаги остались, заново они не пойдут.</Notice></div>}
+      {stopped && <div className="mt-3"><Notice>Остановлено. Карта всё равно отработала <span className="num">{formatDuration(run.spentCredits)}</span> — это время списано.</Notice></div>}
+      {run.status === 'cancelling' && <div className="mt-3"><Notice>Останавливаю: гашу задачу у карты, а не только перестаю ставить новые шаги.</Notice></div>}
+      {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
+
+      <SectionTitle>Шаги</SectionTitle>
+      <StepsTable detail={detail} />
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_22rem]">
+        <div>
+          <SectionTitle>Результаты</SectionTitle>
+          <ResultsGrid steps={detail.steps} />
+        </div>
+        <div>
+          <SectionTitle>События</SectionTitle>
+          <EventLog events={detail.events} />
+        </div>
+      </div>
+
+      {!isFinished(run.status) && (
+        <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-panel/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden">
+          <StopButton run={run} onDone={refetch} className="min-h-12 w-full !text-base" />
+        </div>
+      )}
+    </div>
+  )
+}
