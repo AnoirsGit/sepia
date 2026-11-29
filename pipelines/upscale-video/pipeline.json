@@ -1,0 +1,47 @@
+{
+  "id": "upscale-video",
+  "title": "Апскейл видео",
+  "description": "Увеличить каждый кадр ролика моделью-апскейлером и собрать обратно со звуком и той же частотой кадров. Можно сравнить модели на одном ролике.",
+  "kind": "video",
+  "params": [
+    {
+      "name": "video",
+      "type": "video",
+      "label": "Ролики",
+      "node": "Input video",
+      "input": "file",
+      "required": true,
+      "hint": "mp4, mov, webm. Длинный ролик считается долго: кадров много"
+    },
+    {
+      "name": "model",
+      "type": "select",
+      "label": "Модель",
+      "node": "Upscale model",
+      "input": "model_name",
+      "default": "RealESRGAN_x2plus.pth",
+      "options": [
+        "RealESRGAN_x2plus.pth",
+        "4x-UltraSharp.pth",
+        "4x_NMKD-Siax_200k.pth",
+        "4xLSDIR.pth",
+        "RealESRGAN_x4plus.pth"
+      ],
+      "compare": true,
+      "hint": "x2 — вдвое и быстро; модели 4x дают в четыре раза больше и считают заметно дольше"
+    }
+  ],
+  "each": {
+    "param": "video",
+    "max": 50
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 4,
+  "estSeconds": 60,
+  "models": [
+    "upscale_models/RealESRGAN_x2plus.pth"
+  ]
+}

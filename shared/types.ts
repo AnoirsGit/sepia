@@ -19,7 +19,7 @@ export type StepStatus = 'pending' | 'submitting' | 'submitted' | 'succeeded' | 
 export type StepKind = 'plan' | 'quote' | 'approve' | 'generate' | 'assemble'
 
 /** Вид параметра пайплайна: от него зависит поле в форме и проверка. */
-export type ParamType = 'text' | 'image' | 'int' | 'seed' | 'select'
+export type ParamType = 'text' | 'image' | 'video' | 'int' | 'seed' | 'select'
 
 /** Один параметр пайплайна: куда в графе ComfyUI подставить значение. */
 export interface PipelineParam {
@@ -33,6 +33,8 @@ export interface PipelineParam {
   min?: number
   max?: number
   options?: string[] // для select
+  /** Параметр, который предлагается менять для сравнения: «тот же файл на четырёх моделях апскейла». */
+  compare?: boolean
   hint?: string
 }
 
@@ -73,7 +75,8 @@ export interface Run {
   pipelineId: string
   status: RunStatus
   params: Record<string, string | number>
-  items: Array<string | number> // значения параметра `each`, по одному на шаг
+  items: Array<string | number> // значения параметра `each`
+  vary: Vary | null // сравнение вариантов, если прогон его просил
   steps: number // сколько шагов в прогоне
   doneSteps: number // сколько из них закончено — чтобы список очереди не запрашивал каждый прогон отдельно
   budgetCredits: number
@@ -93,8 +96,10 @@ export interface Step {
   status: StepStatus
   idempotencyKey: string // `<run_id>:<seq>` — один и тот же при любом повторе
   providerJobId: string | null
-  item: string | number | null // `items[seq − 1]` прогона; отдельной колонки в базе нет
-  result: { url: string; seconds: number } | null
+  item: string | number | null // какой файл или сид обрабатывает шаг; считается из `seq`, колонки в базе нет
+  variant: string | number | null // значение параметра сравнения у этого шага; null — сравнения нет
+  /** `seconds` — сколько карта считала шаг; остальное — что получилось. */
+  result: ({ url: string; seconds: number } & Media) | null
   error: string | null
   updatedAt: string
 }
@@ -146,12 +151,31 @@ export interface NewRun {
   params: Record<string, string | number> // общие для всех шагов
   /** Значения параметра `each`: имена загруженных файлов или сиды. Сколько значений — столько шагов. */
   items?: Array<string | number>
+  /**
+   * Сравнение вариантов: каждый файл прогоняется с каждым значением этого параметра.
+   * Шагов становится `items × values`; шаг `seq` — это `items[i]` и `values[v]`, где `seq = i × values.length + v + 1`.
+   */
+  vary?: Vary
   budgetCredits?: number
 }
 
+export interface Vary {
+  param: string
+  values: Array<string | number>
+}
+
+/** Что лежит в файле: нужно экрану сравнения, чтобы показать «было 768×768 — стало 3072×3072». */
+export interface Media {
+  kind: 'image' | 'video'
+  width: number | null // null — не смогли прочитать
+  height: number | null
+  seconds: number | null // длина видео; у картинки null
+  bytes: number | null
+}
+
 /** Загруженный файл. Архив с картинками сервер распаковывает и отдаёт по записи на каждую. */
-export interface Upload {
-  name: string // имя, под которым файл лежит у нас; его и передают в `items` или в параметр-картинку
+export interface Upload extends Media {
+  name: string // имя, под которым файл лежит у нас; его и передают в `items` или в параметр-файл
   original: string // как файл назывался у человека
   bytes: number
   url: string // откуда фронт берёт превью
@@ -173,7 +197,7 @@ export interface Api {
   gpu(): Promise<GpuStatus>
   listPipelines(): Promise<Pipeline[]>
   getPipeline(id: string): Promise<Pipeline>
-  /** Одна картинка или zip с картинками. */
+  /** Картинка, видео или zip с картинками. */
   upload(file: Blob, name: string): Promise<Upload[]>
   quote(req: NewRun): Promise<Quote>
   createRun(req: NewRun): Promise<Run>

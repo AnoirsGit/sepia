@@ -1,15 +1,47 @@
 {
   "id": "upscale",
   "title": "Апскейл",
-  "description": "Увеличить картинку в четыре раза моделью-апскейлером. Дал архив — увеличит каждую картинку в нём.",
+  "description": "Увеличить картинку моделью-апскейлером в два или четыре раза. Дал архив — увеличит каждую картинку в нём. Можно прогнать один файл сразу на нескольких моделях и сравнить.",
   "kind": "image",
   "params": [
-    { "name": "image", "type": "image", "label": "Картинки", "node": "Input image", "input": "image", "required": true, "hint": "Одна картинка или zip с картинками" },
-    { "name": "model", "type": "select", "label": "Модель", "node": "Upscale model", "input": "model_name", "default": "4x-UltraSharp.pth", "options": ["4x-UltraSharp.pth", "4x_NMKD-Siax_200k.pth", "4xLSDIR.pth", "RealESRGAN_x4plus.pth"], "hint": "UltraSharp — резкость и детали; Siax — мягче, меньше шума" }
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Картинки",
+      "node": "Input image",
+      "input": "image",
+      "required": true,
+      "hint": "Одна картинка или zip с картинками"
+    },
+    {
+      "name": "model",
+      "type": "select",
+      "label": "Модель",
+      "node": "Upscale model",
+      "input": "model_name",
+      "default": "4x-UltraSharp.pth",
+      "options": [
+        "4x-UltraSharp.pth",
+        "4x_NMKD-Siax_200k.pth",
+        "4xLSDIR.pth",
+        "RealESRGAN_x4plus.pth",
+        "RealESRGAN_x2plus.pth"
+      ],
+      "hint": "UltraSharp — резкость и детали; Siax — мягче, меньше шума; LSDIR — фото; RealESRGAN x2 — вдвое, быстрее всех",
+      "compare": true
+    }
   ],
-  "each": { "param": "image", "max": 500 },
-  "output": { "node": "Save", "input": "filename_prefix" },
+  "each": {
+    "param": "image",
+    "max": 500
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
   "vramGb": 4,
-  "estSeconds": 6,
-  "models": ["upscale_models/4x-UltraSharp.pth"]
+  "estSeconds": 8,
+  "models": [
+    "upscale_models/4x-UltraSharp.pth"
+  ]
 }
