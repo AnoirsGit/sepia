@@ -17,6 +17,42 @@ export async function migrate(pool: pg.Pool): Promise<boolean> {
   return true
 }
 
+/** Схема на месте: база отвечает и таблица runs есть. На этом стоит готовность (`/ready`). */
+export async function schemaReady(pool: pg.Pool): Promise<boolean> {
+  try {
+    const { rows } = await pool.query("SELECT to_regclass('public.runs') AS t")
+    return Boolean(rows[0].t)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Применяет схему, пока не получится. Сервер часто стартует раньше базы (compose, Kubernetes):
+ * одна попытка при старте оставила бы его без схемы навсегда, а пробы при этом были бы зелёными.
+ * Пауза растёт от 1 до 30 секунд. `sleep` и `log` — швы для тестов.
+ */
+export async function migrateUntilReady(
+  pool: pg.Pool,
+  opts: { sleep?: (ms: number) => Promise<void>; log?: (m: string) => void; tries?: number } = {},
+): Promise<boolean> {
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const log = opts.log ?? ((m: string) => console.warn(m))
+  let pause = 1000
+  for (let i = 1; opts.tries === undefined || i <= opts.tries; i++) {
+    try {
+      const applied = await migrate(pool)
+      log(applied ? 'схема базы применена' : 'схема базы уже на месте')
+      return true
+    } catch (e) {
+      log(`база недоступна (попытка ${i}), повтор через ${pause / 1000} с: ${e instanceof Error ? e.message : e}`)
+      await sleep(pause)
+      pause = Math.min(pause * 2, 30_000)
+    }
+  }
+  return false
+}
+
 export async function ping(pool: pg.Pool): Promise<boolean> {
   try {
     await pool.query('SELECT 1')

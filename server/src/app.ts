@@ -11,7 +11,7 @@ import type { Config } from './config.ts'
 import type { Catalog } from './pipelines.ts'
 import { sendFile } from './files.ts'
 import { gpuStatus } from './comfy.ts'
-import { ping } from './db.ts'
+import { ping, schemaReady } from './db.ts'
 import { planOutputs } from './naming.ts'
 import { makeQuote, validateParams } from './quote.ts'
 import { BadUpload, readOriginal, storeUpload } from './uploads.ts'
@@ -129,7 +129,14 @@ export function buildApp(deps: Deps): FastifyInstance {
 
   // Все адреса контракта — в одном плагине, подключённом дважды: на корне и под /api (один порт, docs/contract.md).
   async function routes(r: FastifyInstance) {
+    // Живость: процесс отвечает. От базы не зависит — иначе Kubernetes перезапускал бы сервер из-за базы.
     r.get('/health', async () => ({ ok: true as const, version: VERSION, db: pool && (await ping(pool)) ? 'up' : 'down' }))
+
+    // Готовность: база отвечает и схема на месте. Без этого прогоны не создать — 503, и трафик сюда не идёт.
+    r.get('/ready', async (_req, reply) => {
+      if (pool && (await schemaReady(pool))) return { ready: true as const }
+      return fail(reply, 503, 'not_ready', 'База не отвечает или схема ещё не применена — сервер повторяет попытки сам.')
+    })
 
     r.get('/gpu', async () => gpuStatus(config.comfyUrl))
 
