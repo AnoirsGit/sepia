@@ -231,5 +231,9 @@
     "diffusion_models/krea2_turbo_int8_convrot.safetensors",
     "text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
     "vae/qwen_image_vae.safetensors"
-  ]
+  ],
+  "lora": {
+    "family": "krea2",
+    "after": "Style LoRA"
+  }
 }

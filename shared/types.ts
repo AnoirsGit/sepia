@@ -56,6 +56,11 @@ export interface Pipeline {
    * перекрывают `params` запроса.
    */
   presets?: Preset[]
+  /**
+   * Свои LoRA: из какой папки `models/loras/<family>/` их можно брать и после какой ноды (по заголовку)
+   * встраивать цепочку загрузчиков. Нет поля — пайплайн LoRA не принимает.
+   */
+  lora?: { family: string; after: string }
   /** В какую ноду провайдер подставляет префикс имени результата, чтобы потом найти файл шага. */
   output: { node: string; input: string }
   vramGb: number // сколько памяти карты нужно — по замеру владельца
@@ -83,6 +88,7 @@ export interface Run {
   params: Record<string, string | number>
   items: Array<string | number> // значения параметра `each`
   vary: Vary | null // сравнение вариантов, если прогон его просил
+  loras: LoraUse[]
   /** Имя на диске → как файл назывался у человека. Чтобы показывать «cafe.png», а не uuid. */
   itemNames: Record<string, string>
   save: SaveOptions | null
@@ -167,7 +173,23 @@ export interface NewRun {
    */
   vary?: Vary
   save?: SaveOptions
+  /** Свои LoRA по порядку; сила от -2 до 2. Встраиваются после ноды `pipeline.lora.after`. */
+  loras?: LoraUse[]
   budgetCredits?: number
+}
+
+export interface LoraUse {
+  name: string // путь от models/loras: `qwen/anime.safetensors`
+  strength: number
+}
+
+/** LoRA, которая лежит у ComfyUI. */
+export interface LoraFile {
+  name: string // путь от models/loras
+  family: string // первая папка пути; файлы в корне — ''
+  bytes: number
+  triggers: string[] // слова-триггеры из описания файла, если они там есть
+  title: string | null // человеческое название из описания, если есть
 }
 
 /** Куда и под каким именем класть результаты. Всё необязательно: без этого файлы лягут в корень результатов. */
@@ -245,6 +267,12 @@ export interface Api {
   resultsFor(item: string): Promise<Array<{ run: Run; step: Step }>>
   /** Лента главного экрана: последние прогоны вместе с шагами (свежие сверху), идущие и в очереди — тоже. */
   recentRuns(limit?: number): Promise<RunDetail[]>
+  /** LoRA у ComfyUI; `family` — только из этой папки. */
+  listLoras(family?: string): Promise<LoraFile[]>
+  /** Добавить свою LoRA файлом (.safetensors) в папку семейства. */
+  uploadLora(file: Blob, name: string, family: string): Promise<LoraFile>
+  /** Скачать LoRA по ссылке (Hugging Face или Civitai) в папку семейства. Долгое: ответ сразу, файл появится позже. */
+  fetchLora(url: string, family: string): Promise<{ accepted: true; name: string }>
   /** Отметить шаг как лучший или снять отметку. */
   starStep(runId: string, seq: number, starred: boolean): Promise<void>
   /** Убрать прогон из ленты (файлы на диске не трогаются). */

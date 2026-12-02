@@ -205,5 +205,9 @@
         "negative": "blurry, deformed, extra fingers, bad anatomy, low quality, watermark, text, signature"
       }
     }
-  ]
+  ],
+  "lora": {
+    "family": "qwen",
+    "after": "Skin LoRA"
+  }
 }
