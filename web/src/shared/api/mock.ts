@@ -143,6 +143,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   // Загруженные файлы по имени: на сервере их отдаёт /files/uploads/:name, здесь — адреса из браузера и демо-папки.
   const uploads = new Map<string, Upload>()
   // Что уже лежит в корне результатов: «пара готовых» файлов и результаты всех прогонов. Нужно правилу «занятое не затираем».
+  const hidden = new Set<string>() // убранные из ленты прогоны: файлы остаются, из списков пропадают
   const takenPaths = new Set<string>(['cat__4x-UltraSharp.png', 'cat__upscale.png', 'клиент/баннеры/cat__4x-UltraSharp.png'])
   const ROOT = '~/Pictures/sepia'
   const OUTPUT_DIRS = ['клиент/баннеры', 'клиент/апскейл', 'личное/видео', 'тесты']
@@ -182,7 +183,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     return Array.from({ length: items.length * V }, (_, k) => ({
       runId, seq: k + 1, kind: 'generate' as const, status: 'pending' as const, idempotencyKey: `${runId}:${k + 1}`,
       providerJobId: null, item: items[Math.floor(k / V)]!, variant: vary ? vary.values[k % V]! : null,
-      result: null, error: null, updatedAt: iso(at),
+      result: null, error: null, updatedAt: iso(at), starred: false,
     }))
   }
 
@@ -310,7 +311,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     // Состояния настоящего движка (docs/ui.md): всегда на виду, не по случаю. Воркер их не трогает.
     // 1) Некому взять: в очереди давно, воркер не запущен. Причину кладём в `error` — отдельного поля в Run нет.
     const r7 = makeRec('upscale', { model: '4x-UltraSharp.pth' }, ['x1.png', 'x2.png'], t - 20 * min, 'queued')
-    r7.run.error = 'некому взять: воркер не запущен'
+    r7.run.error = 'обработчик выключен'
     emit(r7, 'run.queued', {}, t - 20 * min)
     parked.add(r7.run.id)
     // 2) Шаг unknown: ответ потерялся, сверка не помогла.
@@ -327,11 +328,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r8, 'step.submitted', { seq: 2 }, t - 4 * min + 5000)
     emit(r8, 'step.unknown', { seq: 2, reason: 'ответ провайдера потерялся, сверка не нашла задачу' }, t - 3 * min)
     // Карта одна — активный прогон один: прогон с неизвестным шагом остановлен до ручной проверки, а не «идёт».
-    r8.run.error = 'шаг 2: исход неизвестен, нужна ручная проверка'
+    r8.run.error = 'исход одной картинки неизвестен — нужна ручная проверка'
     emit(r8, 'run.failed', { error: r8.run.error }, t - 2 * min)
     // 3) Готово частично: 4 из 5, один шаг упал.
     const r9 = makeRec('upscale', { model: '4xLSDIR.pth' }, ['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png'], t - 25 * min, 'failed')
-    r9.run.attempt = 1; r9.run.error = 'шаг 3 упал: файл повреждён'
+    r9.run.attempt = 1; r9.run.error = 'одна картинка не получилась: файл повреждён'
     emit(r9, 'run.queued', {}, t - 25 * min)
     emit(r9, 'run.claimed', {}, t - 25 * min + 1000)
     r9.steps.forEach((s, i) => {
@@ -369,6 +370,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const models = (pipelines.find((x) => x.id === 'upscale')!.params.find((x) => x.name === 'model')!.options ?? []).filter((m) => m !== 'RealESRGAN_x2plus.pth')
     finished('upscale', ['fractal.png', 'chart.png'], { param: 'model', values: models }, t - 12 * min)
     finished('style-edit', ['portrait.png'], { param: 'preset', values: ['photo', 'anime', '3d', 'oil', 'watercolor', 'comic', 'cyberpunk', 'sketch'] }, t - 20 * min)
+    // Две картинки уже отмечены как лучшие — звёзды и «только отмеченные» видно сразу.
+    for (const st of [...recs.values()].find((r) => r.run.pipelineId === 'style-edit' && r.run.status === 'succeeded')!.steps.filter((x) => [2, 5].includes(x.seq))) st.starred = true
     finished('upscale-video', ['clip.mp4'], { param: 'model', values: ['RealESRGAN_x2plus.pth', '4x-UltraSharp.pth'] }, t - 8 * min)
     // Тот же ролик, прогнанный вчера другой моделью: окно «по файлу» показывает результаты из двух разных прогонов.
     const old = makeRec('upscale-video', { model: '4x_NMKD-Siax_200k.pth' }, ['clip.mp4'], t - 26 * 60 * min, 'succeeded', null, null, new Date(t - 26 * 60 * min))
@@ -566,10 +569,22 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     /** Лента главного экрана: последние прогоны с шагами (без событий), свежие сверху; идущие и в очереди — тоже. */
     async recentRuns(limit = 20): Promise<RunDetail[]> {
       return [...recs.values()]
+        .filter((r) => !hidden.has(r.run.id))
         .sort((a, b) => b.run.createdAt.localeCompare(a.run.createdAt))
         .slice(0, limit)
         .map((r) => copy({ run: view(r), steps: r.steps, events: [] }))
     },
+
+    async starStep(runId, seq, starred) {
+      const st = get(runId).steps.find((s) => s.seq === seq)
+      if (!st) throw new ApiFail({ error: 'not_found', message: 'Такого шага нет.' })
+      st.starred = starred
+    },
+
+    async hideRun(runId) { get(runId); hidden.add(runId) },
+
+    // В подделке архива нет: ссылка ведёт на демо-файл, чтобы кнопка «Скачать» оставалась обычной ссылкой.
+    zipUrl: (runId, starred) => `/demo/portrait-3d.jpg?run=${runId}${starred ? '&starred=1' : ''}`,
 
     /** Все готовые результаты одного исходника — из любых прогонов и пайплайнов, старые первыми. */
     async resultsFor(item) {
@@ -594,7 +609,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
 
     async listRuns() {
-      return [...recs.values()].map(view).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      return [...recs.values()].filter((r) => !hidden.has(r.run.id)).map(view).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     },
 
     async getRun(id): Promise<RunDetail> {

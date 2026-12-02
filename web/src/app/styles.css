@@ -74,9 +74,9 @@
   --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 
-/* Числа — моноширинным, цифры одной ширины, чтобы колонки не прыгали. */
+/* Числа в обычном тексте — тем же шрифтом, но цифры одной ширины, чтобы колонки не прыгали.
+   Моноширинным (`font-mono`) пишем только пути и ключи. */
 @utility num {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 

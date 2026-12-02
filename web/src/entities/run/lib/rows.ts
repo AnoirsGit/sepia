@@ -1,7 +1,7 @@
 import type { Media, Pipeline, RunDetail, Step } from '@contract'
-import { itemLabel, variantLabel } from '@/shared/lib/labels'
+import { itemLabel, stepCaption } from '@/shared/lib/labels'
 
-export type TileState = 'ready' | 'waiting' | 'running' | 'failed' | 'unknown' | 'cancelled'
+export type TileState = 'ready' | 'waiting' | 'running' | 'failed' | 'unknown' | 'cancelled' | 'noresult'
 
 /** Одна картинка (или ролик) в ленте и на странице прогона: готовая или «тихая заглушка» с состоянием. */
 export interface Tile {
@@ -16,6 +16,9 @@ export interface Tile {
   path: string | null
   gpuSeconds: number | null
   seq: number | null // номер шага; у оригинала null
+  runId: string
+  starred: boolean // отмечен как лучший
+  error: string | null // почему упал шаг
 }
 
 /** Ряд — один исходный файл: оригинал первым, дальше его варианты по порядку шагов. */
@@ -29,7 +32,7 @@ const STATE: Record<Step['status'], TileState> = {
   succeeded: 'ready', submitted: 'running', submitting: 'running', pending: 'waiting', failed: 'failed', unknown: 'unknown', cancelled: 'cancelled',
 }
 export const TILE_WORD: Record<TileState, string> = {
-  ready: '', waiting: 'ждёт', running: 'считается…', failed: 'упало', unknown: 'исход неизвестен', cancelled: 'остановлено',
+  ready: '', waiting: 'ждёт', running: 'считается…', failed: 'упало', unknown: 'исход неизвестен', cancelled: 'остановлено', noresult: 'нет результата',
 }
 
 /**
@@ -41,13 +44,15 @@ export function buildRows(detail: RunDetail, pipeline: Pipeline | undefined, ori
   const { run, steps } = detail
   const each = pipeline?.each ? pipeline.params.find((p) => p.name === pipeline.each!.param) : undefined
   const fileKind = each?.type === 'image' ? 'image' : each?.type === 'video' ? 'video' : null
-  const presets = pipeline?.presets
+  const finished = run.status === 'succeeded' || run.status === 'failed' || run.status === 'cancelled'
   const tileOf = (s: Step): Tile => {
     const r = s.result
-    const label = s.variant === null && fileKind === null ? `сид ${s.item}` : variantLabel(s.variant ?? run.params.preset ?? run.params.model ?? null, presets)
+    const label = s.variant === null && fileKind === null ? `сид ${s.item}` : stepCaption(s, run, pipeline)
+    // В законченном прогоне шаг без результата уже не «ждёт»: он ничего не получит — так и говорим.
+    const state: TileState = !r && finished && s.status !== 'failed' && s.status !== 'cancelled' ? 'noresult' : STATE[s.status]
     return {
-      id: `${run.id}:${s.seq}`, cid: String(s.variant ?? 'result'), label, kind: r?.kind ?? fileKind ?? 'image', url: r?.url ?? null, state: STATE[s.status],
-      media: r ?? null, path: r?.path ?? null, gpuSeconds: r?.gpuSeconds ?? null, seq: s.seq,
+      id: `${run.id}:${s.seq}`, cid: String(s.variant ?? 'result'), label, kind: r?.kind ?? fileKind ?? 'image', url: r?.url ?? null, state,
+      media: r ?? null, path: r?.path ?? null, gpuSeconds: r?.gpuSeconds ?? null, seq: s.seq, runId: run.id, starred: !!s.starred, error: s.error,
     }
   }
   if (!fileKind) {
@@ -66,7 +71,7 @@ export function buildRows(detail: RunDetail, pipeline: Pipeline | undefined, ori
     return {
       name, title: itemLabel(run.itemNames, name),
       tiles: [
-        { id: `${run.id}:orig:${name}`, cid: 'orig', label: 'оригинал', kind, url: originalUrl(name), state: 'ready', media: null, path: null, gpuSeconds: null, seq: null },
+        { id: `${run.id}:orig:${name}`, cid: 'orig', label: 'оригинал', kind, url: originalUrl(name), state: 'ready', media: null, path: null, gpuSeconds: null, seq: null, runId: run.id, starred: false, error: null },
         ...mine.map(tileOf),
       ],
     }
@@ -84,4 +89,20 @@ export function dayTitle(iso: string, now: number): string {
   if (diff <= 0) return 'Сегодня'
   if (diff === 1) return 'Вчера'
   return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+}
+
+/** Ряды только из отмеченных результатов («только отмеченные» в ленте): оригинал и неотмеченное убираем, пустые ряды — тоже. */
+export function onlyStarred(rows: Row[]): Row[] {
+  return rows.map((r) => ({ ...r, tiles: r.tiles.filter((t) => t.starred) })).filter((r) => r.tiles.length > 0)
+}
+
+/** Сколько отмеченных результатов у прогона. */
+export const starredCount = (detail: RunDetail): number => detail.steps.filter((s) => s.starred && s.result).length
+
+/** Сколько осталось считать, секундами: оставшиеся шаги × средняя длина готового шага (или оценка пайплайна). */
+export function secondsLeft(detail: RunDetail, pipeline: Pipeline | undefined): number {
+  const done = detail.steps.filter((s) => s.result)
+  const avg = done.length ? done.reduce((a, s) => a + (s.result?.gpuSeconds ?? 0), 0) / done.length : pipeline?.estSeconds ?? 0
+  const left = detail.steps.filter((s) => s.status !== 'succeeded' && s.status !== 'failed' && s.status !== 'cancelled').length
+  return Math.round(left * (avg || pipeline?.estSeconds || 0))
 }

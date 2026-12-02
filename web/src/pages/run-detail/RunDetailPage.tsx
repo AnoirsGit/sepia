@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import type { RunDetail } from '@contract'
 import { api, errorText } from '@/shared/api'
 import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
 import { RunStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { runTitle } from '@/entities/run/lib/summary'
 import { isFinished, isPartial } from '@/entities/run/lib/status'
-import { screenStages, stages } from '@/shared/api'
+import { stages } from '@/shared/api'
 import { ContactSheet } from '@/features/contact-sheet/ui/ContactSheet'
 import { buildFiles } from '@/features/compare/lib/files'
 import { formatShortDate } from '@/shared/lib/format'
 import { originalUrl } from '@/shared/api'
+import { RunMenu } from '@/widgets/run-gallery/RunMenu'
 import { StopButton } from '@/features/stop-run/ui/StopButton'
 import { ConnectionBar } from '@/widgets/run-view/ConnectionBar'
 import { EventLog } from '@/widgets/run-view/EventLog'
@@ -22,6 +23,8 @@ import { formatClock, formatDuration } from '@/shared/lib/format'
 
 export function RunDetailPage() {
   const { id = '' } = useParams()
+  const loc = useLocation()
+  const nav = useNavigate()
   const [detail, setDetail] = useState<RunDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const pipelines = usePipelines((s) => s.pipelines)
@@ -100,17 +103,18 @@ export function RunDetailPage() {
           {canCompare && (
             <Link to={`/runs/${run.id}/compare`} className="inline-flex min-h-9 items-center gap-2 rounded-md bg-accent px-3 py-1.5 font-medium text-accent-ink hover:brightness-110">
               Сравнить
-              {!stages.resultsFor.live && <span className="rounded border border-current px-1 py-px text-[10px] font-normal uppercase tracking-wide opacity-70">шаг {screenStages.compareRun}</span>}
+              
             </Link>
           )}
           {isFinished(run.status) && (
             <Link to={`/?repeat=${run.id}`} className="inline-flex min-h-9 items-center rounded-md border border-line px-3 py-1.5 font-medium hover:bg-raise">Повторить с другими настройками</Link>
           )}
           <span className="hidden md:inline"><StopButton run={run} onDone={refetch} /></span>
+          <RunMenu detail={detail} onHidden={() => nav('/')} />
         </div>
       </header>
 
-      {run.status === 'waiting_approval' && <div className="mt-3"><Notice>Цена выше лимита, прогон ждёт согласия. Согласие дают при постановке: оно привязано к параметрам.</Notice></div>}
+      {run.status === 'waiting_approval' && <div className="mt-3"><Notice>Дорого — прогон ждёт подтверждения цены.</Notice></div>}
       {isPartial(run) && <div className="mt-3"><Notice><span className="font-medium text-st-cancelling">Готово частично:</span> <span className="num">{run.doneSteps} из {run.steps}</span>. Упавшие шаги стоят первыми в списке; готовые остались и заново не пойдут.</Notice></div>}
       {run.status === 'failed' && <div className="mt-3"><Notice tone="error">Прогон упал: {run.error ?? failedStep?.error ?? 'причина не записана'}. Готовые шаги остались, заново они не пойдут.</Notice></div>}
       {stopped && <div className="mt-3"><Notice>Остановлено. Карта всё равно отработала <span className="num">{formatDuration(run.spentCredits)}</span> — это время списано.</Notice></div>}
@@ -137,7 +141,7 @@ export function RunDetailPage() {
         )
       })()}
 
-      <details className="mt-8 rounded-lg border border-line bg-panel p-3">
+      <details id="steps" open={loc.hash === '#steps'} className="mt-8 rounded-lg border border-line bg-panel p-3">
         <summary className="cursor-pointer font-medium">Как шёл прогон <span className="font-normal text-mute">· шаги, ключи, события, попытки</span></summary>
       <SectionTitle>Шаги</SectionTitle>
       <StepsTable detail={detail} presets={p?.presets} live={live} />
@@ -162,7 +166,7 @@ export function RunDetailPage() {
 
       {!isFinished(run.status) && (
         <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-panel/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden">
-          <StopButton run={run} onDone={refetch} className="min-h-12 w-full !text-base" />
+          <StopButton run={run} onDone={refetch} showLabel className="min-h-12 w-full !text-base" />
         </div>
       )}
     </div>

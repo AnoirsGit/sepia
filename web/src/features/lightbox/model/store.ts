@@ -9,6 +9,8 @@ export interface LbCandidate {
   path?: string | null
   gpuSeconds?: number | null
   media?: { width: number | null; height: number | null; bytes: number | null } | null
+  /** Для отметки «лучший»: какой шаг какого прогона (у оригинала нет). */
+  star?: { runId: string; seq: number; starred: boolean } | null
 }
 export interface LbFile { name: string; title: string; candidates: LbCandidate[] }
 

@@ -37,7 +37,7 @@ export function PipelinesPage() {
                 <dt className="text-mute">Шаг занимает</dt>
                 <dd className="num">~{formatDuration(p.estSeconds)} <span className="font-sans text-mute">по описанию, своих замеров пока нет</span></dd>
                 <dt className="text-mute">Модели</dt>
-                <dd className="num break-all text-[12px] text-mute">{p.models.join(' · ')}</dd>
+                <dd className="break-all font-mono text-[12px] text-mute">{p.models.join(' · ')}</dd>
                 <dt className="text-mute">Параметры</dt>
                 <dd>
                   {p.params.map((x) => (

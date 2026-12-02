@@ -47,7 +47,7 @@ export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save'
             className={`${input} min-w-0 flex-1 basis-56 font-sans`}
           />
           <datalist id={listId}>{dirs?.dirs.map((d) => <option key={d} value={d} />)}</datalist>
-          {dirs && <span className="num text-[12px] text-mute">корень: {dirs.root}</span>}
+          {dirs && <span className="break-all font-mono text-[12px] text-mute">корень: {dirs.root}</span>}
         </div>
         {isNew && <p className="mt-1 text-[12px] text-mute">Такой папки ещё нет — создам при первом результате.</p>}
         {field === 'dir' && <p id={`${dirId}-err`} role="alert" className="mt-1 text-st-fail">{saveErrorText(error!)}</p>}
@@ -84,10 +84,10 @@ export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save'
           <p role="alert" className="text-st-fail">{error}</p>
         ) : plan ? (
           <>
-            <ul className="num flex flex-col gap-0.5 break-all text-[13px]">
+            <ul className="flex flex-col gap-0.5 break-all font-mono text-[13px]">
               {plan.files.slice(0, 3).map((f, i) => <li key={i}>{f.path}</li>)}
             </ul>
-            {plan.files.length > 3 && <p className="num mt-0.5 text-[12px] text-mute">… ещё {plan.files.length - 3}</p>}
+            {plan.files.length > 3 && <p className="mt-0.5 text-[12px] text-mute">… ещё {countWord(plan.files.length - 3, 'файл', 'файла', 'файлов')}</p>}
             {plan.warnings.length > 0 && (
               <ul className="mt-1.5 flex flex-col gap-0.5 text-st-cancelling">
                 {plan.warnings.slice(0, 3).map((w, i) => <li key={i}>⚠ {w}</li>)}

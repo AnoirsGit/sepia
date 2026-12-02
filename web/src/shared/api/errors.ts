@@ -14,7 +14,7 @@ export class ApiFail extends Error implements ApiError {
 /** Текст ошибки для человека: что случилось; для not_implemented — когда заработает. */
 export function errorText(e: unknown): string {
   if (e instanceof ApiFail) {
-    return e.error === 'not_implemented' && e.stage ? `${e.message} Заработает на шаге ${e.stage}.` : e.message
+    return e.message
   }
   return e instanceof Error ? e.message : 'Что-то пошло не так.'
 }

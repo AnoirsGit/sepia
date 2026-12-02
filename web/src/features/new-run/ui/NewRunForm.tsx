@@ -28,7 +28,7 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
     if (!req || !quote) return
     setSending(true); setError(null)
     try {
-      // Согласие на цену (шаг 5) ещё не построено, поэтому «дороже лимита» — предупреждение, а не запрет:
+      // Подтверждение цены пока не нужно, поэтому «дорого» — предупреждение, а не запрет:
       // лимит прогона поднимаем до оценки, и прогон встаёт в очередь сразу.
       const run = await api.createRun({ ...req, budgetCredits: Math.max(DEFAULT_BUDGET, quote.credits) })
       nav(`/runs/${run.id}`)
@@ -64,7 +64,7 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
 
         {over && quote && (
           <p className="mt-3 rounded border border-st-cancelling/60 p-3 text-st-cancelling" role="status">
-            Дороже обычного лимита: <span className="num">{formatDuration(quote.seconds)}</span> при <span className="num">{formatDuration(DEFAULT_BUDGET)}</span>. Запуск не блокируется: проверка цены появится на шаге 5.
+            Дорого: {formatDuration(quote.seconds)} при обычных {formatDuration(DEFAULT_BUDGET)}. Запуск всё равно пойдёт сразу.
           </p>
         )}
       </Panel>

@@ -8,6 +8,7 @@ export function rowsToLightbox(rows: Row[]): LbFile[] {
       name: r.name, title: r.title,
       candidates: r.tiles.filter((t) => t.state === 'ready' && t.url).map((t) => ({
         id: t.cid, label: t.label, url: t.url!, kind: t.kind, path: t.path, gpuSeconds: t.gpuSeconds,
+        star: t.seq !== null ? { runId: t.runId, seq: t.seq, starred: t.starred } : null,
         media: t.media ? { width: t.media.width, height: t.media.height, bytes: t.media.bytes } : null,
       })),
     }))

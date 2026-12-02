@@ -24,7 +24,7 @@ export function Button({ variant = 'ghost', method, disabled, className = '', ch
     <button
       {...rest}
       disabled={off}
-      title={stage?.locked ? `Заработает на ${stage.label}` : rest.title}
+      title={stage?.locked ? 'Пока недоступно' : rest.title}
       // Выключенная остаётся читаемой (не прозрачной в ноль): её нужно видеть, чтобы знать, что будет.
       className={`inline-flex min-h-9 items-center justify-center gap-2 rounded px-3 py-1.5 font-medium transition ${VARIANT[variant]} ${
         off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'

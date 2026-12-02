@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router'
 import type { Pipeline, Upload } from '@contract'
 import { api, DEFAULT_BUDGET, errorText, originalUrl } from '@/shared/api'
 import { usePipelines } from '@/entities/pipeline/model/store'
-import { countWord, formatDuration } from '@/shared/lib/format'
+import { formatDuration } from '@/shared/lib/format'
 import { IconUpload } from '@/shared/ui/icons'
 import { Notice } from '@/shared/ui/Panel'
 import { selectPreset, setPresetVary, stepsFormula, missingFields, rememberSave, type Draft } from '@/features/new-run/model/request'
@@ -97,7 +97,7 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
     if (!req || !quote) return
     setSending(true); setError(null)
     try {
-      // Согласие на цену (шаг 5) ещё не построено: «дороже лимита» — предупреждение, не запрет. Лимит прогона = оценка.
+      // Подтверждение цены пока не нужно: «дорого» — предупреждение, не запрет. Лимит прогона = оценка.
       await api.createRun({ ...req, budgetCredits: Math.max(DEFAULT_BUDGET, quote.credits) })
       setUploads([]); setPid(null); setFine(false)
       onCreated()
@@ -141,7 +141,7 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
                 <li key={u.name} className="relative shrink-0">
                   {u.kind === 'video'
                     ? <video src={`${u.url}#t=0.1`} muted preload="metadata" className="size-16 rounded-md bg-stage object-cover" />
-                    : <img src={u.url} alt={u.original} className="size-16 rounded-md object-cover" />}
+                    : <img src={u.url} alt={u.original} onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-16 rounded-md bg-raise object-cover" />}
                   <button type="button" aria-label={`Убрать ${u.original}`} onClick={() => setUploads((x) => x.filter((y) => y !== u))}
                     className="absolute -right-1.5 -top-1.5 grid size-5 cursor-pointer place-items-center rounded-full bg-ink text-[11px] text-bg">×</button>
                 </li>
@@ -180,34 +180,35 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
                     <button key={p.id} type="button" title={p.hint} aria-pressed={pickedStyles(draft).includes(p.id)} onClick={() => toggleStyle(pipeline, p.id)}
                       className={`min-h-9 cursor-pointer rounded-full border px-3 py-1 ${pickedStyles(draft).includes(p.id) ? on + ' font-medium' : 'border-line text-mute hover:bg-raise hover:text-ink'}`}>{p.label}</button>
                   ))}
-                  <button type="button" onClick={() => setDraft((d) => setPresetVary(d, pipeline.presets!.map((p) => p.id)))} className="min-h-9 cursor-pointer rounded-full border border-accent px-3 text-accent hover:bg-accent-soft">Все</button>
+                  <button type="button" aria-pressed={pickedStyles(draft).length === pipeline.presets.length} onClick={() => setDraft((d) => setPresetVary(d, pipeline.presets!.map((p) => p.id)))}
+                    className={`min-h-9 cursor-pointer rounded-full border px-3 ${pickedStyles(draft).length === pipeline.presets.length ? on + ' font-medium' : 'border-line text-mute hover:bg-raise hover:text-ink'}`}>Все</button>
                   {pickedStyles(draft).length > 0 && <button type="button" onClick={() => setDraft((d) => selectPreset(pipeline, { ...d, vary: null }, null))} className="cursor-pointer text-[12px] text-mute underline hover:text-ink">снять</button>}
                 </div>
               ) : null}
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className="num min-w-0 flex-1 text-[13px]" aria-live="polite">
+                <p className="min-w-0 flex-1 text-[13px]" aria-live="polite">
                   {needsStyle(pipeline, draft) ? <span className="font-sans text-mute">Выбери стиль (или несколько — «Все»).</span>
-                    : missing.length ? <span className="font-sans text-mute">Не хватает: {missing.join(', ')} — в «⚙ тонко».</span>
+                    : missing.length ? <span className="font-sans text-mute">Не хватает: {missing.join(', ')} — в «Настройки».</span>
                     : quoteError ? <span role="alert" className="font-sans text-st-fail">{quoteError}</span>
                     : quote && req ? <>{stepsFormula(pipeline, req, quote.steps)} · ~{formatDuration(quote.seconds)} карты</>
                     : <span className="font-sans text-mute">Считаю…</span>}
                 </p>
-                <button type="button" aria-expanded={fine} onClick={() => setFine((v) => !v)} className="min-h-10 cursor-pointer rounded-md px-2 text-mute hover:text-ink">⚙ тонко</button>
+                <button type="button" aria-expanded={fine} onClick={() => setFine((v) => !v)} className="min-h-10 cursor-pointer rounded-md px-2 text-mute hover:text-ink">Настройки</button>
                 <button type="button" disabled={!req || !quote || sending} onClick={() => void launch()} className={`${big} border-transparent bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50`}>
                   {sending ? 'Ставлю…' : 'Запустить'}
                 </button>
               </div>
               {overLimit && quote && (
                 <p role="status" className="text-[12px] text-st-cancelling">
-                  Дороже обычного лимита ({formatDuration(quote.seconds)} при {formatDuration(DEFAULT_BUDGET)}). Запуск не блокируется: проверка цены появится на шаге 5.
+                  Дорого: {formatDuration(quote.seconds)} при обычных {formatDuration(DEFAULT_BUDGET)}. Запуск всё равно пойдёт сразу.
                 </p>
               )}
               {fine && (
                 <div className="flex flex-col gap-4 border-t border-line pt-3">
                   <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft} skip={(p) => p.name === eachParam?.name || (p.type === 'image' || p.type === 'video')} />
                   <SaveBlock save={draft.save} compare={!!draft.vary} req={req} onChange={(save) => { rememberSave(pipeline.id, save); setDraft((d) => ({ ...d, save })) }} />
-                  <p className="text-[12px] text-mute">Все поля со значениями по умолчанию; последние выборы запоминаются. <Link to={`/new?pipeline=${pipeline.id}`} className="underline hover:text-ink">Подробная форма</Link></p>
+                  <p className="text-[12px] text-mute">Значения по умолчанию; последние выборы запоминаются. <Link to={`/new?pipeline=${pipeline.id}`} className="underline hover:text-ink">Подробная форма</Link></p>
                 </div>
               )}
             </>
@@ -215,7 +216,6 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
         </div>
       )}
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
-      <p className="sr-only">{countWord(uploads.length, 'файл', 'файла', 'файлов')} загружено</p>
     </section>
   )
 }

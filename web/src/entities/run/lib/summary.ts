@@ -1,23 +1,38 @@
 import type { Pipeline, Run, RunDetail } from '@contract'
 import { eachWord, varyWord } from '@/shared/lib/units'
-import { itemLabel } from '@/shared/lib/labels'
+import { itemLabel, modelName, variantLabel } from '@/shared/lib/labels'
 
 /** «Апскейл · 20 файлов» / «Товар в сцене · 3 сида» / «Апскейл · 2 файла × 4 модели». Что считаем — зависит от параметра `each`. */
-/** Заголовок прогона по частям: что делали, над чем и во сколько вариантов. Нужен ленте и странице прогона. */
+/** Что именно задано в прогоне без сравнения: стиль, модель или «своя подсказка» — чтобы блоки одного пайплайна не сливались. */
+function singleChoice(run: Run, pipeline: Pipeline | undefined): string {
+  if (typeof run.params.preset === 'string') return variantLabel(run.params.preset, pipeline?.presets)
+  if (typeof run.params.model === 'string') return modelName(run.params.model)
+  const def = pipeline?.params.find((p) => p.name === 'prompt')?.default
+  const prompt = run.params.prompt
+  if (pipeline?.presets?.length && typeof prompt === 'string' && prompt !== def) return 'своя подсказка'
+  return ''
+}
+
+/** Заголовок прогона по частям: что делали, над чем и каким способом. Нужен ленте и странице прогона. */
 export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: string; who: string; extra: string } {
   const what = pipeline?.title ?? run.pipelineId
   const eachParam = pipeline?.each ? pipeline.params.find((x) => x.name === pipeline.each!.param) : undefined
   const n = run.items.length || run.steps
   // Один файл — его имя («cafe.png»), несколько — число файлов; сиды — «3 сида».
   const who = !eachParam ? '' : eachParam.type === 'seed' ? eachWord('seed', n) : n === 1 ? itemLabel(run.itemNames, run.items[0] ?? null) : eachWord(eachParam.type, n)
-  const extra = run.vary ? `× ${varyWord(run.vary.param, run.vary.values.length)}` : ''
+  let extra = ''
+  if (run.vary) {
+    const p = run.vary.param
+    const label = p === 'preset' || p === 'model' ? '' : `${pipeline?.params.find((x) => x.name === p)?.label ?? p} `
+    extra = `${label}× ${varyWord(p, run.vary.values.length)}`.trim()
+  } else extra = singleChoice(run, pipeline)
   return { what, who, extra }
 }
 
 /** «Апскейл · cafe.png × 4 модели» одной строкой. */
 export function runTitle(run: Run, pipeline: Pipeline | undefined): string {
   const h = runHeading(run, pipeline)
-  return [h.what, [h.who, h.extra].filter(Boolean).join(' ')].filter(Boolean).join(' · ')
+  return [h.what, h.who, h.extra].filter(Boolean).join(' · ')
 }
 
 export function stepsDone(d: RunDetail | undefined): number {

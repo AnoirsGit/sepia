@@ -85,13 +85,13 @@ describe('прогон → файлы для сравнения', () => {
   it('оригинал первым, дальше готовые варианты; файл без готовых шагов не попадает', () => {
     const files = buildFiles(detail, pipeline, (n) => `/up/${n}`)
     expect(files).toHaveLength(1)
-    expect(files[0]!.candidates.map((c) => c.label)).toEqual(['Оригинал', '4x-UltraSharp', '4xLSDIR'])
+    expect(files[0]!.candidates.map((c) => c.label)).toEqual(['Оригинал', '×4, резкий', '×4, фото'])
     expect(files[0]!.candidates[0]!.url).toBe('/up/a.png')
     expect(variantsOf(files[0]!)).toHaveLength(2)
     expect(defaultSides(files[0]!)).toEqual({ a: 'orig', b: '4x-UltraSharp.pth' })
   })
   it('подписи вариантов', () => {
-    expect(variantLabel('4x-UltraSharp.pth')).toBe('4x-UltraSharp')
+    expect(variantLabel('4x-UltraSharp.pth')).toBe('×4, резкий')
     expect(variantLabel(42)).toBe('сид 42')
   })
 })
@@ -146,7 +146,7 @@ describe('по файлу: результаты из разных прогоно
       row('r1', 'upscale-video', {}, 'RealESRGAN_x2plus.pth', '2026-11-30T10:05:00'),
       row('r2', 'upscale-video', { model: '4x_NMKD-Siax_200k.pth' }, null, '2026-11-29T09:00:00'),
     ] as never, pipelines, (n) => `/up/${n}`)!
-    expect(f.candidates.map((c) => c.label)).toEqual(['Оригинал', 'Апскейл видео · RealESRGAN_x2plus · 30.11 10:05', 'Апскейл видео · 4x_NMKD-Siax_200k · 29.11 09:00'])
+    expect(f.candidates.map((c) => c.label)).toEqual(['Оригинал', 'Апскейл видео · ×2, быстрый · 30.11 10:05', 'Апскейл видео · ×4, мягкий · 29.11 09:00'])
     expect(new Set(f.candidates.map((c) => c.id)).size).toBe(3)
     expect(f.candidates[0]!.url).toBe('/up/clip.mp4')
   })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Pipeline, RunDetail } from '@contract'
-import { buildRows, dayTitle, gpuTotal } from './rows'
+import { buildRows, dayTitle, gpuTotal, onlyStarred, secondsLeft, starredCount } from './rows'
 
 const pipeline = {
   id: 'style-edit', title: 'Смена стиля', params: [{ name: 'image', type: 'image' }], each: { param: 'image', max: 9 },
@@ -8,11 +8,11 @@ const pipeline = {
 } as unknown as Pipeline
 const res = (u: string) => ({ url: u, path: `p/${u}`, gpuSeconds: 7, kind: 'image' as const, width: 8, height: 8, seconds: null, bytes: 1 })
 const detail = {
-  run: { id: 'r1', params: {}, itemNames: { 'u-1.png': 'cafe.png' }, createdAt: '2026-12-02T10:00:00' },
+  run: { id: 'r1', status: 'running', params: {}, itemNames: { 'u-1.png': 'cafe.png' }, createdAt: '2026-12-02T10:00:00' },
   steps: [
-    { seq: 1, status: 'succeeded', item: 'u-1.png', variant: 'anime', result: res('a') },
-    { seq: 2, status: 'submitted', item: 'u-1.png', variant: 'oil', result: null },
-    { seq: 3, status: 'pending', item: 'u-2.png', variant: 'anime', result: null },
+    { seq: 1, status: 'succeeded', item: 'u-1.png', variant: 'anime', result: res('a'), starred: true, error: null },
+    { seq: 2, status: 'submitted', item: 'u-1.png', variant: 'oil', result: null, starred: false, error: null },
+    { seq: 3, status: 'pending', item: 'u-2.png', variant: 'anime', result: null, starred: false, error: null },
   ],
   events: [],
 } as unknown as RunDetail
@@ -48,5 +48,28 @@ describe('день в ленте', () => {
     expect(dayTitle('2026-12-02T01:00:00', now)).toBe('Сегодня')
     expect(dayTitle('2026-12-01T23:00:00', now)).toBe('Вчера')
     expect(dayTitle('2026-11-20T10:00:00', now)).toMatch(/20 ноября/)
+  })
+})
+
+describe('законченный прогон и отметки', () => {
+  const done = { ...detail, run: { ...detail.run, status: 'succeeded' } } as unknown as RunDetail
+  it('шаг без результата в законченном прогоне — «нет результата», а не «ждёт»', () => {
+    const rows = buildRows(done, pipeline, (n) => n)
+    expect(rows[0]!.tiles.map((t) => t.state)).toEqual(['ready', 'ready', 'noresult'])
+    expect(rows[1]!.tiles[1]!.state).toBe('noresult')
+  })
+  it('упавший шаг остаётся «упало» с причиной', () => {
+    const failed = { ...detail, run: { ...detail.run, status: 'failed' }, steps: [{ seq: 1, status: 'failed', item: 'u-1.png', variant: 'anime', result: null, error: 'нет памяти', starred: false }] } as unknown as RunDetail
+    const t = buildRows(failed, pipeline, (n) => n)[0]!.tiles[1]!
+    expect([t.state, t.error]).toEqual(['failed', 'нет памяти'])
+  })
+  it('только отмеченные; счёт отмеченных', () => {
+    const rows = onlyStarred(buildRows(done, pipeline, (n) => n))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.tiles.map((t) => t.label)).toEqual(['Аниме'])
+    expect(starredCount(done)).toBe(1)
+  })
+  it('сколько ещё считать: оставшиеся × среднее готового', () => {
+    expect(secondsLeft(detail, pipeline)).toBe(14) // два неготовых шага по 7 с
   })
 })

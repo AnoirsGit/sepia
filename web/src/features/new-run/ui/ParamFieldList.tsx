@@ -16,6 +16,7 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip }: {
   const styleCompare = draft.vary?.param === 'preset' // при сравнении стилей эти поля у каждого стиля свои
   return (
     <>
+      {styleCompare && <p className="text-[12px] text-mute">При сравнении стилей эти поля у каждого стиля свои — серые поля менять нельзя.</p>}
       {pipeline.params.filter((prm) => !skip?.(prm)).map((prm) => (
         <FieldFrame key={prm.name} fromStyle={fromStyle.includes(prm.name)} locked={styleCompare && fromStyle.includes(prm.name)}>
           {(() => {

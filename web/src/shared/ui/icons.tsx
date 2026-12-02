@@ -32,3 +32,6 @@ export const IconLoop = (p: P) => <Svg {...p}><path d="M17 3l3 3-3 3M4 11V9a3 3 
 export const IconSound = (p: P) => <Svg {...p}><path d="M4 9v6h4l5 4V5L8 9H4zM16.5 8.5a5 5 0 0 1 0 7" /></Svg>
 export const IconMute = (p: P) => <Svg {...p}><path d="M4 9v6h4l5 4V5L8 9H4zM17 9l4 6M21 9l-4 6" /></Svg>
 export const IconUpload = (p: P) => <Svg {...p}><path d="M12 16V5M7 10l5-5 5 5M5 19h14" /></Svg>
+export const IconStop = (p: P) => <Svg {...p}><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" /></Svg>
+export const IconMore = (p: P) => <Svg {...p}><circle cx="5" cy="12" r="1.2" fill="currentColor" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /><circle cx="19" cy="12" r="1.2" fill="currentColor" /></Svg>
+export const IconDownload = (p: P) => <Svg {...p}><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></Svg>

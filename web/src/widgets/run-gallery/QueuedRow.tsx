@@ -26,13 +26,13 @@ export function QueuedRow({ detail, pipeline }: { detail: RunDetail; pipeline: P
         {isFile && names.slice(0, 4).map((n) => (
           kindVideo
             ? <video key={n} src={`${originalUrl(n)}#t=0.1`} muted preload="metadata" className="size-10 rounded border-2 border-panel bg-stage object-cover" />
-            : <img key={n} src={originalUrl(n)} alt="" loading="lazy" className="size-10 rounded border-2 border-panel bg-stage object-cover" />
+            : <img key={n} src={originalUrl(n)} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-10 rounded border-2 border-panel bg-stage object-cover" />
         ))}
         {isFile && names.length > 4 && <span className="num grid size-10 place-items-center rounded border-2 border-panel bg-raise text-[11px] text-mute">+{names.length - 4}</span>}
       </span>
       <span className="min-w-0 flex-1 truncate font-medium">{runTitle(run, pipeline)}</span>
-      <span className="num shrink-0 text-[12px] text-mute">
-        {run.error ? <span className="text-st-cancelling">{run.error}</span> : run.status === 'waiting_approval' ? <span className="text-st-approval">ждёт согласия</span> : <>~{formatDuration(est)} · ждёт {formatDuration(secondsBetween(run.createdAt, now))}</>}
+      <span className="shrink-0 text-[12px] text-mute">
+        {run.error ? <span className="text-st-cancelling">{run.error}</span> : run.status === 'waiting_approval' ? <span className="text-st-approval">дорого — подтверди</span> : <>~{formatDuration(est)} · ждёт {formatDuration(secondsBetween(run.createdAt, now))}</>}
       </span>
     </Link>
   )

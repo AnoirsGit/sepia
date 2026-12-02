@@ -36,3 +36,29 @@ export const useRuns = create<RunsState>((set) => ({
 /** Пока хоть что-то идёт или ждёт — раз в 2 секунды, иначе — раз в 15. */
 export const feedInterval = (runs: Run[]): number =>
   runs.some((r) => r.status === 'running' || r.status === 'queued' || r.status === 'cancelling') ? 2000 : 15000
+
+/**
+ * Отметка «лучший» на шаге: сразу показываем в ленте (человеку не ждать ответа сервера), потом просим сервер;
+ * не получилось — возвращаем как было и говорим словами.
+ */
+export async function toggleStar(runId: string, seq: number): Promise<boolean> {
+  const set = (v: boolean) => useRuns.setState((s) => ({
+    feed: s.feed.map((d) => (d.run.id === runId ? { ...d, steps: d.steps.map((x) => (x.seq === seq ? { ...x, starred: v } : x)) } : d)),
+  }))
+  const cur = useRuns.getState().feed.find((d) => d.run.id === runId)?.steps.find((x) => x.seq === seq)?.starred ?? false
+  set(!cur)
+  try {
+    await api.starStep(runId, seq, !cur)
+    return !cur
+  } catch (e) {
+    set(cur)
+    useRuns.setState({ error: errorText(e) })
+    return cur
+  }
+}
+
+/** Убрать прогон из ленты: файлы на диске остаются. */
+export async function hideRunNow(runId: string): Promise<void> {
+  await api.hideRun(runId)
+  useRuns.setState((s) => ({ feed: s.feed.filter((d) => d.run.id !== runId), runs: s.runs.filter((r) => r.id !== runId) }))
+}

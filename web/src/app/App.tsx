@@ -3,6 +3,7 @@ import { BrowserRouter, Outlet, Route, Routes } from 'react-router'
 import { feedInterval, useRuns } from '@/entities/run/model/store'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { AppShell } from './AppShell'
+import { ActionsPage } from '@/pages/actions/ActionsPage'
 import { JournalPage } from '@/pages/journal/JournalPage'
 import { NewRunPage } from '@/pages/new-run/NewRunPage'
 import { PipelinesPage } from '@/pages/pipelines/PipelinesPage'
@@ -39,6 +40,7 @@ export function App() {
           <Route path="compare" element={<ComparePage />} />
           <Route path="compare/file/:name" element={<FileComparePage />} />
           <Route path="runs/:id/compare" element={<RunComparePage />} />
+          <Route path="actions" element={<ActionsPage />} />
           <Route path="pipelines" element={<PipelinesPage />} />
           <Route path="journal" element={<JournalPage />} />
           <Route path="*" element={<p className="text-mute">Такой страницы нет.</p>} />

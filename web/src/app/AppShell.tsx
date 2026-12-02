@@ -3,14 +3,13 @@ import { NavLink, useLocation } from 'react-router'
 import { Lightbox } from '@/features/lightbox/ui/Lightbox'
 import { GpuLine } from '@/widgets/gpu-strip/GpuStrip'
 import { DemoBanner } from '@/widgets/demo-banner/DemoBanner'
-import { IconChevronsLeft, IconChevronsRight, IconClose, IconCompare, IconExternal, IconJournal, IconMenu, IconPipeline, IconPlus, IconQueue } from '@/shared/ui/icons'
+import { IconChevronsLeft, IconChevronsRight, IconClose, IconCompare, IconExternal, IconJournal, IconMenu, IconPipeline, IconQueue } from '@/shared/ui/icons'
 
 const NAV = [
   { to: '/', label: 'Лента', end: true, icon: <IconQueue /> },
   { to: '/compare', label: 'Сравнение', icon: <IconCompare /> },
-  { to: '/pipelines', label: 'Пайплайны', icon: <IconPipeline /> },
   { to: '/journal', label: 'Журнал', icon: <IconJournal /> },
-  { to: '/new', label: 'Подробная форма', icon: <IconPlus /> },
+  { to: '/actions', label: 'Все действия', icon: <IconPipeline /> },
 ]
 
 // Ссылка на атлас — только если адрес задан в окружении: хоста в коде нет.
@@ -93,8 +92,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen">
       {/* ≥ md: постоянная панель, прилипает к левому краю */}
-      <aside className={`sticky top-0 hidden h-screen shrink-0 border-r border-line md:block ${collapsed ? 'w-16' : 'w-60'} transition-[width] duration-150`}>
-        <Sidebar collapsed={collapsed} onToggle={toggle} />
+      {/* Обёртка тянется на всю высоту страницы (фон и граница не обрываются), сама панель прилипает к верху окна. */}
+      <aside className={`hidden shrink-0 self-stretch border-r border-line bg-panel md:block ${collapsed ? 'w-16' : 'w-60'} transition-[width] duration-150`}>
+        <div className="sticky top-0 h-screen"><Sidebar collapsed={collapsed} onToggle={toggle} /></div>
       </aside>
 
       {/* < md: верхняя полоса и выдвижная панель */}
@@ -112,7 +112,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Lightbox />
       <div className="min-w-0 flex-1 pt-12 md:pt-0">
         <DemoBanner />
-        <main className="mx-auto max-w-[1400px] px-4 py-5 md:px-8 md:py-8">{children}</main>
+        <main className="mx-auto max-w-[1800px] px-4 py-5 md:px-8 md:py-8">{children}</main>
       </div>
     </div>
   )

@@ -136,7 +136,7 @@ describe('новые состояния и контракт', () => {
     const api = createMockApi({ chaos: quiet })
     for (let i = 0; i < 30; i++) api.tick()
     const runs = await api.listRuns()
-    expect(runs.find((r) => r.error?.includes('некому взять'))?.status).toBe('queued')
+    expect(runs.find((r) => r.error?.includes('обработчик выключен'))?.status).toBe('queued')
     // прогон с шагом unknown остановлен до ручной проверки: он не «идёт», хотя шаг остался неизвестным
     const unk = runs.find((r) => r.status === 'failed' && r.pipelineId === 'product-scene')!
     expect((await api.getRun(unk.id)).steps.some((s) => s.status === 'unknown')).toBe(true)
@@ -261,5 +261,21 @@ describe('лента в подделке', () => {
     const api = createMockApi({ seedData: false, chaos: quiet })
     const run = await api.createRun({ pipelineId: 'upscale', params: {}, items: ['cafe.png'] })
     expect(run.itemNames).toEqual({ 'cafe.png': 'cafe.png' })
+  })
+})
+
+describe('отметки и убрать из ленты', () => {
+  it('starStep ставит и снимает отметку, hideRun убирает прогон из ленты и списка', async () => {
+    const api = createMockApi({ chaos: quiet })
+    const styleRun = (await api.listRuns()).find((r) => r.pipelineId === 'style-edit' && r.status === 'succeeded')!
+    const starred = async () => (await api.getRun(styleRun.id)).steps.filter((s) => s.starred).map((s) => s.seq)
+    expect(await starred()).toEqual([2, 5])
+    await api.starStep(styleRun.id, 3, true); await api.starStep(styleRun.id, 2, false)
+    expect(await starred()).toEqual([3, 5])
+    await api.hideRun(styleRun.id)
+    expect((await api.listRuns()).some((r) => r.id === styleRun.id)).toBe(false)
+    expect((await api.recentRuns(100)).some((d) => d.run.id === styleRun.id)).toBe(false)
+    expect(api.zipUrl('r1')).toContain('r1')
+    expect(api.zipUrl('r1', true)).toContain('starred=1')
   })
 })

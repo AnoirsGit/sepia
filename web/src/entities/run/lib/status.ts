@@ -5,7 +5,7 @@ import type { Tone } from '@/shared/ui/StateBadge'
 export const RUN_LABEL: Record<RunStatus, string> = {
   running: 'идёт',
   queued: 'в очереди',
-  waiting_approval: 'ждёт согласия',
+  waiting_approval: 'дорого — подтверди',
   cancelling: 'останавливается',
   succeeded: 'готово',
   failed: 'упало',
