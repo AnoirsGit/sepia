@@ -22,6 +22,20 @@
       "hint": "По-английски, описанием результата, а не командой"
     },
     {
+      "name": "model",
+      "type": "select",
+      "label": "Модель",
+      "node": "Model Krea 2",
+      "input": "unet_name",
+      "default": "krea2_turbo_int8_convrot.safetensors",
+      "options": [
+        "krea2_turbo_int8_convrot.safetensors",
+        "krea2/krea2_pornmaster_fp8.safetensors"
+      ],
+      "compare": true,
+      "hint": "Krea 2 Turbo — базовая; PornMaster — дообученная на реализм (людях и коже), fp8"
+    },
+    {
       "name": "negative",
       "type": "text",
       "label": "Чего не надо",
