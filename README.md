@@ -61,6 +61,7 @@ npm test
 - [docs/style.md](docs/style.md) — смена стиля и пакет «одна картинка → восемь стилей».
 - [docs/remote.md](docs/remote.md) — как открыть с телефона и включить автозапуск.
 - [docs/prior-art.md](docs/prior-art.md) — что уже есть в открытом коде и чем sepia отличается.
+- [docs/import.md](docs/import.md) — как превратить свой воркфлоу ComfyUI в действие sepia (`npm run import:workflow`).
 
 ## Как здесь работать с Claude
 

@@ -6,7 +6,7 @@ import { createPool, migrateUntilReady } from './db.ts'
 import { loadPipelines } from './pipelines.ts'
 
 const config = loadConfig()
-const catalog = await loadPipelines(config.pipelinesDir)
+const catalog = await loadPipelines(config.pipelinesDir, config.minePipelinesDir)
 for (const problem of catalog.problems) console.warn(problem)
 console.log(`пайплайнов загружено: ${catalog.items.size}`)
 

@@ -19,6 +19,7 @@
     "check:pipelines": "npm run check:pipelines -w server",
     "build": "npm run build -w web",
     "start": "ops/start.sh",
-    "worker": "npm run worker -w server"
+    "worker": "npm run worker -w server",
+    "import:workflow": "node ops/import-workflow.mjs"
   }
 }
