@@ -14,11 +14,14 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value)
 }
 
+/** Проверка файла модели на диске; текст ошибки или null. Её даёт слой с диском (`checkModelValue`). */
+export type ModelCheck = (spec: PipelineParam, value: string, label: string) => string | null
+
 const VARY_MIN = 2
 const VARY_MAX = 12
 
 /** Подходит ли значение под параметр; текст ошибки или null. Общая проверка для params и для vary.values. */
-export function checkValue(spec: PipelineParam, value: unknown, label: string): string | null {
+export function checkValue(spec: PipelineParam, value: unknown, label: string, models?: ModelCheck): string | null {
   if (spec.type === 'int' || spec.type === 'seed') {
     if (typeof value !== 'number' || !Number.isInteger(value)) return `${label} должно быть целым числом`
     if (spec.min !== undefined && value < spec.min) return `${label} меньше ${spec.min}`
@@ -26,6 +29,7 @@ export function checkValue(spec: PipelineParam, value: unknown, label: string): 
     return null
   }
   if (typeof value !== 'string') return `${label} должно быть строкой`
+  if (spec.type === 'model') return models ? models(spec, value, label) : null // файл на диске: проверка у слоя с диском
   if (spec.type === 'select' && !spec.options?.includes(value)) return `${label}: значение «${value}» не из списка (${spec.options?.join(', ')})`
   return null
 }
@@ -51,11 +55,11 @@ function presetSupplies(p: Pipeline, req: NewRun, name: string): boolean {
 }
 
 /** Ошибки сравнения вариантов; пусто — vary годен. */
-function validateVary(p: Pipeline, vary: Vary): string[] {
+function validateVary(p: Pipeline, vary: Vary, models?: ModelCheck): string[] {
   if (vary.param === 'preset') return validatePresetVary(p, vary)
   const spec = p.params.find((x) => x.name === vary.param)
   if (!spec) return [`vary: в пайплайне нет параметра «${vary.param}»`]
-  if (!(spec.type === 'select' || spec.type === 'int' || spec.type === 'seed' || spec.compare)) {
+  if (!(spec.type === 'select' || spec.type === 'model' || spec.type === 'int' || spec.type === 'seed' || spec.compare)) {
     return [`vary: параметр «${vary.param}» нельзя сравнивать (нужен select, int, seed или compare)`]
   }
   if (!Array.isArray(vary.values)) return ['vary.values должен быть списком']
@@ -63,14 +67,14 @@ function validateVary(p: Pipeline, vary: Vary): string[] {
   if (vary.values.length < VARY_MIN || vary.values.length > VARY_MAX) errors.push(`vary: значений должно быть от ${VARY_MIN} до ${VARY_MAX}, а их ${vary.values.length}`)
   if (new Set(vary.values).size !== vary.values.length) errors.push('vary: значения повторяются')
   for (const v of vary.values) {
-    const err = checkValue(spec, v, `vary: «${vary.param}»`)
+    const err = checkValue(spec, v, `vary: «${vary.param}»`, models)
     if (err) errors.push(err)
   }
   return errors
 }
 
 /** Список ошибок проверки параметров по описанию пайплайна; пусто — параметры годны. */
-export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (name: string) => string | undefined } = {}): string[] {
+export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (name: string) => string | undefined; models?: ModelCheck } = {}): string[] {
   const errors: string[] = []
   const params = req.params ?? {}
   const items = req.items ?? []
@@ -83,7 +87,7 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (n
   errors.push(...validateSave(req.save))
   errors.push(...validateLoras(p.lora, req.loras, opts.loraFamily))
   const vary = req.vary
-  if (vary) errors.push(...validateVary(p, vary))
+  if (vary) errors.push(...validateVary(p, vary, opts.models))
 
   for (const spec of p.params) {
     const isEach = p.each?.param === spec.name
@@ -93,7 +97,7 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (n
       if (spec.required && !(isEach && items.length > 0) && vary?.param !== spec.name && !presetSupplies(p, req, spec.name)) errors.push(`нет обязательного параметра «${spec.name}» (${spec.label})`)
       continue
     }
-    const err = checkValue(spec, value, `«${spec.name}»`)
+    const err = checkValue(spec, value, `«${spec.name}»`, opts.models)
     if (err) errors.push(err)
   }
   if (p.each && items.length > p.each.max) errors.push(`шагов ${items.length}, а в этом пайплайне не больше ${p.each.max}`)

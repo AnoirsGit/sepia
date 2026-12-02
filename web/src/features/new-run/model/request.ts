@@ -21,7 +21,7 @@ export interface Draft {
 }
 
 /** Параметр, который можно сравнивать между вариантами (в описании пайплайна помечен `compare`). */
-export const compareParam = (p: Pipeline): PipelineParam | undefined => p.params.find((x) => x.compare && x.type === 'select')
+export const compareParam = (p: Pipeline): PipelineParam | undefined => p.params.find((x) => x.compare && (x.type === 'select' || x.type === 'model'))
 
 export function defaultValues(p: Pipeline): Values {
   const v: Values = {}

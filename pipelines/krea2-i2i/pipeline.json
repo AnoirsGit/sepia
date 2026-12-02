@@ -23,17 +23,15 @@
     },
     {
       "name": "model",
-      "type": "select",
+      "type": "model",
       "label": "Модель",
       "node": "Model Krea 2",
       "input": "unet_name",
       "default": "krea2_turbo_int8_convrot.safetensors",
-      "options": [
-        "krea2_turbo_int8_convrot.safetensors",
-        "krea2/krea2_pn_fp8.safetensors"
-      ],
       "compare": true,
-      "hint": "Krea 2 Turbo — базовая; PN — дообученная на реализм (людях и коже), fp8"
+      "hint": "Файлы из models/diffusion_models и unet. Krea 2 Turbo — базовая; PN — дообученная на реализм (людях и коже), fp8",
+      "kind": "diffusion",
+      "family": "krea2"
     },
     {
       "name": "negative",
@@ -127,6 +125,24 @@
       "node": "KSampler",
       "input": "seed",
       "default": 42
+    },
+    {
+      "name": "text_encoder",
+      "type": "model",
+      "label": "Текстовый кодировщик",
+      "node": "Text encoder Qwen3-VL 4B",
+      "input": "clip_name",
+      "default": "qwen3vl_4b_fp8_scaled.safetensors",
+      "kind": "text_encoder"
+    },
+    {
+      "name": "vae",
+      "type": "model",
+      "label": "VAE",
+      "node": "VAE",
+      "input": "vae_name",
+      "default": "qwen_image_vae.safetensors",
+      "kind": "vae"
     }
   ],
   "presets": [

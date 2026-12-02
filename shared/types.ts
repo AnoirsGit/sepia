@@ -19,7 +19,10 @@ export type StepStatus = 'pending' | 'submitting' | 'submitted' | 'succeeded' | 
 export type StepKind = 'plan' | 'quote' | 'approve' | 'generate' | 'assemble'
 
 /** Вид параметра пайплайна: от него зависит поле в форме и проверка. */
-export type ParamType = 'text' | 'image' | 'video' | 'int' | 'seed' | 'select'
+export type ParamType = 'text' | 'image' | 'video' | 'int' | 'seed' | 'select' | 'model'
+
+/** Вид файла модели: диффузионная (unet), текстовый кодировщик, VAE. */
+export type ModelKind = 'diffusion' | 'text_encoder' | 'vae'
 
 /** Один параметр пайплайна: куда в графе ComfyUI подставить значение. */
 export interface PipelineParam {
@@ -33,6 +36,9 @@ export interface PipelineParam {
   min?: number
   max?: number
   options?: string[] // для select
+  /** Для `model`: какой вид файла и (необязательно) какого семейства. Список — файлы на диске (`GET /models`), не `options`. */
+  kind?: ModelKind
+  family?: string
   /** Параметр, который предлагается менять для сравнения: «тот же файл на четырёх моделях апскейла». */
   compare?: boolean
   hint?: string
@@ -202,6 +208,15 @@ export interface FamilyInfo {
   label: string // «Qwen», «Krea 2»
 }
 
+/** Файл модели у ComfyUI. */
+export interface ModelFile {
+  name: string // путь от папки вида — ровно то, что ждёт нода-загрузчик: `krea2/krea2_pn_fp8.safetensors`
+  kind: ModelKind
+  family: string | null // ручной выбор, иначе первая папка пути, иначе неизвестно
+  familySource: 'manual' | 'folder' | null
+  bytes: number
+}
+
 /** Куда и под каким именем класть результаты. Всё необязательно: без этого файлы лягут в корень результатов. */
 export interface SaveOptions {
   /** Папка внутри корня результатов: `клиент/баннеры`. Выйти за корень нельзя. */
@@ -283,6 +298,10 @@ export interface Api {
   loraFamilies(): Promise<FamilyInfo[]>
   /** Выбрать семейство LoRA вручную; `null` снимает выбор (дальше — запись в файле, потом папка). Отдаёт обновлённую LoRA. */
   setLoraFamily(name: string, family: string | null): Promise<LoraFile>
+  /** Файлы моделей у ComfyUI (только чтение); `family` — только это семейство. */
+  listModels(kind?: ModelKind, family?: string): Promise<ModelFile[]>
+  /** Выбрать семейство файла модели вручную; `null` снимает выбор. Отдаёт обновлённый файл. */
+  setModelFamily(kind: ModelKind, name: string, family: string | null): Promise<ModelFile>
   /** Добавить свою LoRA файлом (.safetensors) в папку семейства. */
   uploadLora(file: Blob, name: string, family: string): Promise<LoraFile>
   /** Скачать LoRA по ссылке (Hugging Face или Civitai) в папку семейства. Долгое: ответ сразу, файл появится позже. */

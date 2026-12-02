@@ -3,7 +3,7 @@
 // воркер «умирает», ответ «теряется» и сверяется — чтобы экраны видели всё, чему учит курс.
 import { unzipSync } from 'fflate'
 import type {
-  Api, GpuStatus, LoraFile, LoraUse, Media, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
+  Api, GpuStatus, LoraFile, LoraUse, Media, ModelFile, ModelKind, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
 } from '@contract'
 import upscale from '@pipelines/upscale/pipeline.json'
 import productScene from '@pipelines/product-scene/pipeline.json'
@@ -153,6 +153,17 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     { name: 'qwen/watercolor-soft.safetensors', family: 'qwen', bytes: 172_000_000, triggers: ['watercolor', 'soft edges'], title: null, familySource: 'folder' },
     { name: 'krea2/film-grain.safetensors', family: 'krea2', bytes: 98_000_000, triggers: ['film grain'], title: 'Film grain', familySource: 'folder' },
     { name: 'krea2/portrait-light.safetensors', family: 'krea2', bytes: 140_000_000, triggers: ['studio light', 'rim light'], title: 'Portrait light', familySource: 'folder' },
+  ]
+  // Модели у «ComfyUI»: как на диске владельца — часть в корне папки (семейство неизвестно), часть в папках.
+  const models: ModelFile[] = [
+    { name: 'krea2_turbo_int8_convrot.safetensors', kind: 'diffusion', family: null, familySource: null, bytes: 11_400_000_000 },
+    { name: 'krea2/krea2_pn_fp8.safetensors', kind: 'diffusion', family: 'krea2', familySource: 'folder', bytes: 11_900_000_000 },
+    { name: 'qwen-image-edit-2511-Q5_K_M.gguf', kind: 'diffusion', family: null, familySource: null, bytes: 14_600_000_000 },
+    { name: 'WanVideo/Wan2.2-Enhanced-SVI-Camera.gguf', kind: 'diffusion', family: 'WanVideo', familySource: 'folder', bytes: 10_800_000_000 },
+    { name: 'qwen3vl_4b_fp8_scaled.safetensors', kind: 'text_encoder', family: null, familySource: null, bytes: 4_900_000_000 },
+    { name: 'qwen_2.5_vl_7b_fp8_scaled.safetensors', kind: 'text_encoder', family: null, familySource: null, bytes: 9_400_000_000 },
+    { name: 'qwen_image_vae.safetensors', kind: 'vae', family: null, familySource: null, bytes: 254_000_000 },
+    { name: 'wan_2.1_vae.safetensors', kind: 'vae', family: null, familySource: null, bytes: 254_000_000 },
   ]
   const hidden = new Set<string>() // убранные из ленты прогоны: файлы остаются, из списков пропадают
   const takenPaths = new Set<string>(['cat__4x-UltraSharp.png', 'cat__upscale.png', 'клиент/баннеры/cat__4x-UltraSharp.png'])
@@ -603,6 +614,17 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     },
 
     async listLoras(family) { return loras.filter((l) => !family || l.family === family).map((l) => ({ ...l })) },
+
+    async listModels(kind?: ModelKind, family?: string) { return models.filter((m) => (!kind || m.kind === kind) && (family === undefined || m.family === family)).map((m) => ({ ...m })) },
+
+    async setModelFamily(kind, name, family) {
+      const m = models.find((x) => x.kind === kind && x.name === name)
+      if (!m) throw new ApiFail({ error: 'not_found', message: `Нет модели «${name}» вида «${kind}».` })
+      if (family !== null && !pipelines.some((p) => p.lora?.family === family || p.params.some((q) => q.family === family))) throw new ApiFail({ error: 'bad_params', message: `Семейство «${family}» не объявлено ни одним пайплайном.` })
+      const folder = name.includes('/') ? name.split('/')[0]! : null
+      if (family === null) { m.family = folder; m.familySource = folder ? 'folder' : null } else { m.family = family; m.familySource = 'manual' }
+      return { ...m }
+    },
 
     async loraFamilies() {
       const labels: Record<string, string> = { qwen: 'Qwen', krea2: 'Krea 2' }

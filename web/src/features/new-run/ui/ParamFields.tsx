@@ -77,12 +77,12 @@ export function SeedField({
   )
 }
 
-export function SelectField({ param, value, onChange }: { param: PipelineParam; value: string; onChange: (v: string) => void }) {
+export function SelectField({ param, value, onChange, optionLabel }: { param: PipelineParam; value: string; onChange: (v: string) => void; optionLabel?: (o: string) => string }) {
   const id = useId()
   return (
     <Field param={param} htmlFor={id}>
       <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} font-sans`}>
-        {param.options?.map((o) => <option key={o}>{o}</option>)}
+        {param.options?.map((o) => <option key={o} value={o}>{optionLabel?.(o) ?? o}</option>)}
       </select>
     </Field>
   )
@@ -93,9 +93,11 @@ export function SelectField({ param, value, onChange }: { param: PipelineParam; 
  * и каждый файл пройдёт через каждое из них: так модели сравнивают на одном и том же кадре.
  */
 export function CompareSelectField({
-  param, value, onChange, vary, onVary, word,
+  param, value, onChange, vary, onVary, word, optionLabel,
 }: {
   param: PipelineParam; value: string; onChange: (v: string) => void
+  /** Подпись значения в списке (размер, семейство файла модели); по умолчанию — само значение. */
+  optionLabel?: (o: string) => string
   vary: string[] | null; onVary: (v: string[] | null) => void
   /** Что сравниваем, во множественном числе: «модели». */
   word: string
@@ -119,7 +121,7 @@ export function CompareSelectField({
       {!on ? (
         <div className="flex flex-wrap gap-2">
           <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} min-w-0 flex-1 font-sans`}>
-            {options.map((o) => <option key={o}>{o}</option>)}
+            {options.map((o) => <option key={o} value={o}>{optionLabel?.(o) ?? o}</option>)}
           </select>
           <button type="button" onClick={() => onVary([...options])} className="min-h-9 cursor-pointer rounded border border-accent px-2.5 text-accent hover:bg-accent-soft">Сравнить все {word}</button>
         </div>
@@ -138,7 +140,7 @@ export function CompareSelectField({
                   // порядок значений — как в списке пайплайна: от него зависит порядок шагов
                   onChange={(e) => onVary(options.filter((x) => (x === o ? e.target.checked : vary.includes(x))))}
                 />
-                <span className="num text-[13px]">{o}</span>
+                <span className="num break-all text-[13px]">{optionLabel?.(o) ?? o}</span>
               </label>
             ))}
           </div>

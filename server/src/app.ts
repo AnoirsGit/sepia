@@ -1,4 +1,6 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
+import { checkModelValue, listModels, MODEL_KINDS } from './models.ts'
+import type { ModelKind } from '../../shared/types.ts'
 import { familyLabel, openFamilyStore, type FamilyStore } from './families.ts'
 import { familyOfSync, listLoras, startFetch, storeLora, BadLora } from './loras.ts'
 import { planZip, zipStream } from './zip.ts'
@@ -67,7 +69,7 @@ export function buildApp(deps: Deps): FastifyInstance {
   const { config, catalog, pool } = deps
   const families = deps.families ?? openFamilyStore(config.familiesFile)
   /** Семейства, которые объявили загруженные пайплайны: ими ограничен ручной выбор. */
-  const knownFamilies = () => [...new Set([...catalog.items.values()].map((x) => x.pipeline.lora?.family).filter((f): f is string => !!f))].sort()
+  const knownFamilies = () => [...new Set([...catalog.items.values()].flatMap((x) => [x.pipeline.lora?.family, ...x.pipeline.params.map((q) => q.family)]).filter((f): f is string => !!f))].sort()
   const app = Fastify({ logger: false })
 
   // Тело запроса, кроме JSON, не читаем в память: хендлер получает сам поток и решает, куда его лить.
@@ -136,7 +138,7 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (body.vary !== undefined && (typeof body.vary !== 'object' || body.vary === null || typeof body.vary.param !== 'string' || !Array.isArray(body.vary.values))) {
       return bad('vary должен быть вида { param, values: [...] }.')
     }
-    const errors = validateParams(found.pipeline, body, { loraFamily: (n) => familyOfSync(config.loraRoot, n, families) })
+    const errors = validateParams(found.pipeline, body, { loraFamily: (n) => familyOfSync(config.loraRoot, n, families), models: (spec, v, label) => checkModelValue(config.modelsRoot, families, spec, v, label) })
     return errors.length ? bad(errors.join('; ') + '.') : found
   }
 
@@ -305,6 +307,24 @@ export function buildApp(deps: Deps): FastifyInstance {
       if (!file) return fail(reply, 404, 'not_found', `Нет LoRA «${b.name}».`)
       families.set('lora', file.name, b.family)
       return (await listLoras(config.loraRoot, undefined, families)).find((f) => f.name === file.name)
+    })
+
+    const isKind = (k: unknown): k is ModelKind => MODEL_KINDS.includes(k as ModelKind)
+
+    r.get<{ Querystring: { kind?: string; family?: string } }>('/models', async (req, reply) => {
+      const { kind, family } = req.query
+      if (kind !== undefined && !isKind(kind)) return fail(reply, 400, 'bad_params', `kind — одно из: ${MODEL_KINDS.join(', ')}.`)
+      return listModels(config.modelsRoot, kind as ModelKind | undefined, families, family)
+    })
+
+    r.post<{ Body: { kind?: unknown; name?: unknown; family?: unknown } }>('/models/family', async (req, reply) => {
+      const b = req.body
+      if (!b || !isKind(b.kind) || typeof b.name !== 'string' || !(typeof b.family === 'string' || b.family === null)) return fail(reply, 400, 'bad_params', 'Нужно тело { kind, name, family } (family — семейство или null).')
+      if (b.family !== null && !knownFamilies().includes(b.family)) return fail(reply, 400, 'bad_params', `Семейство «${b.family}» не объявлено ни одним пайплайном (есть: ${knownFamilies().join(', ')}).`)
+      const file = listModels(config.modelsRoot, b.kind, families).find((f) => f.name === b.name) // имя — только из списка файлов
+      if (!file) return fail(reply, 404, 'not_found', `Нет модели «${b.name}» вида «${b.kind}».`)
+      families.set('model', `${b.kind}:${file.name}`, b.family)
+      return listModels(config.modelsRoot, b.kind, families).find((f) => f.name === file.name)
     })
 
     r.post<{ Querystring: { family?: string; name?: string } }>('/loras/upload', async (req, reply) => {

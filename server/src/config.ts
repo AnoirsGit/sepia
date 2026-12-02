@@ -21,6 +21,7 @@ export interface Config {
   dataDir: string
   pipelinesDir: string
   familiesFile: string // ручной выбор семейства LoRA и моделей (свой файл sepia, не папка ComfyUI)
+  modelsRoot: string // models/ у ComfyUI (только чтение): diffusion_models, unet, text_encoders, clip, vae
   loraRoot: string // папка LoRA у ComfyUI; `~` раскрыт
   outputRoot: string // куда кладём результаты: путь корня `outputs`; `~` в начале раскрыт
   roots: Root[] // корни из roots.json (шаг 1г); пути абсолютные, наружу по API не отдаются
@@ -43,6 +44,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     comfyUrl: env.COMFY_URL ?? 'http://127.0.0.1:8188',
     dataDir,
     familiesFile: expandHome(env.LORA_FAMILIES_FILE ?? join(dataDir, 'lora-families.json')),
+    modelsRoot: expandHome(env.MODELS_ROOT ?? '~/Desktop/ComfyUI/models'),
     loraRoot: expandHome(env.LORA_ROOT ?? '~/Desktop/ComfyUI/models/loras'),
     outputRoot: roots.find((r) => r.id === 'outputs')!.path,
     pipelinesDir: env.PIPELINES_DIR ?? join(repoRoot, 'pipelines'),

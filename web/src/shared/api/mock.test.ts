@@ -295,6 +295,22 @@ describe('семейство LoRA в подделке', () => {
   })
 })
 
+describe('модели в подделке', () => {
+  it('список по видам; семейство вручную и снятие; запрос со сравнением моделей проходит', async () => {
+    const api = fresh()
+    expect((await api.listModels('vae')).map((m) => m.name)).toEqual(['qwen_image_vae.safetensors', 'wan_2.1_vae.safetensors'])
+    expect((await api.listModels('diffusion', 'krea2')).map((m) => m.name)).toEqual(['krea2/krea2_pn_fp8.safetensors'])
+    const name = 'krea2_turbo_int8_convrot.safetensors'
+    expect(await api.setModelFamily('diffusion', name, 'krea2')).toMatchObject({ family: 'krea2', familySource: 'manual' })
+    expect((await api.listModels('diffusion', 'krea2')).length).toBe(2)
+    expect(await api.setModelFamily('diffusion', name, null)).toMatchObject({ family: null, familySource: null })
+    await expect(api.setModelFamily('vae', name, 'krea2')).rejects.toMatchObject({ error: 'not_found' })
+    await expect(api.setModelFamily('diffusion', name, 'flux')).rejects.toMatchObject({ error: 'bad_params' })
+    const q = await api.quote({ pipelineId: 'krea2-i2i', params: {}, items: ['a.png'], vary: { param: 'model', values: [name, 'krea2/krea2_pn_fp8.safetensors'] } })
+    expect(q.steps).toBe(2)
+  })
+})
+
 describe('LoRA в подделке', () => {
   it('список по семейству; загрузка только .safetensors; ссылка — файл появляется позже; запрос проверяет LoRA', async () => {
     const api = createMockApi({ chaos: quiet })

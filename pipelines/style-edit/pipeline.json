@@ -98,6 +98,36 @@
       "node": "KSampler",
       "input": "seed",
       "default": 42
+    },
+    {
+      "name": "model",
+      "type": "model",
+      "label": "Модель",
+      "node": "Unet Qwen-Image-Edit-2511 (GGUF)",
+      "input": "unet_name",
+      "default": "qwen-image-edit-2511-Q5_K_M.gguf",
+      "compare": true,
+      "kind": "diffusion",
+      "family": "qwen",
+      "hint": "Файлы из models/diffusion_models и unet (в том числе GGUF)"
+    },
+    {
+      "name": "text_encoder",
+      "type": "model",
+      "label": "Текстовый кодировщик",
+      "node": "Text encoder Qwen2.5-VL",
+      "input": "clip_name",
+      "default": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+      "kind": "text_encoder"
+    },
+    {
+      "name": "vae",
+      "type": "model",
+      "label": "VAE",
+      "node": "VAE",
+      "input": "vae_name",
+      "default": "qwen_image_vae.safetensors",
+      "kind": "vae"
     }
   ],
   "each": {
