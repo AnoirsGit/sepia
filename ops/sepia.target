@@ -1,0 +1,7 @@
+# Цель «вся sepia»: сервер и воркер одной командой — systemctl --user start|stop|restart sepia.target
+[Unit]
+Description=sepia — сервер и воркер
+Wants=sepia.service sepia-worker.service
+
+[Install]
+WantedBy=default.target

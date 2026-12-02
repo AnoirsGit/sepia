@@ -101,6 +101,35 @@ export async function finish(pool: pg.Pool, lease: Lease, outcome: { status: 'su
 }
 
 /**
+ * Отпустить прогон, не закончив: назад в очередь, аренда снята. Тот же ограждающий номер, что у finish
+ * (id, владелец, попытка, статус running) — опоздавший отпустить чужой прогон не может.
+ *
+ * Для случая «нет связи с ComfyUI»: это не провал. Номер попытки НЕ откатываем: он и есть ограждающий —
+ * вернув его назад, мы дали бы следующему владельцу номер, который уже носил опоздавший. Лимита попыток в sepia
+ * нет, так что отпущенное «не сгорает»: счётчик только растёт и считает, сколько раз прогон брали.
+ * Событие пишется в той же транзакции; не совпало условие — события нет.
+ */
+export async function release(pool: pg.Pool, lease: Lease, reason: string): Promise<boolean> {
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const r = await c.query(
+      `UPDATE runs SET status = 'queued', lease_owner = NULL, lease_until = NULL, updated_at = now()
+       WHERE id = $1 AND lease_owner = $2 AND attempt = $3 AND status = 'running'`,
+      [lease.runId, lease.owner, lease.attempt],
+    )
+    if (r.rowCount === 1) await addEvent(c, lease.runId, 'run.waiting_comfy', { owner: lease.owner, attempt: lease.attempt, reason, since: new Date().toISOString() })
+    await c.query('COMMIT')
+    return r.rowCount === 1
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+/**
  * Записать шаг — тоже под ограждающим номером. Сначала строка прогона (условно, по аренде), потом шаг, потом
  * событие — в одной транзакции. Аренду забрали — ничего не пишется, возвращается false.
  */

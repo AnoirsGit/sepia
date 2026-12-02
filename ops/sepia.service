@@ -1,7 +1,8 @@
 # Служба пользователя systemd. Путь к репозиторию подставляет ops/install.sh вместо @REPO@.
 [Unit]
 Description=sepia — очередь к видеокарте
-After=network-online.target docker.service
+PartOf=sepia.target
+After=network-online.target
 
 [Service]
 ExecStart=@REPO@/ops/start.sh
@@ -10,4 +11,4 @@ Restart=on-failure
 RestartSec=5
 
 [Install]
-WantedBy=default.target
+WantedBy=sepia.target

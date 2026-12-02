@@ -255,6 +255,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const queued = [...recs.values()].filter((r) => r.run.status === 'queued' && !parked.has(r.run.id)).sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt))
     queued.forEach((r, i) => { r.run.position = running + i + 1 })
     for (const r of recs.values()) if (r.run.status !== 'queued') r.run.position = null
+    for (const r of recs.values()) r.run.reason = r.run.status !== 'queued' ? null : r.run.position! > 1 ? `жду очереди: впереди ${r.run.position! - 1}` : 'жду свободную карту'
   }
 
   function makeRec(pipelineId: string, params: Run['params'], items: Array<string | number>, createdAt: number, status: Run['status'], vary: Vary | null = null, save: SaveOptions | null = null, at: Date = new Date(now())): Rec {
@@ -262,7 +263,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const p = pipelineOf(pipelineId)
     const run: Run = {
       id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, i])), loras: [], steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
-      attempt: 0, cancelRequested: false, error: null, position: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
+      attempt: 0, cancelRequested: false, error: null, position: null, reason: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
     // Имена считаем сразу, при постановке: так «Получится» и итог совпадают, а занятые имена видны следующему прогону.

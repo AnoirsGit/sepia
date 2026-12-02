@@ -100,6 +100,7 @@ export interface Run {
   cancelRequested: boolean
   error: string | null
   position: number | null // место в очереди, пока queued
+  reason: string | null // одной фразой, почему queued-прогон ждёт; у остальных null
   createdAt: string
   updatedAt: string
 }
@@ -127,6 +128,8 @@ export interface RunEvent {
   type:
     | 'run.queued'
     | 'run.claimed'
+    | 'run.waiting_comfy' // нет связи с ComfyUI: прогон отпущен назад в очередь, не провален (payload.since — с какого часа)
+    | 'run.comfy_back' // ComfyUI снова отвечает: прежняя причина ожидания снята
     | 'run.reclaimed' // прогон подобрал другой воркер после смерти прежнего
     | 'step.submitted'
     | 'step.progress' // в базу не пишется: идёт в поток напрямую, после обрыва не догоняется

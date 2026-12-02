@@ -1,7 +1,8 @@
 // Воркер: бесконечный цикл «взять прогон → вести его под пульсом → закончить».
 // Сам прогон ведёт `work` — на шаге 1 это заглушка (прогон сразу завершается), на шаге 1б — апскейл.
 import type pg from 'pg'
-import { claim, finish, heartbeat, type Lease } from './lease.ts'
+import { claim, finish, heartbeat, release, type Lease } from './lease.ts'
+import { markComfyBack, markWaitingComfy } from './runs.ts'
 
 export interface WorkerOptions {
   owner: string // имя воркера: видно в базе в lease_owner и в событиях
@@ -9,6 +10,10 @@ export interface WorkerOptions {
   idleMs: number // пауза, когда брать нечего
   exclusive?: boolean // одна карта — один прогон: не брать новый, пока жив другой
   /** Работа над прогоном. `alive()` — не забрали ли аренду: долгая работа проверяет её между кусками. */
+  /** Готова ли карта принять работу. Нет — прогон не берётся, воркер ждёт с нарастающей паузой. */
+  ready?: () => Promise<boolean>
+  /** Ошибка работы — «нет связи»? Тогда причина (текст), и прогон отпускается назад в очередь, а не падает. */
+  waiting?: (e: unknown) => string | null
   work: (lease: Lease, alive: () => boolean) => Promise<void>
   log?: (m: string) => void
   stop?: AbortSignal
@@ -21,7 +26,7 @@ const sleep = (ms: number, signal?: AbortSignal) =>
   })
 
 /** Ведёт один прогон: пульс каждую треть аренды, чтобы пропуск одного пульса не стоил аренды. */
-export async function runOne(pool: pg.Pool, lease: Lease, o: WorkerOptions): Promise<'done' | 'lost'> {
+export async function runOne(pool: pg.Pool, lease: Lease, o: WorkerOptions): Promise<'done' | 'lost' | 'waiting'> {
   const log = o.log ?? (() => {})
   let lost = false
   const pulse = setInterval(async () => {
@@ -38,6 +43,12 @@ export async function runOne(pool: pg.Pool, lease: Lease, o: WorkerOptions): Pro
     return (await finish(pool, lease, { status: 'succeeded' })) ? 'done' : 'lost'
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
+    const why = o.waiting?.(e) ?? null
+    if (why !== null) {
+      // Связи нет — не провал. Отпускаем под тем же ограждением, что finish; опоздавший отпустить не сможет.
+      log(`прогон ${lease.runId}: ${why} — отпускаю в очередь`)
+      return (await release(pool, lease, why)) ? 'waiting' : 'lost'
+    }
     log(`прогон ${lease.runId} упал: ${msg}`)
     return (await finish(pool, lease, { status: 'failed', error: msg })) ? 'done' : 'lost'
   } finally {
@@ -47,7 +58,30 @@ export async function runOne(pool: pg.Pool, lease: Lease, o: WorkerOptions): Pro
 
 export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void> {
   const log = o.log ?? (() => {})
+  let downSince: Date | null = null // не null — карта недоступна; одна строка в лог на смену состояния, не на тик
+  let pause = o.idleMs
   while (!o.stop?.aborted) {
+    if (o.ready) {
+      let ok = false
+      try { ok = await o.ready() } catch { /* проверка упала — считаем, что карта не готова */ }
+      if (!ok) {
+        try {
+          if (!downSince) { downSince = new Date(); log('ComfyUI не отвечает — прогоны не беру, жду') }
+          await markWaitingComfy(pool, downSince)
+        } catch (e) {
+          log(`не смог записать причину ожидания: ${e instanceof Error ? e.message : e}`)
+        }
+        await sleep(pause, o.stop)
+        pause = Math.min(pause * 2, 15_000)
+        continue
+      }
+      pause = o.idleMs
+      if (downSince) {
+        log('ComfyUI снова отвечает')
+        downSince = null
+        try { await markComfyBack(pool) } catch (e) { log(`не смог снять причину ожидания: ${e instanceof Error ? e.message : e}`) }
+      }
+    }
     let lease: Lease | null = null
     try {
       lease = await claim(pool, o.owner, o.leaseSeconds, { exclusive: o.exclusive })
@@ -60,6 +94,7 @@ export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void>
     }
     log(`взял прогон ${lease.runId}, попытка ${lease.attempt}`)
     const outcome = await runOne(pool, lease, o)
-    log(outcome === 'done' ? `закончил ${lease.runId}` : `прогон ${lease.runId} уже ведёт другой воркер — бросаю`)
+    if (outcome === 'waiting') await sleep(o.idleMs, o.stop) // без паузы упавший вызов крутился бы по кругу
+    else log(outcome === 'done' ? `закончил ${lease.runId}` : `прогон ${lease.runId} уже ведёт другой воркер — бросаю`)
   }
 }
