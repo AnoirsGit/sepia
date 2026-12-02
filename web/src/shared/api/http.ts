@@ -1,4 +1,4 @@
-import type { Api, ApiError, NewRun, RunEvent, Upload } from '@contract'
+import type { Api, ApiError, NewRun, Run, RunDetail, RunEvent, Upload } from '@contract'
 import { ApiFail } from './errors'
 
 const BASE = '/api'
@@ -61,6 +61,16 @@ export function createHttpApi(): Api {
     resultsFor: (item) => call(`/results?item=${encodeURIComponent(item)}`),
     createRun: (req) => call('/runs', json(req)),
     listRuns: () => call('/runs'),
+    async recentRuns(limit = 20) {
+      try {
+        return await call<RunDetail[]>(`/runs/recent?limit=${limit}`)
+      } catch (e) {
+        // Сервер без ленты (до шага 1б-2): собираем её из списка прогонов и шагов — то же самое, но по запросу на прогон.
+        if (!(e instanceof ApiFail) || (e.error !== 'not_found' && !e.error.startsWith('http_4'))) throw e
+        const runs = (await call<Run[]>('/runs')).slice(0, limit)
+        return Promise.all(runs.map(async (r) => ({ ...(await call<RunDetail>(`/runs/${encodeURIComponent(r.id)}`)), events: [] })))
+      }
+    },
     getRun: (id) => call(`/runs/${encodeURIComponent(id)}`),
     cancelRun: (id) => call(`/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
     approveRun: (id, paramsHash) => call(`/runs/${encodeURIComponent(id)}/approve`, json({ paramsHash })),

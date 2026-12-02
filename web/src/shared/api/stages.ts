@@ -23,6 +23,8 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   listOutputDirs: { live: true, stage: 0 },
   planOutputs: { live: true, stage: 0 },
   resultsFor: { live: true, stage: '1б' },
+  // Лента: один ответ со всеми шагами. Нет на старом сервере — тогда http.ts собирает её из списка прогонов.
+  recentRuns: { live: true, stage: '1б' },
   createRun: { live: true, stage: 1 },
   listRuns: { live: true, stage: 1 },
   getRun: { live: true, stage: 1 },
@@ -49,4 +51,7 @@ export function stageInfo(method: keyof Api): { live: boolean; locked: boolean; 
 }
 
 /** Идёт ли хоть что-то на подделке: тогда сверху полоса «демо-данные». */
-export const isDemo: boolean = apiMode === 'mock' || Object.values(stages).some((s) => !s.live)
+// «Демо-данные» — только если на экране есть то, что правда с подделки. Кнопки «Стоп» и «согласие» данных не показывают,
+// поэтому полоса в рабочей сборке (VITE_API=http) исчезает, пока все методы, отдающие данные, живые.
+const DATA_METHODS: Array<keyof Api> = ['gpu', 'listPipelines', 'getPipeline', 'listRuns', 'getRun', 'recentRuns', 'resultsFor', 'listOutputDirs']
+export const isDemo: boolean = apiMode === 'mock' || DATA_METHODS.some((m) => !stages[m].live)

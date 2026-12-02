@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { BrowserRouter, Outlet, Route, Routes } from 'react-router'
-import { useRuns } from '@/entities/run/model/store'
+import { feedInterval, useRuns } from '@/entities/run/model/store'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { AppShell } from './AppShell'
 import { JournalPage } from '@/pages/journal/JournalPage'
@@ -17,9 +17,15 @@ function Layout() {
   const loadPipelines = usePipelines((s) => s.load)
   // Один опрос на всё приложение: карта и очередь читают одно и то же состояние.
   useEffect(() => {
-    void refresh(); void loadPipelines()
-    const t = setInterval(() => void refresh(), 2000)
-    return () => clearInterval(t)
+    void loadPipelines()
+    let dead = false
+    let timer: ReturnType<typeof setTimeout>
+    const loop = async () => {
+      await refresh()
+      if (!dead) timer = setTimeout(() => void loop(), feedInterval(useRuns.getState().runs))
+    }
+    void loop()
+    return () => { dead = true; clearTimeout(timer) }
   }, [refresh, loadPipelines])
   return <AppShell><Outlet /></AppShell>
 }
