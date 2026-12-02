@@ -1,6 +1,6 @@
 // Свои LoRA: список из папки ComfyUI, загрузка файлом, скачивание по ссылке, встраивание в граф.
 import { closeSync, createWriteStream, openSync, readSync, statSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { link, mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join, relative, sep } from 'node:path'
 import { Readable, Transform } from 'node:stream'
@@ -87,6 +87,15 @@ export function familyOfSync(root: string, name: string, fam?: FamilyStore): str
   return base ?? folderOf(name)
 }
 
+const STALE_PART_MS = 24 * 3600_000
+
+/** Недокачанный `.part` старше суток — след упавшего процесса: удаляем. Живая загрузка пишет в файл постоянно. */
+async function dropStalePart(abs: string, now = Date.now()): Promise<void> {
+  try {
+    if (now - (await stat(abs)).mtimeMs > STALE_PART_MS) await rm(abs, { force: true })
+  } catch { /* исчез сам */ }
+}
+
 export async function listLoras(root: string, family?: string, fam?: FamilyStore): Promise<LoraFile[]> {
   const out: LoraFile[] = []
   async function walk(dir: string) {
@@ -97,8 +106,12 @@ export async function listLoras(root: string, family?: string, fam?: FamilyStore
       return // папки нет — LoRA нет
     }
     for (const e of entries) {
-      if (e.name.startsWith('.')) continue // скрытое и недокачанное (.part)
       const abs = join(dir, e.name)
+      if (e.name.startsWith('.')) {
+        // Скрытое и недокачанное (.part) в список не идёт; брошенное дольше суток (упал процесс) — убираем.
+        if (e.isFile() && e.name.endsWith('.part')) await dropStalePart(abs)
+        continue
+      }
       if (e.isDirectory()) await walk(abs)
       else if (e.isFile() && e.name.toLowerCase().endsWith(EXT)) out.push(await fileInfo(root, abs, fam))
     }
@@ -121,6 +134,18 @@ export function loraFileName(raw: string): string {
 
 function checkFamily(family: string) {
   if (!FAMILY_RE.test(family)) throw new BadLora('Семейство — латиница, цифры, «_» и «-», до 40 знаков (например qwen).')
+}
+
+/** Тело молчит дольше `ms` — обрываем загрузку (таймер сбрасывается с каждым куском). */
+function idleGuard(ms: number, ctl: AbortController): Transform {
+  let timer: NodeJS.Timeout | undefined
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(new BadLora(`Сайт молчит больше ${Math.round(ms / 1000)} с.`)), ms) }
+  arm()
+  return new Transform({
+    transform(chunk, _e, cb) { arm(); cb(null, chunk) },
+    flush(cb) { clearTimeout(timer); cb() },
+    destroy(err, cb) { clearTimeout(timer); cb(err) },
+  })
 }
 
 function limiter(limit: number): Transform {
@@ -146,8 +171,15 @@ async function settle(root: string, family: string, part: string, fileName: stri
   const dir = join(root, family)
   const base = fileName.slice(0, -EXT.length)
   let final = fileName
-  for (let n = 2; await exists(join(dir, final)); n++) final = `${base}-${n}${EXT}`
-  await rename(part, join(dir, final)) // rename внутри одной папки: файл появляется в списке уже целым
+  // link не затирает занятое имя (EEXIST), в отличие от exists()+rename: две одновременные загрузки одного имени
+  // получат разные файлы. Файл появляется в списке уже целым: жёсткая ссылка внутри одной папки.
+  for (let n = 2; ; n++) {
+    try { await link(part, join(dir, final)); break } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      final = `${base}-${n}${EXT}`
+    }
+  }
+  await unlink(part)
   // Человек выбрал семейство явно: если заголовок файла говорит другое, побеждает выбор.
   const info = await fileInfo(root, join(dir, final), fam)
   if (fam && info.family !== family) {
@@ -156,8 +188,6 @@ async function settle(root: string, family: string, part: string, fileName: stri
   }
   return info
 }
-
-const exists = (p: string) => stat(p).then(() => true, () => false)
 
 /** Загрузка файлом: поток → `.part` в папке семейства → проверка заголовка → на место. */
 export async function storeLora(root: string, family: string, rawName: string, source: Readable, fam?: FamilyStore): Promise<LoraFile> {
@@ -219,6 +249,8 @@ export interface FetchOpts {
   fetchFn?: typeof fetch
   families?: FamilyStore // ручной выбор семейства: скачанной LoRA он ставится, если заголовок говорит другое
   token?: string // CIVITAI_TOKEN: уходит только на civitai.com и никуда не пишется
+  connectMs?: number // срок на соединение и заголовки (по умолчанию 30 с); на тело он не действует
+  idleMs?: number // тело: сколько можно молчать без байтов (по умолчанию 60 с)
   log?: (m: string) => void
 }
 
@@ -235,7 +267,11 @@ export async function startFetch(root: string, family: string, rawUrl: string, o
   for (let hop = 0; hop < 6; hop++) {
     const headers: Record<string, string> = {}
     if (opts.token && url.hostname === 'civitai.com') headers.authorization = `Bearer ${opts.token}`
-    res = await fetchFn(url, { redirect: 'manual', headers, signal: AbortSignal.timeout(30_000) }).catch(() => undefined)
+    // Срок — только до заголовков: AbortSignal.timeout рвал и поток тела, и всё, что качалось дольше 30 с, не доходило.
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), opts.connectMs ?? 30_000)
+    res = await fetchFn(url, { redirect: 'manual', headers, signal: ctl.signal }).catch(() => undefined)
+    clearTimeout(timer)
     if (!res) throw new BadLora('Сайт не ответил.')
     if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
       const next = new URL(res.headers.get('location')!, url)
@@ -253,9 +289,10 @@ export async function startFetch(root: string, family: string, rawUrl: string, o
   await mkdir(join(root, family), { recursive: true })
   const part = join(root, family, `.fetch-${randomUUID()}.part`)
   const body = Readable.fromWeb(res.body as never)
+  const idle = new AbortController()
   const job = (async () => {
     try {
-      await pipeline(body, limiter(MAX_LORA_BYTES), createWriteStream(part, { flags: 'wx' }))
+      await pipeline(body, idleGuard(opts.idleMs ?? 60_000, idle), limiter(MAX_LORA_BYTES), createWriteStream(part, { flags: 'wx' }), { signal: idle.signal })
       const file = await settle(root, family, part, fileName, opts.families)
       log(`LoRA скачана: ${file.name}`)
     } catch (e) {

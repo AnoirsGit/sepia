@@ -34,19 +34,20 @@ export interface ComfyView {
   running: RawJob[]
   pending: RawJob[]
   lastFinishedMs: number | null // когда закончилась последняя задача из истории, чья бы она ни была
-  listenerPid: number | null // кто слушает порт ComfyUI
+  listenerPid: number | null // кто слушает порт ComfyUI (спрашиваем всегда, даже когда HTTP молчит: он может ещё грузить ноды)
+  starterPids?: number[] // процессы `main.py` из папки ComfyUI, ещё не занявшие порт (чужой запуск, который поднимается)
   foreignBusy: boolean // идёт или ждёт хоть одна чужая задача
 }
 
 export interface Inputs {
   now: number
   control: Control
-  load: { demand: number; busy: number }
+  load: { demand: number; busy: number; inflight?: number } // inflight — прогоны с шагами submitting/submitted: история ComfyUI ещё не собрана
   unit: UnitInfo
   comfy: ComfyView
 }
 
-export type Action = 'start' | 'stop' | 'free' | 'clear-up' | 'clear-hold'
+export type Action = 'start' | 'stop' | 'free' | 'clear-up' | 'clear-hold' | 'reset-failed'
 
 export interface Memory {
   state: ExecutorState | null
@@ -58,15 +59,21 @@ export interface Memory {
   startError: string | null
   failedAt: number | null
   stopIssuedAt: number | null
+  lastResetAt: number | null // когда последний раз сбрасывали «failed» (start-limit): не чаще раза в RESET_MIN_MS
 }
 
 export const newMemory = (now: number): Memory => ({
   state: null, since: now,
   lastActive: now, // gate только что встал: считаем, что карта была нужна сейчас, — не гасим с порога чужое ожидание
-  freed: false, startedAt: null, startPending: false, startError: null, failedAt: null, stopIssuedAt: null,
+  freed: false, startedAt: null, startPending: false, startError: null, failedAt: null, stopIssuedAt: null, lastResetAt: null,
 })
 
 export interface Decision { state: ExecutorState; reason: string; owned: boolean; actions: Action[]; next: Memory }
+
+/** reset-failed снимает StartLimitBurst: делаем это только по явному «Запустить» после неудачи и не чаще раза в десять минут. */
+export const RESET_MIN_MS = 10 * 60_000
+/** Повтор по «Запустить» после неудачи — не раньше этого срока, чтобы кнопка не крутила службу каждый оборот. */
+export const KICK_BACKOFF_MS = 30_000
 
 export const MISSING_UNIT = 'некому запустить ComfyUI: служба sepia-comfy не установлена (ops/install.sh)'
 
@@ -75,8 +82,11 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
   const next: Memory = { ...m }
   const actions: Action[] = []
 
-  const holdMs = control.desired === 'hold' ? control.holdUntilMs : null
+  // Пауза живёт, пока hold_until в будущем, — и при desired «up»: «Запустить» от любого клиента сети её не снимает,
+  // снимает только POST /executor/hold {until:null}.
+  const holdMs = control.desired === 'hold' || control.desired === 'up' ? control.holdUntilMs : null
   const held = holdMs != null && holdMs > now
+  const up = control.desired === 'up' && !held
   if (control.desired === 'hold' && !held) actions.push('clear-hold') // «Играю до …» истекло само
   const pause = held ? `пауза до ${clockOf(holdMs!)}` : ''
 
@@ -95,17 +105,17 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
 
   if (c.up) {
     next.startedAt = null; next.startError = null; next.failedAt = null
-    if (control.desired === 'up') { actions.push('clear-up'); next.lastActive = now; next.freed = false } // разовый «Запустить» исполнен
+    if (up) { actions.push('clear-up'); next.lastActive = now; next.freed = false } // разовый «Запустить» исполнен
     if (!owned) {
       if (held) { state = 'held'; reason = `${pause} · ComfyUI запущен не нами, его не трогаю` }
       else { state = 'external'; reason = c.foreignBusy ? 'занят не нами' : 'запущен не нами · пользуюсь, не трогаю' }
     } else if (held) {
       state = 'held'
-      if (i.load.busy === 0 && inQueue === 0) { actions.push('stop'); reason = `${pause} · гашу ComfyUI` }
+      if (i.load.busy === 0 && (i.load.inflight ?? 0) === 0 && inQueue === 0) { actions.push('stop'); reason = `${pause} · гашу ComfyUI` }
       else reason = `${pause} · доделываю шаг`
     } else {
       state = 'ready'; reason = 'работает'
-      if (!busyNow) {
+      if (!busyNow && (i.load.inflight ?? 0) === 0) {
         const idle = now - next.lastActive
         const recent = c.lastFinishedMs != null && now - c.lastFinishedMs < t.recentMs
         if (idle >= t.stopAfterMs && !recent) { actions.push('stop'); reason = 'простой — гашу ComfyUI' }
@@ -114,7 +124,8 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
     }
   } else {
     next.freed = false
-    const wanted = i.load.demand > 0 || control.desired === 'up'
+    const wanted = i.load.demand > 0 || up
+    const foreign = (c.listenerPid != null && c.listenerPid !== u.mainPid) || (c.starterPids ?? []).some((p) => p !== u.mainPid)
     const alive = u.active === 'activating' || u.active === 'active' || m.startPending // вызов start ещё не вернулся — службу уже просили
     if (!u.installed) {
       state = 'failed'; reason = MISSING_UNIT
@@ -122,6 +133,11 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
       state = 'held'; reason = pause
       // Нажали «Играю», пока ComfyUI поднимался: он наш (служба наша) — гасим.
       if (u.active === 'activating' || u.active === 'active') actions.push('stop')
+    } else if (foreign) {
+      // Порт держит (или вот-вот займёт) ComfyUI, запущенный не нами: второго Python на карту не ставим (контракт, правило 8).
+      state = 'external'
+      reason = 'ComfyUI запущен не нами и ещё не отвечает'
+      next.startedAt = null
     } else if (alive) {
       const since = (next.startedAt ??= now)
       if (now - since > t.startTimeoutMs) {
@@ -133,8 +149,13 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
     } else if (u.active === 'failed' || m.startError != null) {
       const failedAt = (next.failedAt ??= now)
       const why = m.startError ?? (u.detail || 'служба упала')
-      const kicked = control.desired === 'up' && control.desiredAtMs != null && control.desiredAtMs > failedAt
-      if (wanted && (kicked || now - failedAt >= t.retryMs)) {
+      const kicked = up && control.desiredAtMs != null && control.desiredAtMs > failedAt
+      // «Запустить» ускоряет повтор, но не отменяет паузу после неудачи: не раньше KICK_BACKOFF_MS.
+      const due = kicked ? now - failedAt >= KICK_BACKOFF_MS : now - failedAt >= t.retryMs
+      if (wanted && due) {
+        if (kicked && u.active === 'failed' && (m.lastResetAt == null || now - m.lastResetAt >= RESET_MIN_MS)) {
+          actions.push('reset-failed'); next.lastResetAt = now
+        }
         actions.push('start'); next.startedAt = now; next.startError = null; next.failedAt = null
         state = 'starting'; reason = 'запускается… (повтор)'
       } else { state = 'failed'; reason = `ComfyUI не запускается: ${why}` }
@@ -171,7 +192,7 @@ export interface GateIO {
   log(m: string): void
   store: {
     control(): Promise<Control>
-    load(): Promise<{ demand: number; busy: number }>
+    load(): Promise<{ demand: number; busy: number; inflight?: number }>
     ourJobs(ids: string[]): Promise<Map<string, { runId: string; seq: number }>>
     publish(p: Publish): Promise<void>
     clearUp(): Promise<void>
@@ -196,7 +217,7 @@ export async function tick(io: GateIO, mem: Memory, t: GateTimes): Promise<Decis
     io.store.control(),
     io.store.load(),
     io.unit.show().catch((e): UnitInfo => ({ installed: false, active: 'inactive', mainPid: null, detail: `systemctl: ${e instanceof Error ? e.message : e}` })),
-    io.comfy.probe().catch((): Omit<ComfyView, 'foreignBusy'> => ({ up: false, vramUsedMb: null, vramTotalMb: null, running: [], pending: [], lastFinishedMs: null, listenerPid: null })),
+    io.comfy.probe().catch((): Omit<ComfyView, 'foreignBusy'> => ({ up: false, vramUsedMb: null, vramTotalMb: null, running: [], pending: [], lastFinishedMs: null, listenerPid: null, starterPids: [] })),
   ])
   const ours = await io.store.ourJobs([...comfy.running, ...comfy.pending].map((j) => j.id)).catch(() => new Map<string, { runId: string; seq: number }>())
   const queue = tagJobs(comfy.running, comfy.pending, ours)
@@ -221,11 +242,12 @@ export async function tick(io: GateIO, mem: Memory, t: GateTimes): Promise<Decis
         mem.startPending = true
         io.log('запускаю службу ComfyUI')
         void (async () => {
-          try { await io.unit.resetFailed().catch(() => {}); await io.unit.start() }
+          try { await io.unit.start() }
           catch (e) { mem.startError = e instanceof Error ? e.message : String(e); mem.startedAt = null; mem.failedAt = io.now() }
           finally { mem.startPending = false }
         })()
-      } else if (a === 'clear-up') await io.store.clearUp()
+      } else if (a === 'reset-failed') { io.log('сбрасываю «failed» службы по «Запустить»'); await io.unit.resetFailed().catch(() => {}) }
+      else if (a === 'clear-up') await io.store.clearUp()
       else if (a === 'clear-hold') await io.store.clearHold()
     } catch (e) {
       io.log(`действие ${a} не удалось: ${e instanceof Error ? e.message : e}`)

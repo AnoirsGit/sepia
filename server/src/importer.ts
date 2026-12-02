@@ -163,8 +163,6 @@ function findEncoder(g: Workflow, v: unknown, depth = 0): string | null {
   return null
 }
 
-const asciiTitle = (t: string | undefined) => (t && /^[\x20-\x7e]+$/.test(t) ? t : undefined)
-
 /** Главный сэмплер: KSampler-подобный, ближайший ко входу; нет такого — первый FaceDetailer. */
 export function mainSampler(g: Workflow): string | null {
   const ids = Object.keys(g).sort(byId)
@@ -172,7 +170,7 @@ export function mainSampler(g: Workflow): string | null {
   return pick((n) => SAMPLER_CLASSES.has(n.class_type)) ?? pick((n) => n.class_type === 'FaceDetailer')
 }
 
-/** Заголовки, которые знает sepia: по классу и месту в графе. Остальные ноды — свой заголовок, если он латиницей, иначе класс. */
+/** Заголовки, которые знает sepia: по классу и месту в графе. Остальные ноды — имя класса: чужой заголовок, даже латиницей, мог нести кусок промпта. */
 export function assignTitles(input: Workflow): { graph: Workflow; renamed: string[] } {
   const g = clone(input)
   const want = new Map<string, string>()
@@ -212,7 +210,7 @@ export function assignTitles(input: Workflow): { graph: Workflow; renamed: strin
   // Назначенные заранее (Positive и т.п.) зарезервированы; остальным — свой латинский заголовок или класс, без повторов.
   for (const id of ids) {
     if (want.has(id)) continue
-    want.set(id, take(asciiTitle(g[id]!._meta?.title) ?? g[id]!.class_type))
+    want.set(id, take(g[id]!.class_type))
   }
   const renamed: string[] = []
   for (const id of ids) {
@@ -227,37 +225,107 @@ export function assignTitles(input: Workflow): { graph: Workflow; renamed: strin
 export interface SanitizeReport {
   prompts: string[]
   files: string[]
+  blanked: string[] // строковые входы, чьё значение стёрто (только «нода.вход», без значений)
+  untouched: string[] // строковые входы, оставленные как есть (только «нода.вход», без значений): их стоит просмотреть глазами
 }
 
-/** Личное из графа: тексты промптов, имена файлов, сиды; префикс результата — sepia/<id>. Заголовки к этому моменту уже назначены. */
-export function sanitizeGraph(input: Workflow, id: string): { graph: Workflow; report: SanitizeReport } {
+/**
+ * Строковые входы, значение которых — выбор из списка или имя файла модели, а не свободный текст. Используется, когда
+ * object_info ComfyUI недоступен; с ним решает структура (список вариантов — оставить, STRING — стереть).
+ * Каждое слово здесь — перечисление: имя файла модели в загрузчике или режим из закрытого списка.
+ */
+export const KEEP_STRING_INPUTS = new Set([
+  'ckpt_name', 'unet_name', 'clip_name', 'clip_name1', 'clip_name2', 'clip_name3', 'clip_name4', 'vae_name', 'model_name',
+  'control_net_name', 'upscale_model_name', 'style_model_name', 'gligen_name', // файлы моделей в загрузчиках
+  'sampler_name', 'scheduler', 'type', 'device', 'weight_dtype', 'upscale_method', 'format', 'codec', 'crop',
+  'interpolation', 'sort_method', 'combine', 'mode', 'method', // режимы из закрытого списка
+])
+
+/** Входы кодировщиков, которые тянутся по связи не за текстом, а за моделью. */
+const NON_TEXT_LINKS = new Set(['clip'])
+
+export interface SanitizeOptions {
+  /** `GET /object_info` ComfyUI: по нему «список вариантов» отличается от свободного STRING. */
+  objectInfo?: Record<string, any> | null
+  /** Настоящий файл LoRA-заглушки: подставляется вместо lora_name, чтобы имена личных LoRA не остались в графе. */
+  loraName?: string
+}
+
+/** Описание входа в object_info: undefined, если класса или входа нет. */
+function inputSpec(info: Record<string, any> | null | undefined, cls: string, key: string): unknown {
+  const i = info?.[cls]?.input
+  return i?.required?.[key] ?? i?.optional?.[key]
+}
+
+/** Личное из графа: ВСЕ строки, кроме перечислений и имён моделей, сиды, имена файлов; префикс результата — sepia/<id>. */
+export function sanitizeGraph(input: Workflow, id: string, opts: SanitizeOptions = {}): { graph: Workflow; report: SanitizeReport } {
   const g = clone(input)
-  const report: SanitizeReport = { prompts: [], files: [] }
+  const report: SanitizeReport = { prompts: [], files: [], blanked: [], untouched: [] }
+  const titleOf = (nid: string) => g[nid]!._meta?.title ?? ''
+  const where = (nid: string, k: string) => `${nid} «${titleOf(nid)}».${k}`
+  const neutralFor = (title: string) => (/negative/i.test(title) ? NEUTRAL.negative : /face/i.test(title) ? NEUTRAL.face : NEUTRAL.positive)
+
+  // Откуда текст приходит в кодировщики по связи (PrimitiveStringMultiline, StringConcatenate …): их строки — тоже промпт.
+  const feeds = new Map<string, string>() // нода-источник → заголовок кодировщика, у которого берём роль
   for (const [nid, n] of Object.entries(g)) {
-    const title = n._meta?.title ?? ''
-    if (/encode/i.test(n.class_type)) {
-      for (const k of ['text', 'prompt']) {
-        if (typeof n.inputs[k] !== 'string') continue
-        const neutral = /negative/i.test(title) ? NEUTRAL.negative : /face/i.test(title) ? NEUTRAL.face : NEUTRAL.positive
-        if (n.inputs[k] !== '') report.prompts.push(`${nid} «${title}»: ${String(n.inputs[k]).length} знаков → нейтральная фраза`)
-        n.inputs[k] = neutral
-      }
-    }
-    if (typeof n.inputs.wildcard === 'string') n.inputs.wildcard = ''
-    for (const k of ['seed', 'noise_seed']) if (typeof n.inputs[k] === 'number') n.inputs[k] = 42
-    if (n.class_type === 'LoadImage' && typeof n.inputs.image === 'string') {
-      if (n.inputs.image !== 'input.png') report.files.push(`${nid} «${title}»: файл картинки → input.png`)
-      n.inputs.image = 'input.png'
-    }
-    if ((n.class_type === 'VHS_LoadVideo' || n.class_type === 'LoadVideo') && typeof n.inputs.video === 'string') {
-      report.files.push(`${nid} «${title}»: файл видео → input.mp4`)
-      n.inputs.video = 'input.mp4'
-    }
-    if (OUTPUT_CLASSES.has(n.class_type) && 'filename_prefix' in n.inputs) {
-      n.inputs.filename_prefix = `sepia/${id}`
+    if (!/encode/i.test(n.class_type)) continue
+    for (const [k, v] of Object.entries(n.inputs)) {
+      if (!isLink(v) || NON_TEXT_LINKS.has(k)) continue
+      for (const a of ancestors(g, String(v[0]))) if (!feeds.has(a) && !/encode|loader/i.test(g[a]!.class_type)) feeds.set(a, titleOf(nid))
     }
   }
+
+  const keeps = (cls: string, k: string): boolean => {
+    const spec = inputSpec(opts.objectInfo, cls, k)
+    if (Array.isArray(spec)) {
+      const t = spec[0]
+      if (Array.isArray(t) || t === 'COMBO') return true // список вариантов — не свободный текст
+      return false // STRING и прочее
+    }
+    return KEEP_STRING_INPUTS.has(k)
+  }
+
+  for (const [nid, n] of Object.entries(g)) {
+    const title = titleOf(nid)
+    const isEnc = /encode/i.test(n.class_type)
+    for (const [k, v] of Object.entries(n.inputs)) {
+      if (typeof v !== 'string') continue
+      if (n.class_type === 'LoadImage' && k === 'image') {
+        if (v !== 'input.png') report.files.push(`${nid} «${title}»: файл картинки → input.png`)
+        n.inputs[k] = 'input.png'
+      } else if ((n.class_type === 'VHS_LoadVideo' || n.class_type === 'LoadVideo') && k === 'video') {
+        report.files.push(`${nid} «${title}»: файл видео → input.mp4`)
+        n.inputs[k] = 'input.mp4'
+      } else if (k === 'filename_prefix' && OUTPUT_CLASSES.has(n.class_type)) {
+        n.inputs[k] = `sepia/${id}`
+      } else if (k === 'lora_name') {
+        if (opts.loraName) {
+          if (v !== opts.loraName) report.files.push(`${nid} «${title}»: файл LoRA → заглушка`)
+          n.inputs[k] = opts.loraName
+        } else report.untouched.push(where(nid, k)) // заглушки нет: имя оставлено, пользователь решает сам
+      } else if (isEnc || feeds.has(nid)) {
+        if (keeps(n.class_type, k)) { report.untouched.push(where(nid, k)); continue }
+        const neutral = neutralFor(isEnc ? title : feeds.get(nid)!)
+        if (v !== '') report.prompts.push(`${nid} «${title}».${k}: ${v.length} знаков → нейтральная фраза`)
+        n.inputs[k] = neutral
+      } else if (keeps(n.class_type, k)) {
+        report.untouched.push(where(nid, k))
+      } else {
+        if (v !== '') report.blanked.push(where(nid, k))
+        n.inputs[k] = ''
+      }
+    }
+    for (const k of ['seed', 'noise_seed']) if (typeof n.inputs[k] === 'number') n.inputs[k] = 42
+  }
   return { graph: g, report }
+}
+
+/** Запрос, который безголовый ComfyUI-фронтенд не должен выполнять: он писал бы в настройки и userdata владельца. */
+export function isSettingsWrite(method: string, url: string): boolean {
+  if (!['POST', 'PUT', 'DELETE'].includes(method.toUpperCase())) return false
+  let path: string
+  try { path = new URL(url).pathname } catch { return false }
+  return /^\/(api\/)?(settings|userdata)(\/|$)/.test(path)
 }
 
 // ───── описание пайплайна ─────
@@ -308,6 +376,15 @@ export function buildPipeline(g: Workflow, o: BuildOptions): BuildResult {
     const v = g[id]!.inputs[input]
     return v !== undefined && !isLink(v) && classify(g[id]!.class_type, input) ? v : undefined
   }
+  /** Текст кодировщика: сам литерал, а если вход — связь, то литерал источника; иначе нейтральная фраза (не «12,0» от String(массив)). */
+  const textOf = (encId: string, fallback: string): string => {
+    let v: unknown = g[encId]!.inputs.text
+    for (let hop = 0; isLink(v) && hop < 8; hop++) {
+      const src = g[String(v[0])]
+      v = src ? (src.inputs.value ?? src.inputs.text ?? src.inputs.string ?? src.inputs.string_a) : undefined
+    }
+    return typeof v === 'string' && v !== '' ? v : fallback
+  }
   const out = ids.find((i) => OUTPUT_CLASSES.has(g[i]!.class_type))
   if (!out) throw new ImportError('В графе нет ноды сохранения.', 'NO_OUTPUT')
 
@@ -320,7 +397,7 @@ export function buildPipeline(g: Workflow, o: BuildOptions): BuildResult {
   const encoders = (s: string | null, key: 'positive' | 'negative') => (s ? findEncoder(g, g[s]!.inputs[key]) : null)
   const pos = encoders(main, 'positive')
   const neg = encoders(main, 'negative')
-  if (pos) add({ name: 'prompt', type: 'text', label: 'Что должно получиться', node: titleOf(pos), input: 'text', default: String(g[pos]!.inputs.text ?? NEUTRAL.positive), hint: 'По-английски, описанием результата, а не командой' })
+  if (pos) add({ name: 'prompt', type: 'text', label: 'Что должно получиться', node: titleOf(pos), input: 'text', default: textOf(pos, NEUTRAL.positive), hint: 'По-английски, описанием результата, а не командой' })
 
   const models: string[] = []
   const folders: string[] = []
@@ -345,7 +422,7 @@ export function buildPipeline(g: Workflow, o: BuildOptions): BuildResult {
     }
   }
   const model = params.filter((p) => p.type === 'model' && p.kind === 'diffusion')
-  if (neg) add({ name: 'negative', type: 'text', label: 'Чего не надо', node: titleOf(neg), input: 'text', default: String(g[neg]!.inputs.text ?? NEUTRAL.negative), hint: 'Работает только при CFG выше 1' })
+  if (neg) add({ name: 'negative', type: 'text', label: 'Чего не надо', node: titleOf(neg), input: 'text', default: textOf(neg, NEUTRAL.negative), hint: 'Работает только при CFG выше 1' })
 
   if (main) {
     const d = lit(main, 'denoise')
@@ -366,7 +443,7 @@ export function buildPipeline(g: Workflow, o: BuildOptions): BuildResult {
   for (const f of ids.filter((i) => g[i]!.class_type === 'FaceDetailer')) {
     const own = f !== main
     const fp = encoders(f, 'positive')
-    if (own && fp && fp !== pos) add({ name: 'face_prompt', type: 'text', label: 'Каким сделать лицо', node: titleOf(fp), input: 'text', default: String(g[fp]!.inputs.text ?? NEUTRAL.face), hint: 'Промпт только для перерисовки лиц, по-английски' })
+    if (own && fp && fp !== pos) add({ name: 'face_prompt', type: 'text', label: 'Каким сделать лицо', node: titleOf(fp), input: 'text', default: textOf(fp, NEUTRAL.face), hint: 'Промпт только для перерисовки лиц, по-английски' })
     const fd = own ? lit(f, 'denoise') : undefined
     if (typeof fd === 'number') add({ name: 'face_denoise', type: 'select', label: 'Насколько менять лицо', node: titleOf(f), input: 'denoise', default: String(fd), options: near(fd, [0.2, 0.3, 0.35, 0.45, 0.55]), compare: true })
     const dropSize = g[f]!.inputs.drop_size

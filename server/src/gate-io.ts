@@ -1,6 +1,8 @@
 // Настоящие швы gate: systemd пользователя, ComfyUI по HTTP, его websocket, база. Тесты gate их не трогают —
 // логика проверяется на подделках (gate.ts), а эти тонкие обёртки — вручную и в sepia-gate.service.
 import { execFile } from 'node:child_process'
+import { readdir, readFile, readlink } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type pg from 'pg'
 import type { GateConfig } from './config.ts'
@@ -44,10 +46,27 @@ export async function listenerPid(port: number, exec: Exec = run as Exec): Promi
   }
 }
 
+/** PID процессов `main.py` с рабочей папкой = папка ComfyUI (через /proc): запущенный руками, но ещё не занявший порт. */
+export async function mainPyPids(comfyDir: string, procRoot = '/proc'): Promise<number[]> {
+  const out: number[] = []
+  let names: string[]
+  try { names = await readdir(procRoot) } catch { return out }
+  const want = resolve(comfyDir)
+  await Promise.all(names.filter((n) => /^\d+$/.test(n)).map(async (n) => {
+    try {
+      const args = (await readFile(join(procRoot, n, 'cmdline'), 'utf8')).split('\0')
+      if (!args.some((a) => a === 'main.py' || a.endsWith('/main.py'))) return
+      const cwd = await readlink(join(procRoot, n, 'cwd'))
+      if (cwd === want || (args.find((a) => a.endsWith('main.py')) ?? '') === join(want, 'main.py')) out.push(Number(n))
+    } catch { /* процесс исчез или чужой — не наш случай */ }
+  }))
+  return out
+}
+
 const msOf = (t: unknown): number | null => (typeof t === 'number' && t > 0 ? (t < 1e11 ? t * 1000 : t) : null) // секунды или миллисекунды
 
 /** ComfyUI по HTTP: чтение и единственная запись, /free. */
-export function comfyHttp(base: string, port: number, exec?: Exec): GateIO['comfy'] {
+export function comfyHttp(base: string, port: number, exec?: Exec, comfyDir?: string, procRoot = '/proc'): GateIO['comfy'] {
   const get = async (path: string) => {
     const res = await fetch(base + path, { signal: AbortSignal.timeout(2500) })
     if (!res.ok) throw new Error(`${path}: ${res.status}`)
@@ -56,7 +75,9 @@ export function comfyHttp(base: string, port: number, exec?: Exec): GateIO['comf
   return {
     async probe() {
       let stats: any
-      try { stats = await get('/system_stats') } catch { return { up: false, vramUsedMb: null, vramTotalMb: null, running: [], pending: [], lastFinishedMs: null, listenerPid: null } }
+      // Слушателя и «поднимающиеся» процессы спрашиваем всегда: ComfyUI, запущенный руками, грузит ноды до того, как займёт порт.
+      const [pid, starters] = await Promise.all([listenerPid(port, exec), comfyDir ? mainPyPids(comfyDir, procRoot) : Promise.resolve([])])
+      try { stats = await get('/system_stats') } catch { return { up: false, vramUsedMb: null, vramTotalMb: null, running: [], pending: [], lastFinishedMs: null, listenerPid: pid, starterPids: starters } }
       const dev = stats.devices?.[0]
       const mb = (b: unknown) => (typeof b === 'number' ? Math.round(b / 1024 / 1024) : null)
       const total = mb(dev?.vram_total)
@@ -73,7 +94,7 @@ export function comfyHttp(base: string, port: number, exec?: Exec): GateIO['comf
           else { const t = job.endedMs ?? job.createdMs; if (t != null && (lastFinishedMs == null || t > lastFinishedMs)) lastFinishedMs = t }
         }
       } catch { /* /api/jobs нет у старой версии — очередь считаем пустой, ComfyUI при этом отвечает */ }
-      return { up: true, vramUsedMb: total != null && free != null ? total - free : null, vramTotalMb: total, running, pending, lastFinishedMs, listenerPid: await listenerPid(port, exec) }
+      return { up: true, vramUsedMb: total != null && free != null ? total - free : null, vramTotalMb: total, running, pending, lastFinishedMs, listenerPid: pid, starterPids: starters }
     },
     async free() {
       const res = await fetch(`${base}/free`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }), signal: AbortSignal.timeout(10_000) })
@@ -82,11 +103,18 @@ export function comfyHttp(base: string, port: number, exec?: Exec): GateIO['comf
   }
 }
 
+/** Прогоны, у которых есть шаг в ComfyUI, чей результат ещё не собран: гасить ComfyUI нельзя — потеряется история задач. */
+export async function inflightRuns(pool: pg.Pool): Promise<number> {
+  const { rows } = await pool.query<{ n: number }>(
+    `SELECT count(DISTINCT run_id)::int AS n FROM steps WHERE status IN ('submitting', 'submitted')`)
+  return rows[0]!.n
+}
+
 /** Всё, что gate читает и пишет в базе. */
 export function dbStore(pool: pg.Pool, name: string): GateIO['store'] {
   return {
     control: () => readControl(pool, name),
-    load: () => readLoad(pool),
+    load: async () => ({ ...(await readLoad(pool)), inflight: await inflightRuns(pool) }),
     ourJobs: (ids) => ourJobs(pool, ids),
     publish: (p) => publish(pool, name, p),
     clearUp: () => clearUp(pool, name),

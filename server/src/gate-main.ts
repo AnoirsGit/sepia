@@ -4,6 +4,7 @@
 // простоя, держит один websocket к ComfyUI, пишет строку `executors`. Воркер его не заменяет и от него не зависит:
 // воркера можно убить (kill -9), ComfyUI от этого не падает; gate молчит — воркер проверяет ComfyUI сам.
 import { hostname } from 'node:os'
+import { dirname } from 'node:path'
 import pg from 'pg'
 import { createPool, migrateUntilReady } from './db.ts'
 import { loadConfig } from './config.ts'
@@ -34,7 +35,7 @@ if (!rows[0]!.got) {
 const port = Number(new URL(config.comfyUrl).port || 80)
 const live = new ComfyLive(config.comfyUrl, progressNotifier(pool, log), log)
 const unit = systemdUnit(config.gate.unit)
-const comfy = comfyHttp(config.comfyUrl, port)
+const comfy = comfyHttp(config.comfyUrl, port, undefined, process.env.COMFY_DIR ?? dirname(config.modelsRoot))
 const io: GateIO = {
   now: Date.now,
   log,

@@ -115,10 +115,10 @@ test('служба не поднялась: состояние «не запус
   assert.equal(r.w.calls.start, 1, 'не долбит службу каждый оборот')
   await r.step(5 * MIN); await flush()
   assert.equal(r.w.calls.start, 2, 'через retryMs, пока работа ждёт, — одна попытка')
-  assert.equal(r.w.calls.resetFailed >= 2, true, 'перед повтором сбрасываем «failed», иначе systemd откажет по start-limit')
+  assert.equal(r.w.calls.resetFailed, 0, 'автоповтор не сбрасывает start-limit: сбрасывает только «Запустить»')
   r.w.load = { demand: 0, busy: 0 }
   r.w.control = { desired: 'up', desiredAtMs: r.w.now + 1, holdUntilMs: null }
-  await r.step(); await flush()
+  await r.step(40_000); await flush()
   d = await r.step()
   assert.equal(r.w.calls.start >= 3, true, 'нажали «Запустить» после неудачи — повтор сразу')
 })
@@ -315,4 +315,87 @@ test('systemdUnit читает show и отдаёт причины; listenerPid 
   assert.equal((await missing.show()).installed, false)
   assert.equal(await listenerPid(8188, async () => ({ stdout: 'LISTEN 0 2048 127.0.0.1:8188 0.0.0.0:* users:(("python",pid=91067,fd=7))\n', stderr: '' })), 91067)
   assert.equal(await listenerPid(8188, async () => { throw new Error('нет ss') }), null)
+})
+
+// ——— правки после ревью ———
+
+test('чужой ComfyUI держит порт, но не отвечает: не запускаем второй (external)', async () => {
+  const r = rig()
+  r.w.load = { demand: 2, busy: 0 }
+  r.w.comfy.listenerPid = 777 // не наш PID, HTTP молчит
+  const d = await r.step(); await flush()
+  assert.equal(d.state, 'external')
+  assert.match(d.reason, /запущен не нами и ещё не отвечает/)
+  assert.equal(r.w.calls.start, 0)
+})
+
+test('чужой main.py ещё грузит ноды и порт не занял: не запускаем', async () => {
+  const r = rig()
+  r.w.load = { demand: 1, busy: 0 }
+  ;(r.w.comfy as any).starterPids = [555]
+  const d = await r.step(); await flush()
+  assert.equal(d.state, 'external')
+  assert.equal(r.w.calls.start, 0)
+})
+
+test('mainPyPids находит main.py с cwd ComfyUI в подделке /proc', async () => {
+  const { mkdtemp, mkdir, writeFile, symlink } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { mainPyPids } = await import('../src/gate-io.ts')
+  const proc = await mkdtemp(join(tmpdir(), 'proc-'))
+  for (const [pid, cmd, cwd] of [['10', 'python\0main.py\0', '/c/ComfyUI'], ['11', 'python\0main.py\0', '/other'], ['12', 'bash\0', '/c/ComfyUI']] as const) {
+    await mkdir(join(proc, pid)); await writeFile(join(proc, pid, 'cmdline'), cmd); await symlink(cwd, join(proc, pid, 'cwd'))
+  }
+  assert.deepEqual(await mainPyPids('/c/ComfyUI', proc), [10])
+})
+
+test('reset-failed — только по «Запустить» после неудачи и не чаще раза в 10 минут; автоповтор его не зовёт', async () => {
+  const r = rig()
+  r.w.startError = 'boom'
+  r.w.load = { demand: 1, busy: 0 }
+  await r.step(); await flush(); await r.step()
+  await r.step(5 * MIN); await flush()
+  assert.equal(r.w.calls.start, 2)
+  assert.equal(r.w.calls.resetFailed, 0, 'автоповтор не сбрасывает start-limit')
+  r.w.control = { desired: 'up', desiredAtMs: r.w.now + 1, holdUntilMs: null }
+  await r.step(40_000); await flush()
+  assert.equal(r.w.calls.resetFailed, 1)
+  r.w.control = { desired: 'up', desiredAtMs: r.w.now + 1, holdUntilMs: null }
+  await r.step(40_000); await flush()
+  assert.equal(r.w.calls.resetFailed, 1, 'вторая кнопка в пределах 10 минут — без сброса')
+})
+
+test('«Запустить» сразу после неудачи не обходит бэкофф', async () => {
+  const r = rig()
+  r.w.startError = 'boom'
+  r.w.load = { demand: 1, busy: 0 }
+  await r.step(); await flush(); await r.step()
+  const before = r.w.calls.start
+  r.w.control = { desired: 'up', desiredAtMs: r.w.now + 1, holdUntilMs: null }
+  await r.step(3000); await flush()
+  assert.equal(r.w.calls.start, before)
+})
+
+test('desired up не снимает активную паузу', async () => {
+  const r = rig()
+  r.w.control = { desired: 'up', desiredAtMs: T0, holdUntilMs: T0 + 30 * MIN }
+  const d = await r.step(); await flush()
+  assert.equal(d.state, 'held')
+  assert.equal(r.w.calls.start, 0)
+})
+
+test('в паузе и в простое не гасим, пока есть шаг submitting/submitted', async () => {
+  const r = rig()
+  r.bootOwned()
+  r.w.control = { desired: 'hold', desiredAtMs: T0, holdUntilMs: T0 + 30 * MIN }
+  r.w.load = { demand: 0, busy: 0, inflight: 1 } as any
+  await r.step(); await flush()
+  assert.equal(r.w.calls.stop, 0)
+  r.w.control = { desired: 'auto', desiredAtMs: null, holdUntilMs: null }
+  await r.step(30 * MIN); await flush()
+  assert.equal(r.w.calls.stop, 0, 'простой тоже ждёт несобранные шаги')
+  r.w.load = { demand: 0, busy: 0, inflight: 0 } as any
+  await r.step(); await flush()
+  assert.equal(r.w.calls.stop, 1)
 })
