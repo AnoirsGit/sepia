@@ -125,8 +125,9 @@ test('НАИВНОСТЬ ШАГА 1б: воркер умер после «пос
     const run = await createRun(db.pool, upscale(), { pipelineId: 'upscale', params: {}, items: ['a.png', 'b.png'] }, 600)
     // Первый воркер «умирает», пока карта считает первый шаг: alive() становится false после отправки.
     const first = (await claim(db.pool, 'first', 30, { exclusive: true }))!
-    let calls = 0
-    await executeRun(d, first, () => ++calls < 3)
+    // Воркер «умирает» ровно тогда, когда задача ушла в ComfyUI: дальше аренда считается отнятой.
+    // По событию, а не по числу вызовов alive(): счёт вызовов зависел от скорости машины и тест падал под нагрузкой.
+    await executeRun(d, first, () => comfy.prompts.length === 0)
     assert.equal(comfy.prompts.length, 1)
     assert.equal((await getRun(db.pool, run.id))!.steps[0]!.status, 'submitted', 'шаг остался «отправлен»')
     // Аренда кончилась — прогон берёт второй и делает всё, что не «готово», с нуля.

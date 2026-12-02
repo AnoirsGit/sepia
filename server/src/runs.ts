@@ -116,7 +116,7 @@ function toRun(r: RunRow): Run {
  */
 export async function resultsFor(pool: pg.Pool, item: string): Promise<Array<{ run: Run; step: Step }>> {
   const { rows } = await pool.query<{ id: string }>(
-    "SELECT id FROM runs WHERE input->'items' ? $1 ORDER BY created_at DESC LIMIT 50", [item])
+    "SELECT id FROM runs WHERE input->'items' ? $1 AND NOT hidden ORDER BY created_at DESC LIMIT 50", [item])
   const out: Array<{ run: Run; step: Step }> = []
   for (const { id } of rows) {
     const d = await getRun(pool, id)
@@ -127,19 +127,19 @@ export async function resultsFor(pool: pg.Pool, item: string): Promise<Array<{ r
 
 /** Свежие сверху; сто последних — на экране очереди больше не нужно. */
 export async function listRuns(pool: pg.Pool): Promise<Run[]> {
-  const { rows } = await pool.query<RunRow>(`${RUN_SELECT} ORDER BY r.created_at DESC LIMIT 100`)
+  const { rows } = await pool.query<RunRow>(`${RUN_SELECT} WHERE NOT r.hidden ORDER BY r.created_at DESC LIMIT 100`)
   return rows.map(toRun)
 }
 
 interface StepRow {
   run_id: string; seq: number; kind: StepKind; status: StepStatus; idempotency_key: string
-  provider_job_id: string | null; result: Step['result']; error: string | null; updated_at: Date
+  provider_job_id: string | null; result: Step['result']; error: string | null; starred: boolean; updated_at: Date
 }
 
 function toStep(runId: string, input: RunInput, s: StepRow): Step {
   return {
     runId, seq: s.seq, kind: s.kind, status: s.status, idempotencyKey: s.idempotency_key,
-    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, updatedAt: s.updated_at.toISOString(),
+    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, starred: s.starred, updatedAt: s.updated_at.toISOString(),
   }
 }
 
@@ -148,7 +148,7 @@ function toStep(runId: string, input: RunInput, s: StepRow): Step {
  * Два запроса на всё: прогоны, потом шаги всех этих прогонов разом — без запроса на каждый прогон.
  */
 export async function recentRuns(pool: pg.Pool, limit: number): Promise<RunDetail[]> {
-  const { rows } = await pool.query<RunRow>(`${RUN_SELECT} ORDER BY r.created_at DESC, r.id DESC LIMIT $1`, [limit])
+  const { rows } = await pool.query<RunRow>(`${RUN_SELECT} WHERE NOT r.hidden ORDER BY r.created_at DESC, r.id DESC LIMIT $1`, [limit])
   if (rows.length === 0) return []
   const steps = await pool.query<StepRow>('SELECT * FROM steps WHERE run_id = ANY($1::uuid[]) ORDER BY run_id, seq', [rows.map((r) => r.id)])
   return rows.map((r) => ({
@@ -172,4 +172,20 @@ export async function getRun(pool: pg.Pool, id: string): Promise<RunDetail | nul
     steps: steps.rows.map((s) => toStep(id, input, s)),
     events: events.rows.map((e) => ({ id: Number(e.id), runId: id, type: e.type, payload: e.payload, createdAt: e.created_at.toISOString() })),
   }
+}
+
+const isUuid = (id: string) => /^[0-9a-f-]{36}$/.test(id)
+
+/** Отметить результат шага лучшим или снять. false — нет такого шага. */
+export async function starStep(pool: pg.Pool, runId: string, seq: number, starred: boolean): Promise<boolean> {
+  if (!isUuid(runId)) return false
+  const r = await pool.query('UPDATE steps SET starred = $3 WHERE run_id = $1 AND seq = $2', [runId, seq, starred])
+  return r.rowCount === 1
+}
+
+/** Убрать прогон из ленты и списков. Файлы остаются, `getRun` его по-прежнему отдаёт. false — нет такого прогона. */
+export async function hideRun(pool: pg.Pool, runId: string): Promise<boolean> {
+  if (!isUuid(runId)) return false
+  const r = await pool.query('UPDATE runs SET hidden = true WHERE id = $1', [runId])
+  return r.rowCount === 1
 }

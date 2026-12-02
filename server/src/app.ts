@@ -1,5 +1,6 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
-import { createRun, getRun, listRuns, recentRuns, resultsFor } from './runs.ts'
+import { planZip, zipStream } from './zip.ts'
+import { createRun, getRun, hideRun, listRuns, recentRuns, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -240,6 +241,33 @@ export function buildApp(deps: Deps): FastifyInstance {
       if (!detail) return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
       await withNames([detail.run])
       return detail
+    })
+
+    r.post<{ Params: { id: string; seq: string }; Body: { starred?: unknown } }>('/runs/:id/steps/:seq/star', async (req, reply) => {
+      if (needDb(reply)) return reply
+      const starred = (req.body as { starred?: unknown } | null)?.starred
+      if (typeof starred !== 'boolean') return fail(reply, 400, 'bad_params', 'Нужно тело { "starred": true | false }.')
+      const ok = /^\d+$/.test(req.params.seq) && (await starStep(pool!, req.params.id, Number(req.params.seq), starred))
+      return ok ? reply.code(204).send() : fail(reply, 404, 'not_found', `Нет шага ${req.params.seq} у прогона «${req.params.id}».`)
+    })
+
+    r.post<{ Params: { id: string } }>('/runs/:id/hide', async (req, reply) => {
+      if (needDb(reply)) return reply
+      return (await hideRun(pool!, req.params.id)) ? reply.code(204).send() : fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
+    })
+
+    r.get<{ Params: { id: string }; Querystring: { starred?: string } }>('/runs/:id/zip', async (req, reply) => {
+      if (needDb(reply)) return reply
+      const detail = await getRun(pool!, req.params.id)
+      if (!detail) return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
+      const onlyStarred = req.query.starred === '1'
+      const plan = await planZip(detail, config.outputRoot, onlyStarred)
+      if (plan.files.length === 0) {
+        return fail(reply, 404, 'not_found', onlyStarred ? 'Нет отмеченных результатов, которые лежат на диске.' : 'В прогоне нет готовых результатов на диске.')
+      }
+      reply.header('content-type', 'application/zip')
+      reply.header('content-disposition', `attachment; filename="${detail.run.pipelineId}-${detail.run.id.slice(0, 8)}.zip"`)
+      return reply.send(zipStream(plan))
     })
 
     r.post<{ Body: NewRun }>('/quote', async (req, reply) => {
