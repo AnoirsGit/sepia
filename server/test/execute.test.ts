@@ -45,8 +45,10 @@ async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
       const status = opts.fail
         ? { status_str: 'error', completed: false, messages: [['execution_error', { exception_message: 'нет памяти карты' }]] }
         : { status_str: 'success', completed: true, messages: [['execution_start', { timestamp: at - 2500 }], ['execution_success', { timestamp: at }]] }
-      const prefix = prompts.find((p) => p.id === id)!.prompt['4'].inputs.filename_prefix
-      return json(200, { [id]: { status, outputs: { '4': { images: [{ filename: `${id}.png`, subfolder: prefix, type: 'output' }] } } } })
+      const graph = prompts.find((p) => p.id === id)!.prompt
+      const [saveId, save] = Object.entries<any>(graph).find(([, n]) => n.class_type === 'SaveImage')! // у пайплайнов номер ноды «Save» разный
+      const prefix = save.inputs.filename_prefix
+      return json(200, { [id]: { status, outputs: { [saveId]: { images: [{ filename: `${id}.png`, subfolder: prefix, type: 'output' }] } } } })
     }
     if (url.pathname === '/view') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(PNG) }
     json(404, {})
@@ -177,4 +179,31 @@ test('/results?item= — все готовые результаты одного
   assert.ok(found.length >= 2, `нашлось ${found.length}`)
   assert.ok(found.every((x) => x.step.item === 'a.png' && x.step.result))
   assert.ok(new Set(found.map((x) => x.run.id)).size >= 2, 'из разных прогонов')
+})
+
+test('наборы: два набора — два графа с разной инструкцией и силой LoRA, имена файлов — по id набора', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const comfy = await fakeComfyRun()
+  try {
+    const style = catalog.items.get('style-edit')!
+    const run = await createRun(db.pool, style.pipeline, { pipelineId: 'style-edit', params: { megapixels: '1' }, items: ['a.png'], vary: { param: 'preset', values: ['photo', 'anime'] }, save: { dir: 'наборы' } }, 600)
+    const lease = (await claim(db.pool, 'w', 30, { exclusive: true }))!
+    await executeRun(deps(comfy.url), lease, () => true)
+    await finish(db.pool, lease, { status: 'succeeded' })
+    const detail = (await getRun(db.pool, run.id))!
+    assert.deepEqual(detail.steps.map((s) => s.status), ['succeeded', 'succeeded'])
+    assert.deepEqual(detail.steps.map((s) => s.result!.path), ['наборы/a__photo.png', 'наборы/a__anime.png'])
+    const [photo, anime] = comfy.prompts.map((x) => x.prompt)
+    assert.match(photo['10'].inputs.prompt, /realistic photograph/)
+    assert.match(anime['10'].inputs.prompt, /anime/)
+    assert.equal(photo['8'].inputs.lora_name, 'qwen/anything2real_2601_A_final_patched.safetensors')
+    assert.equal(anime['8'].inputs.lora_name, 'qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors')
+    assert.equal(photo['8'].inputs.strength_model, 0.8) // из набора, строка приведена к числу
+    assert.equal(anime['8'].inputs.strength_model, 0.9)
+    assert.equal(photo['7'].inputs.strength_model, 0.5)
+    assert.equal(anime['7'].inputs.strength_model, 0)
+  } finally {
+    await comfy.close()
+  }
 })

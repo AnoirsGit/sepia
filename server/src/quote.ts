@@ -17,7 +17,7 @@ const VARY_MIN = 2
 const VARY_MAX = 12
 
 /** Подходит ли значение под параметр; текст ошибки или null. Общая проверка для params и для vary.values. */
-function checkValue(spec: PipelineParam, value: unknown, label: string): string | null {
+export function checkValue(spec: PipelineParam, value: unknown, label: string): string | null {
   if (spec.type === 'int' || spec.type === 'seed') {
     if (typeof value !== 'number' || !Number.isInteger(value)) return `${label} должно быть целым числом`
     if (spec.min !== undefined && value < spec.min) return `${label} меньше ${spec.min}`
@@ -29,8 +29,29 @@ function checkValue(spec: PipelineParam, value: unknown, label: string): string 
   return null
 }
 
+/** Сравнение наборов: значения — id наборов этого пайплайна. */
+function validatePresetVary(p: Pipeline, vary: Vary): string[] {
+  if (!p.presets?.length) return ['vary: у этого пайплайна нет наборов (preset)']
+  if (!Array.isArray(vary.values)) return ['vary.values должен быть списком']
+  const errors: string[] = []
+  if (vary.values.length < VARY_MIN || vary.values.length > VARY_MAX) errors.push(`vary: значений должно быть от ${VARY_MIN} до ${VARY_MAX}, а их ${vary.values.length}`)
+  if (new Set(vary.values).size !== vary.values.length) errors.push('vary: значения повторяются')
+  for (const v of vary.values) if (!p.presets.some((x) => x.id === v)) errors.push(`vary: нет набора «${v}» (есть: ${p.presets.map((x) => x.id).join(', ')})`)
+  return errors
+}
+
+/** Даёт ли набор значение параметру: выбранный в params.preset или каждый из сравниваемых. */
+function presetSupplies(p: Pipeline, req: NewRun, name: string): boolean {
+  const has = (id: unknown) => p.presets?.find((x) => x.id === id)?.values[name] !== undefined
+  const chosen = req.params?.preset
+  if (chosen !== undefined && has(chosen)) return true
+  const vary = req.vary
+  return !!vary && vary.param === 'preset' && Array.isArray(vary.values) && vary.values.length > 0 && vary.values.every(has)
+}
+
 /** Ошибки сравнения вариантов; пусто — vary годен. */
 function validateVary(p: Pipeline, vary: Vary): string[] {
+  if (vary.param === 'preset') return validatePresetVary(p, vary)
   const spec = p.params.find((x) => x.name === vary.param)
   if (!spec) return [`vary: в пайплайне нет параметра «${vary.param}»`]
   if (!(spec.type === 'select' || spec.type === 'int' || spec.type === 'seed' || spec.compare)) {
@@ -53,7 +74,10 @@ export function validateParams(p: Pipeline, req: NewRun): string[] {
   const params = req.params ?? {}
   const items = req.items ?? []
   const known = new Set(p.params.map((x) => x.name))
-  for (const key of Object.keys(params)) if (!known.has(key)) errors.push(`лишний параметр «${key}»`)
+  for (const key of Object.keys(params)) if (!known.has(key) && !(key === 'preset' && p.presets?.length)) errors.push(`лишний параметр «${key}»`)
+  if (params.preset !== undefined && p.presets?.length && !p.presets.some((x) => x.id === params.preset)) {
+    errors.push(`набор «${params.preset}» не найден (есть: ${p.presets.map((x) => x.id).join(', ')})`)
+  }
 
   errors.push(...validateSave(req.save))
   const vary = req.vary
@@ -64,7 +88,7 @@ export function validateParams(p: Pipeline, req: NewRun): string[] {
     const value = params[spec.name]
     // Параметр `each` задаётся списком items, а варьируемый — списком vary.values: отдельного значения не требуем.
     if (value === undefined || value === '') {
-      if (spec.required && !(isEach && items.length > 0) && vary?.param !== spec.name) errors.push(`нет обязательного параметра «${spec.name}» (${spec.label})`)
+      if (spec.required && !(isEach && items.length > 0) && vary?.param !== spec.name && !presetSupplies(p, req, spec.name)) errors.push(`нет обязательного параметра «${spec.name}» (${spec.label})`)
       continue
     }
     const err = checkValue(spec, value, `«${spec.name}»`)

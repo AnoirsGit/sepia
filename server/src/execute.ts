@@ -13,6 +13,7 @@ import type { Config } from './config.ts'
 import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
 import { writeStep, type Lease } from './lease.ts'
 import { itemOf, type RunInput } from './runs.ts'
+import { mergeValues } from './effective.ts'
 import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
@@ -29,15 +30,16 @@ export interface ExecDeps {
 
 /**
  * Граф для одного шага: копия графа пайплайна с подставленными значениями.
- * Значение берётся так: файл шага (each) → вариант (vary) → параметры прогона → значение по умолчанию.
+ * Значения сводит mergeValues: по умолчанию ← параметры ← набор (preset) ← набор шага ← файл, сид и вариант шага.
  * Параметр адресуется заголовком ноды, не номером (docs/architecture.md).
  */
 export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Record<string, string | number>, outputPrefix: string): Workflow {
   const wf: Workflow = structuredClone(lp.workflow)
   const byTitle = new Map<string, Workflow[string]>()
   for (const node of Object.values(wf)) if (node._meta?.title) byTitle.set(node._meta.title, node)
+  const effective = mergeValues(lp.pipeline, input.params, values)
   for (const p of lp.pipeline.params) {
-    const v = values[p.name] ?? input.params[p.name] ?? p.default
+    const v = effective[p.name]
     if (v === undefined) continue
     const node = byTitle.get(p.node)! // узел есть: это проверено при загрузке пайплайна
     // Списки выбора отдают строки, а граф ждёт число там, где в нём стояло число (сила LoRA, мегапиксели).

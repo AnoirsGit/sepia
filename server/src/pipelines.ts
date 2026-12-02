@@ -4,6 +4,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { Pipeline } from '../../shared/types.ts'
+import { checkValue } from './quote.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
@@ -20,6 +21,13 @@ const paramSchema = z.object({
   hint: z.string().optional(),
 })
 
+const presetSchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  hint: z.string().optional(),
+  values: z.record(z.string(), z.union([z.string(), z.number()])),
+})
+
 const pipelineSchema = z.object({
   id: z.string().min(1),
   title: z.string(),
@@ -27,6 +35,7 @@ const pipelineSchema = z.object({
   kind: z.enum(['image', 'video', 'tool']),
   params: z.array(paramSchema),
   each: z.object({ param: z.string(), max: z.number().int().positive() }).optional(),
+  presets: z.array(presetSchema).optional(),
   output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
   vramGb: z.number(),
   estSeconds: z.number(),
@@ -59,6 +68,21 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
   const out = titles.get(p.output.node)
   if (!out) errors.push(`output: в графе нет ноды с заголовком «${p.output.node}»`)
   else if (!(p.output.input in out.inputs)) errors.push(`output: у ноды «${p.output.node}» нет входа «${p.output.input}»`)
+  // Наборы: id не повторяются, ключи — настоящие параметры, значения годны для этих параметров.
+  const seen = new Set<string>()
+  for (const preset of p.presets ?? []) {
+    if (seen.has(preset.id)) errors.push(`набор «${preset.id}» объявлен дважды`)
+    seen.add(preset.id)
+    for (const [key, value] of Object.entries(preset.values)) {
+      const spec = p.params.find((x) => x.name === key)
+      if (!spec) errors.push(`набор «${preset.id}»: параметра «${key}» нет в пайплайне`)
+      else if (spec.type === 'image' || spec.type === 'video') errors.push(`набор «${preset.id}»: файловый параметр «${key}» набором не задаётся`)
+      else {
+        const err = checkValue(spec, value, `набор «${preset.id}», «${key}»`)
+        if (err) errors.push(err)
+      }
+    }
+  }
   if (p.each && !p.params.some((x) => x.name === p.each!.param)) {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }
