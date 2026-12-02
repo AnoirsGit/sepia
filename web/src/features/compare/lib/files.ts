@@ -1,5 +1,6 @@
-import type { Media, Pipeline, Preset, Run, RunDetail, Step } from '@contract'
+import type { Media, Pipeline, Run, RunDetail, Step } from '@contract'
 import { formatShortDate } from '@/shared/lib/format'
+import { itemLabel, variantLabel } from '@/shared/lib/labels'
 
 /** Одна сторона сравнения: оригинал или вариант результата. */
 export interface Candidate {
@@ -10,24 +11,19 @@ export interface Candidate {
   media: Media | null
   gpuSeconds: number | null
   starrable: boolean
+  /** Где файл лежит в папке результатов (у результатов; у оригинала null). */
+  path?: string | null
 }
 
 export interface CompareFile {
-  name: string
+  name: string // имя на диске: по нему ищем исходник
+  title: string // как файл назывался у человека
   candidates: Candidate[] // первым — оригинал, дальше варианты по порядку шагов
 }
 
 export const ORIGINAL_ID = 'orig'
 
-/** «4x-UltraSharp.pth» → «4x-UltraSharp»; число — «сид 42». Имя файла модели без расширения читается лучше. */
-export function variantLabel(v: string | number | null, presets?: Preset[]): string {
-  if (v === null) return 'результат'
-  // Для стилей — подпись набора («Акварель»), а не его ключ (watercolor).
-  const preset = presets?.find((x) => x.id === String(v))
-  if (preset) return preset.label
-  if (typeof v === 'number') return `сид ${v}`
-  return v.replace(/\.(pth|pt|safetensors|ckpt|gguf)$/i, '')
-}
+export { variantLabel }
 
 /**
  * Прогон → список файлов для окна сравнения. Берём только готовые шаги с результатом;
@@ -45,12 +41,12 @@ export function buildFiles(detail: RunDetail, pipeline: Pipeline | undefined, or
   return [...byItem.entries()].map(([name, steps]) => {
     const kind = steps[0]!.result!.kind
     return {
-      name,
+      name, title: itemLabel(detail.run.itemNames, name),
       candidates: [
         { id: ORIGINAL_ID, label: 'Оригинал', url: originalUrl(name), kind, media: null, gpuSeconds: null, starrable: false },
         ...steps.map((s): Candidate => ({
           id: String(s.variant ?? 'result'), label: variantLabel(s.variant, pipeline?.presets), url: s.result!.url, kind: s.result!.kind,
-          media: s.result!, gpuSeconds: s.result!.gpuSeconds, starrable: true,
+          media: s.result!, gpuSeconds: s.result!.gpuSeconds, starrable: true, path: s.result!.path,
         })),
       ],
     }
@@ -77,7 +73,7 @@ export function buildFileResults(
   const ok = results.filter((r) => r.step.status === 'succeeded' && r.step.result)
   if (!ok.length) return null
   return {
-    name,
+    name, title: itemLabel(ok[0]!.run.itemNames, name),
     candidates: [
       { id: ORIGINAL_ID, label: 'Оригинал', url: originalUrl(name), kind: ok[0]!.step.result!.kind, media: null, gpuSeconds: null, starrable: false },
       ...ok.map(({ run, step }): Candidate => {
@@ -86,7 +82,7 @@ export function buildFileResults(
         const model = step.variant ?? run.params.preset ?? run.params.model ?? null
         return {
           id: `${run.id}:${step.seq}`, label: [pipeline, model === null ? null : variantLabel(model, pl?.presets), formatShortDate(run.createdAt)].filter(Boolean).join(' · '),
-          url: step.result!.url, kind: step.result!.kind, media: step.result!, gpuSeconds: step.result!.gpuSeconds, starrable: true,
+          url: step.result!.url, kind: step.result!.kind, media: step.result!, gpuSeconds: step.result!.gpuSeconds, starrable: true, path: step.result!.path,
         }
       }),
     ],

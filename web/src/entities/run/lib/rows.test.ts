@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import type { Pipeline, RunDetail } from '@contract'
+import { buildRows, dayTitle, gpuTotal } from './rows'
+
+const pipeline = {
+  id: 'style-edit', title: 'Смена стиля', params: [{ name: 'image', type: 'image' }], each: { param: 'image', max: 9 },
+  presets: [{ id: 'anime', label: 'Аниме', values: {} }, { id: 'oil', label: 'Масло', values: {} }],
+} as unknown as Pipeline
+const res = (u: string) => ({ url: u, path: `p/${u}`, gpuSeconds: 7, kind: 'image' as const, width: 8, height: 8, seconds: null, bytes: 1 })
+const detail = {
+  run: { id: 'r1', params: {}, itemNames: { 'u-1.png': 'cafe.png' }, createdAt: '2026-12-02T10:00:00' },
+  steps: [
+    { seq: 1, status: 'succeeded', item: 'u-1.png', variant: 'anime', result: res('a') },
+    { seq: 2, status: 'submitted', item: 'u-1.png', variant: 'oil', result: null },
+    { seq: 3, status: 'pending', item: 'u-2.png', variant: 'anime', result: null },
+  ],
+  events: [],
+} as unknown as RunDetail
+
+describe('ряды для ленты', () => {
+  const rows = buildRows(detail, pipeline, (n) => `/up/${n}`)
+  it('по ряду на файл, оригинал первым, человеческое имя', () => {
+    expect(rows.map((r) => r.title)).toEqual(['cafe.png', 'u-2.png']) // нет имени — остаётся имя на диске
+    expect(rows[0]!.tiles.map((t) => t.label)).toEqual(['оригинал', 'Аниме', 'Масло'])
+    expect(rows[0]!.tiles[0]!.url).toBe('/up/u-1.png')
+  })
+  it('неготовые шаги — заглушки на своих местах', () => {
+    expect(rows[0]!.tiles.map((t) => t.state)).toEqual(['ready', 'ready', 'running'])
+    expect(rows[0]!.tiles[2]!.url).toBeNull()
+    expect(rows[1]!.tiles[1]!.state).toBe('waiting')
+  })
+  it('путь и секунды карты', () => {
+    expect(rows[0]!.tiles[1]!.path).toBe('p/a')
+    expect(gpuTotal(detail)).toBe(7)
+  })
+  it('сиды без файла — один ряд', () => {
+    const p = { id: 'product-scene', title: 'Товар в сцене', params: [{ name: 'image', type: 'image' }, { name: 'seed', type: 'seed' }], each: { param: 'seed', max: 8 } } as unknown as Pipeline
+    const d = { run: { id: 'r', params: {}, itemNames: {} }, steps: [{ seq: 1, status: 'pending', item: 42, variant: null, result: null }], events: [] } as unknown as RunDetail
+    const r = buildRows(d, p, (n) => n)
+    expect(r).toHaveLength(1)
+    expect(r[0]!.tiles[0]!.label).toBe('сид 42')
+  })
+})
+
+describe('день в ленте', () => {
+  const now = new Date('2026-12-02T15:00:00').getTime()
+  it('сегодня, вчера, дата', () => {
+    expect(dayTitle('2026-12-02T01:00:00', now)).toBe('Сегодня')
+    expect(dayTitle('2026-12-01T23:00:00', now)).toBe('Вчера')
+    expect(dayTitle('2026-11-20T10:00:00', now)).toMatch(/20 ноября/)
+  })
+})

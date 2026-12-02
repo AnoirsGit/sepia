@@ -235,7 +235,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const id = `run_${hex(8)}`
     const p = pipelineOf(pipelineId)
     const run: Run = {
-      id, pipelineId, status, params, items, vary, save, steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
+      id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, i])), steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
       attempt: 0, cancelRequested: false, error: null, position: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
@@ -250,24 +250,24 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   function seedData() {
     const t = now()
     const min = 60_000
-    // Идёт: апскейл 20 файлов, шагов готово 6 из 20.
-    const files = Array.from({ length: 20 }, (_, i) => `IMG_${String(412 + i).padStart(4, '0')}.png`)
-    const r1 = makeRec('upscale', { model: '4x-UltraSharp.pth' }, files, t - 3 * min, 'running')
+    // Идёт: апскейл двух файлов на четырёх моделях, готово 3 из 8 — в ленте видно, как заполняются превью.
+    const UP_MODELS = ['4x-UltraSharp.pth', '4x_NMKD-Siax_200k.pth', '4xLSDIR.pth', 'RealESRGAN_x4plus.pth']
+    const r1 = makeRec('upscale', {}, ['fractal.png', 'chart.png'], t - 2 * min, 'running', { param: 'model', values: UP_MODELS })
     r1.run.attempt = 1
-    emit(r1, 'run.queued', {}, t - 3 * min)
-    emit(r1, 'run.claimed', { worker: 'w1' }, t - 3 * min + 1000)
-    r1.steps.slice(0, 6).forEach((s, i) => {
-      s.status = 'succeeded'; s.providerJobId = `cf-${hex(6)}`
-      s.result = placeholderMedia(placeholder(String(s.item)), 6)
-      r1.run.spentCredits += 6
-      emit(r1, 'step.submitted', { seq: s.seq }, t - 3 * min + 2000 + i * 7000)
-      emit(r1, 'step.succeeded', { seq: s.seq, seconds: 6 }, t - 3 * min + 8000 + i * 7000)
+    emit(r1, 'run.queued', {}, t - 2 * min)
+    emit(r1, 'run.claimed', { worker: 'w1' }, t - 2 * min + 1000)
+    r1.steps.slice(0, 3).forEach((st, i) => {
+      st.status = 'succeeded'; st.providerJobId = `cf-${hex(6)}`
+      st.result = resultFor(r1, st)
+      r1.run.spentCredits += st.result.gpuSeconds
+      emit(r1, 'step.submitted', { seq: st.seq }, t - 2 * min + 2000 + i * 9000)
+      emit(r1, 'step.succeeded', { seq: st.seq, seconds: st.result.gpuSeconds }, t - 2 * min + 9000 + i * 9000)
     })
-    const s7 = r1.steps[6]!
-    s7.status = 'submitted'; s7.providerJobId = `cf-${hex(6)}`
-    emit(r1, 'step.submitted', { seq: 7 }, t - 20_000)
-    r1.progress = 33; r1.ticksLeft = 1; r1.ticksTotal = 3
-    r1.chaosRolled.add(7)
+    const s4 = r1.steps[3]!
+    s4.status = 'submitted'; s4.providerJobId = `cf-${hex(6)}`
+    emit(r1, 'step.submitted', { seq: 4 }, t - 20_000)
+    r1.progress = 33; r1.ticksLeft = 2; r1.ticksTotal = 3
+    r1.chaosRolled.add(4)
 
     // В очереди: баннер, 1 сид — и товар в сцене, 8 сидов, ждёт согласия (400 с при лимите 300).
     const r2 = makeRec('brand-banner', { image1: 'sneaker.png', prompt: 'тёплый свет, ткань, место сверху под заголовок', width: 1024, height: 1280 }, [42], t - 4 * min, 'queued')
@@ -561,6 +561,14 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         const r = planNames({ req, pipeline: p, taken: takenPaths, now: new Date(now()), run: paramsHash({ ...req, items }).slice(0, 6), items })
         return { root: ROOT, files: r.files, warnings: r.warnings }
       } catch (e) { throw toApiFail(e) }
+    },
+
+    /** Лента главного экрана: последние прогоны с шагами (без событий), свежие сверху; идущие и в очереди — тоже. */
+    async recentRuns(limit = 20): Promise<RunDetail[]> {
+      return [...recs.values()]
+        .sort((a, b) => b.run.createdAt.localeCompare(a.run.createdAt))
+        .slice(0, limit)
+        .map((r) => copy({ run: view(r), steps: r.steps, events: [] }))
     },
 
     /** Все готовые результаты одного исходника — из любых прогонов и пайплайнов, старые первыми. */

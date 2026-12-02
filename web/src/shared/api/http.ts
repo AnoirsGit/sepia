@@ -61,6 +61,7 @@ export function createHttpApi(): Api {
     resultsFor: (item) => call(`/results?item=${encodeURIComponent(item)}`),
     createRun: (req) => call('/runs', json(req)),
     listRuns: () => call('/runs'),
+    recentRuns: (limit = 20) => call(`/runs/recent?limit=${limit}`),
     getRun: (id) => call(`/runs/${encodeURIComponent(id)}`),
     cancelRun: (id) => call(`/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
     approveRun: (id, paramsHash) => call(`/runs/${encodeURIComponent(id)}/approve`, json({ paramsHash })),

@@ -1,4 +1,5 @@
-import type { RunDetail, Step } from '@contract'
+import type { Preset, RunDetail, Step } from '@contract'
+import { itemLabel, variantLabel } from '@/shared/lib/labels'
 import { StepStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { UNKNOWN_EXPLAIN } from '@/entities/run/lib/status'
 import { formatDuration } from '@/shared/lib/format'
@@ -7,7 +8,7 @@ import { formatDuration } from '@/shared/lib/format'
 const shortKey = (k: string) => k.replace(/^.*?(.{4}:\d+)$/, '…$1')
 
 /** `live` — последний живой прогресс шага: step.progress не сохраняется и после переподключения не повторяется. */
-export function StepsTable({ detail, live }: { detail: RunDetail; live?: { seq: number; progress: number } | null }) {
+export function StepsTable({ detail, presets, live }: { detail: RunDetail; presets?: Preset[]; live?: { seq: number; progress: number } | null }) {
   // Готово частично: упавшие шаги наверху, чтобы причину не искать среди готовых.
   const rows = detail.steps.slice().sort((a, b) => Number(b.status === 'failed') - Number(a.status === 'failed') || a.seq - b.seq)
   return (
@@ -23,21 +24,21 @@ export function StepsTable({ detail, live }: { detail: RunDetail; live?: { seq: 
           </tr>
         </thead>
         <tbody>
-          {rows.map((s) => <Row key={s.seq} s={s} progress={s.status === 'submitted' && live?.seq === s.seq ? live.progress : null} />)}
+          {rows.map((s) => <Row key={s.seq} s={s} names={detail.run.itemNames} presets={presets} progress={s.status === 'submitted' && live?.seq === s.seq ? live.progress : null} />)}
         </tbody>
       </table>
     </div>
   )
 }
 
-function Row({ s, progress }: { s: Step; progress: number | null }) {
+function Row({ s, names, presets, progress }: { s: Step; names: Record<string, string> | undefined; presets: Preset[] | undefined; progress: number | null }) {
   return (
     <>
       <tr className="border-b border-line last:border-0">
         <td className="num px-3 py-2 text-mute">{s.seq}</td>
         <td className="px-3 py-2">
           generate
-          {s.item != null && <span className="num ml-2 text-mute">{String(s.item)}</span>}
+          {s.item != null && <span className="num ml-2 text-mute">{itemLabel(names, s.item)}{s.variant != null ? ` · ${variantLabel(s.variant, presets)}` : ''}</span>}
         </td>
         <td className="px-3 py-2">
           <StepStatusBadge status={s.status} />

@@ -5,6 +5,7 @@ import { api, errorText, originalUrl } from '@/shared/api'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { buildFileResults, defaultSides } from '@/features/compare/lib/files'
 import { loadStars, saveStars, toggleStar, type Stars } from '@/features/compare/lib/stars'
+import { openAt } from '@/features/lightbox/model/store'
 import { CompareViewer } from '@/features/compare/ui/CompareViewer'
 import { Notice, Panel } from '@/shared/ui/Panel'
 
@@ -34,7 +35,7 @@ export function FileComparePage() {
   return (
     <>
       <p className="mb-2"><Link to="/compare" className="text-mute hover:text-ink">← Сравнение</Link></p>
-      <h1 className="mb-1 text-lg font-semibold">Все результаты · {name}</h1>
+      <h1 className="mb-1 text-lg font-semibold">Все результаты · {file?.title ?? name}</h1>
       <p className="mb-4 text-mute">Из любых прогонов и пайплайнов. Подпись варианта — «пайплайн · модель · дата».</p>
       {error ? <Notice tone="error">{error}</Notice>
         : !results ? <p className="text-mute">Загружаю…</p>
@@ -43,6 +44,7 @@ export function FileComparePage() {
           <CompareViewer
             candidates={file.candidates} aId={sides.a} bId={sides.b} fileKey={`file/${name}`}
             onPick={(side, id) => setPicked({ ...sides, [side]: id })} starred={stars[name] ?? null} onStar={onStar}
+            onFull={() => openAt([file], file.name, sides.b)}
           />
         )}
     </>

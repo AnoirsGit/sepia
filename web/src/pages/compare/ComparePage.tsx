@@ -93,7 +93,7 @@ export function ComparePage() {
                         {s.kind === 'video'
                           ? <video src={`${s.url}#t=0.1`} muted preload="metadata" className="size-12 shrink-0 rounded bg-stage object-cover" />
                           : <img src={s.url} alt="" className="size-12 shrink-0 rounded bg-stage object-cover" />}
-                        <span className="min-w-0"><span className="block truncate font-medium">{s.name}</span><span className="num block text-[12px] text-mute">{s.results} рез. · {s.runs} {s.runs === 1 ? 'прогон' : 'прогона'}</span></span>
+                        <span className="min-w-0"><span className="block truncate font-medium">{s.title}</span><span className="num block text-[12px] text-mute">{s.results} рез. · {s.runs} {s.runs === 1 ? 'прогон' : 'прогона'}</span></span>
                       </Link>
                     </li>
                   ))}

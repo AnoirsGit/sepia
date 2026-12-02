@@ -38,6 +38,7 @@ export const api: Api = {
   resultsFor: (i) => pick('resultsFor').resultsFor(i),
   createRun: (r) => pick('createRun').createRun(r),
   listRuns: () => pick('listRuns').listRuns(),
+  recentRuns: (n) => pick('recentRuns').recentRuns(n),
   getRun: (id) => pick('getRun').getRun(id),
   cancelRun: (id) => pick('cancelRun').cancelRun(id),
   approveRun: (id, h) => pick('approveRun').approveRun(id, h),

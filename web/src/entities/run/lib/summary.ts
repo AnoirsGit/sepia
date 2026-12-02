@@ -1,14 +1,23 @@
 import type { Pipeline, Run, RunDetail } from '@contract'
 import { eachWord, varyWord } from '@/shared/lib/units'
+import { itemLabel } from '@/shared/lib/labels'
 
 /** «Апскейл · 20 файлов» / «Товар в сцене · 3 сида» / «Апскейл · 2 файла × 4 модели». Что считаем — зависит от параметра `each`. */
-export function runTitle(run: Run, pipeline: Pipeline | undefined): string {
-  const title = pipeline?.title ?? run.pipelineId
+/** Заголовок прогона по частям: что делали, над чем и во сколько вариантов. Нужен ленте и странице прогона. */
+export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: string; who: string; extra: string } {
+  const what = pipeline?.title ?? run.pipelineId
   const eachParam = pipeline?.each ? pipeline.params.find((x) => x.name === pipeline.each!.param) : undefined
   const n = run.items.length || run.steps
-  const unit = eachParam ? eachWord(eachParam.type, n) : ''
-  if (run.vary) return `${title} · ${unit ? unit + ' × ' : ''}${varyWord(run.vary.param, run.vary.values.length)}`
-  return unit && (n > 1 || eachParam?.type === 'seed') ? `${title} · ${unit}` : title
+  // Один файл — его имя («cafe.png»), несколько — число файлов; сиды — «3 сида».
+  const who = !eachParam ? '' : eachParam.type === 'seed' ? eachWord('seed', n) : n === 1 ? itemLabel(run.itemNames, run.items[0] ?? null) : eachWord(eachParam.type, n)
+  const extra = run.vary ? `× ${varyWord(run.vary.param, run.vary.values.length)}` : ''
+  return { what, who, extra }
+}
+
+/** «Апскейл · cafe.png × 4 модели» одной строкой. */
+export function runTitle(run: Run, pipeline: Pipeline | undefined): string {
+  const h = runHeading(run, pipeline)
+  return [h.what, [h.who, h.extra].filter(Boolean).join(' ')].filter(Boolean).join(' · ')
 }
 
 export function stepsDone(d: RunDetail | undefined): number {

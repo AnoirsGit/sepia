@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api, originalUrl } from '@/shared/api'
+import { itemLabel } from '@/shared/lib/labels'
 
-export interface Source { name: string; kind: 'image' | 'video'; url: string; results: number; runs: number }
+export interface Source { name: string; title: string; kind: 'image' | 'video'; url: string; results: number; runs: number }
 
 /**
  * Исходники, у которых уже есть результаты: собираем из списка прогонов (отдельного списка в API нет).
@@ -24,7 +25,7 @@ export function useSources(enabled: boolean) {
         for (const s of d.steps) {
           if (!s.result || s.item == null) continue
           const name = String(s.item)
-          const cur = byName.get(name) ?? { name, kind: s.result.kind, url: originalUrl(name), results: 0, runs: 0, runIds: new Set<string>() }
+          const cur = byName.get(name) ?? { name, title: itemLabel(run.itemNames, name), kind: s.result.kind, url: originalUrl(name), results: 0, runs: 0, runIds: new Set<string>() }
           cur.results += 1
           if (!cur.runIds.has(run.id)) { cur.runIds.add(run.id); cur.runs += 1 }
           byName.set(name, cur)
