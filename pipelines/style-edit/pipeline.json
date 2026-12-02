@@ -113,5 +113,95 @@
     "loras/qwen/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
     "text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
     "vae/qwen_image_vae.safetensors"
+  ],
+  "presets": [
+    {
+      "id": "photo",
+      "label": "Фото",
+      "values": {
+        "prompt": "Change the picture to a realistic photograph. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Real skin texture, natural light, photographic detail, shot on a full-frame camera.",
+        "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
+        "style_lora_strength": "0.8",
+        "skin": "0.5",
+        "negative": "anime, cartoon, illustration, 3d render, cgi, painting, plastic skin, blurry, deformed"
+      }
+    },
+    {
+      "id": "anime",
+      "label": "Аниме",
+      "values": {
+        "prompt": "Transform into anime. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Clean 2D anime illustration, cel shading, crisp line art.",
+        "style_lora": "qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors",
+        "style_lora_strength": "0.9",
+        "skin": "0",
+        "negative": "blurry, deformed, extra fingers, bad anatomy, low quality, watermark, text, signature"
+      }
+    },
+    {
+      "id": "3d",
+      "label": "3D-мультфильм",
+      "values": {
+        "prompt": "Turn this into a 3D animated cartoon character render, Pixar and Disney style, big expressive eyes, smooth stylized 3D shading, toy-like CGI materials. Keep the same scene, pose and outfit, but fully change the rendering style.",
+        "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
+        "style_lora_strength": "0",
+        "skin": "0",
+        "negative": "blurry, deformed, extra fingers, bad anatomy, low quality, watermark, text, signature"
+      }
+    },
+    {
+      "id": "oil",
+      "label": "Масло",
+      "values": {
+        "prompt": "Repaint this entirely as a thick impasto oil painting on canvas, loose expressive brush strokes clearly visible everywhere, painterly texture, no photographic detail. Keep the same scene, pose and outfit, but fully change the rendering style.",
+        "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
+        "style_lora_strength": "0",
+        "skin": "0",
+        "negative": "blurry, deformed, extra fingers, bad anatomy, low quality, watermark, text, signature"
+      }
+    },
+    {
+      "id": "watercolor",
+      "label": "Акварель",
+      "values": {
+        "prompt": "Repaint this as a delicate watercolor painting. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Soft washes, paper texture, gentle bleeding edges.",
+        "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
+        "style_lora_strength": "0",
+        "skin": "0",
+        "negative": "blurry, deformed, extra fingers, bad anatomy, low quality, watermark, text, signature"
+      }
+    },
+    {
+      "id": "comic",
+      "label": "Комикс",
+      "values": {
+        "prompt": "Redraw this as a western comic book panel. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Bold ink outlines, halftone shading, flat vivid colors.",
+        "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
+        "style_lora_strength": "0",
+        "skin": "0",
+        "negative": "blurry, deformed, extra fingers, bad anatomy, low quality, watermark, text, signature"
+      }
+    },
+    {
+      "id": "cyberpunk",
+      "label": "Киберпанк",
+      "values": {
+        "prompt": "Restyle this into a cyberpunk scene at night. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Neon magenta and cyan lighting, wet reflective surfaces, cinematic film grain.",
+        "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
+        "style_lora_strength": "0",
+        "skin": "0",
+        "negative": "blurry, deformed, extra fingers, bad anatomy, low quality, watermark, text, signature"
+      }
+    },
+    {
+      "id": "sketch",
+      "label": "Карандаш",
+      "values": {
+        "prompt": "Redraw this as a detailed graphite pencil sketch on white paper. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Cross-hatching, no color.",
+        "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
+        "style_lora_strength": "0",
+        "skin": "0",
+        "negative": "blurry, deformed, extra fingers, bad anatomy, low quality, watermark, text, signature"
+      }
+    }
   ]
 }

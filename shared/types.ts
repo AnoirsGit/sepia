@@ -50,6 +50,12 @@ export interface Pipeline {
    * `image` — «в архиве двадцать картинок — двадцать шагов»; `seed` — «три сида — три генерации».
    */
   each?: { param: string; max: number }
+  /**
+   * Готовые наборы значений параметров: «стиль = инструкция + LoRA + сила». Выбирается в форме как обычный
+   * параметр `preset`; при сравнении (`vary.param === 'preset'`) каждый шаг берёт свой набор. Значения набора
+   * перекрывают `params` запроса.
+   */
+  presets?: Preset[]
   /** В какую ноду провайдер подставляет префикс имени результата, чтобы потом найти файл шага. */
   output: { node: string; input: string }
   vramGb: number // сколько памяти карты нужно — по замеру владельца
@@ -178,6 +184,13 @@ export interface OutputPlan {
   root: string // корень результатов на диске этого компьютера
   files: Array<{ item: string | number; variant: string | number | null; path: string }> // путь от корня
   warnings: string[] // по-русски: «имя занято, будет cat__x2-2.png»
+}
+
+export interface Preset {
+  id: string // ключ: попадает в {variant} имени файла
+  label: string // подпись в форме и в сравнении
+  hint?: string
+  values: Record<string, string | number>
 }
 
 export interface Vary {
