@@ -1,4 +1,4 @@
-import type { LoraUse, NewRun, Pipeline, PipelineParam, SaveOptions, Upload } from '@contract'
+import type { NodeEdits, LoraUse, NewRun, Pipeline, PipelineParam, SaveOptions, Upload } from '@contract'
 import { countWord } from '@/shared/lib/format'
 import { eachWord, varyWord } from '@/shared/lib/units'
 
@@ -16,12 +16,14 @@ export interface Draft {
   preset: string | null
   /** Свои LoRA по порядку (для пайплайнов с `lora`); в запрос идут, если не пусто. */
   loras: LoraUse[]
+  /** Правки литералов графа («Все ноды графа»): номер ноды → вход → значение; в запрос идут, если не пусто. */
+  nodes: NodeEdits
   /** «Куда сохранить»: пустая папка — корень, пустой шаблон — по умолчанию (в запрос не попадают). */
   save: { dir: string; pattern: string }
 }
 
 /** Параметр, который можно сравнивать между вариантами (в описании пайплайна помечен `compare`). */
-export const compareParam = (p: Pipeline): PipelineParam | undefined => p.params.find((x) => x.compare && x.type === 'select')
+export const compareParam = (p: Pipeline): PipelineParam | undefined => p.params.find((x) => x.compare && (x.type === 'select' || x.type === 'model'))
 
 export function defaultValues(p: Pipeline): Values {
   const v: Values = {}
@@ -72,7 +74,7 @@ export function buildRequest(p: Pipeline, d: Draft): NewRun {
       params[prm.name] = d.values[prm.name]!
     }
   }
-  return { pipelineId: p.id, params, ...(items ? { items } : {}), ...(d.vary ? { vary: { param: d.vary.param, values: d.vary.values } } : {}), ...saveOf(d), ...(p.lora && d.loras.length ? { loras: d.loras } : {}) }
+  return { pipelineId: p.id, params, ...(items ? { items } : {}), ...(d.vary ? { vary: { param: d.vary.param, values: d.vary.values } } : {}), ...saveOf(d), ...(p.lora && d.loras.length ? { loras: d.loras } : {}), ...(Object.keys(d.nodes).length ? { nodes: d.nodes } : {}) }
 }
 
 export function clampInt(prm: PipelineParam, raw: number): number {

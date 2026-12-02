@@ -280,6 +280,57 @@ describe('отметки и убрать из ленты', () => {
   })
 })
 
+describe('семейство LoRA в подделке', () => {
+  it('семейства из пайплайнов; выбор вручную переносит файл между списками, снятие возвращает папку', async () => {
+    const api = fresh()
+    expect((await api.loraFamilies()).map((f) => f.label)).toEqual(['Krea 2', 'Qwen'])
+    const name = 'qwen/watercolor-soft.safetensors'
+    const f = await api.setLoraFamily(name, 'krea2')
+    expect([f.family, f.familySource]).toEqual(['krea2', 'manual'])
+    expect((await api.listLoras('krea2')).map((l) => l.name)).toContain(name)
+    expect((await api.listLoras('qwen')).map((l) => l.name)).not.toContain(name)
+    expect((await api.listLoras()).length).toBe(5)
+    await expect(api.setLoraFamily(name, 'flux')).rejects.toMatchObject({ error: 'bad_params' })
+    expect(await api.setLoraFamily(name, null)).toMatchObject({ family: 'qwen', familySource: 'folder' })
+  })
+})
+
+describe('ноды графа в подделке', () => {
+  it('входы по смыслу; «всё остальное» — по запросу; правки проверяются и попадают в прогон', async () => {
+    const api = fresh()
+    const r = await api.getNodes('style-edit')
+    expect(r.groups.map((g) => g.id)).toEqual(['models', 'lora', 'sampler', 'size', 'prompts'])
+    expect((await api.getNodes('style-edit', true)).groups.at(-1)!.id).toBe('other')
+    expect((await api.getNodes('upscale')).groups).toEqual([])
+    await expect(api.getNodes('нет')).rejects.toMatchObject({ error: 'not_found' })
+    const base = { pipelineId: 'style-edit', params: {}, items: ['a.png'] }
+    const ok = { ...base, nodes: { 21: { steps: 6 }, 2: { strength_model: 0 } } }
+    const q = await api.quote(ok)
+    expect(q.paramsHash).not.toBe((await api.quote(base)).paramsHash)
+    await expect(api.quote({ ...base, nodes: { 999: { steps: 1 } } })).rejects.toMatchObject({ error: 'bad_params' })
+    await expect(api.quote({ ...base, nodes: { 21: { seed: 1 } } })).rejects.toMatchObject({ message: expect.stringContaining('уже задаёт параметр') })
+    await expect(api.quote({ ...base, nodes: { 21: { sampler_name: 'нет' } } })).rejects.toMatchObject({ error: 'bad_params' })
+    const run = await api.createRun(ok)
+    expect(run.nodes).toEqual(ok.nodes)
+  })
+})
+
+describe('модели в подделке', () => {
+  it('список по видам; семейство вручную и снятие; запрос со сравнением моделей проходит', async () => {
+    const api = fresh()
+    expect((await api.listModels('vae')).map((m) => m.name)).toEqual(['qwen_image_vae.safetensors', 'wan_2.1_vae.safetensors'])
+    expect((await api.listModels('diffusion', 'krea2')).map((m) => m.name)).toEqual(['krea2/krea2_pn_fp8.safetensors'])
+    const name = 'krea2_turbo_int8_convrot.safetensors'
+    expect(await api.setModelFamily('diffusion', name, 'krea2')).toMatchObject({ family: 'krea2', familySource: 'manual' })
+    expect((await api.listModels('diffusion', 'krea2')).length).toBe(2)
+    expect(await api.setModelFamily('diffusion', name, null)).toMatchObject({ family: null, familySource: null })
+    await expect(api.setModelFamily('vae', name, 'krea2')).rejects.toMatchObject({ error: 'not_found' })
+    await expect(api.setModelFamily('diffusion', name, 'flux')).rejects.toMatchObject({ error: 'bad_params' })
+    const q = await api.quote({ pipelineId: 'krea2-i2i', params: {}, items: ['a.png'], vary: { param: 'model', values: [name, 'krea2/krea2_pn_fp8.safetensors'] } })
+    expect(q.steps).toBe(2)
+  })
+})
+
 describe('LoRA в подделке', () => {
   it('список по семейству; загрузка только .safetensors; ссылка — файл появляется позже; запрос проверяет LoRA', async () => {
     const api = createMockApi({ chaos: quiet })

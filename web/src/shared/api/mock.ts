@@ -3,13 +3,15 @@
 // воркер «умирает», ответ «теряется» и сверяется — чтобы экраны видели всё, чему учит курс.
 import { unzipSync } from 'fflate'
 import type {
-  Api, GpuStatus, LoraFile, LoraUse, Media, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
+  Api, GpuStatus, LoraFile, LoraUse, Media, ModelFile, ModelKind, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
 } from '@contract'
 import upscale from '@pipelines/upscale/pipeline.json'
 import productScene from '@pipelines/product-scene/pipeline.json'
 import brandBanner from '@pipelines/brand-banner/pipeline.json'
 import upscaleVideo from '@pipelines/upscale-video/pipeline.json'
 import styleEdit from '@pipelines/style-edit/pipeline.json'
+import krea2 from '@pipelines/krea2-i2i/pipeline.json'
+import { mockNodes } from './mock-nodes'
 import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
 import { useUploadProgress } from './uploadProgress'
@@ -42,7 +44,7 @@ export interface MockApi extends Api {
 }
 
 // Апскейл идёт первым: он главный сценарий (docs/ui.md), остальные — как лежат в pipelines/.
-const pipelines = [upscale, upscaleVideo, styleEdit, productScene, brandBanner] as unknown as Pipeline[]
+const pipelines = [upscale, upscaleVideo, styleEdit, krea2, productScene, brandBanner] as unknown as Pipeline[]
 
 // Что показывает страница «Пайплайны» в отметке проверки: одна на месте, одна не проверена, у одной нет модели.
 const CHECKS: Record<string, Pipeline['check']> = {
@@ -74,7 +76,8 @@ export function paramsHash(req: NewRun): string {
   const p = Object.keys(req.params).sort().map((k) => `${k}=${String(req.params[k])}`).join('&')
   const v = req.vary ? `${req.vary.param}:${req.vary.values.join(',')}` : ''
   const l = (req.loras ?? []).map((x) => `${x.name}@${x.strength}`).join(',')
-  return fnv(`${req.pipelineId}|${p}|${(req.items ?? []).join(',')}|${v}|${l}`)
+  const n = Object.entries(req.nodes ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([id, e]) => `${id}{${Object.keys(e).sort().map((k) => `${k}=${String(e[k])}`).join(',')}}`).join(';')
+  return fnv(`${req.pipelineId}|${p}|${(req.items ?? []).join(',')}|${v}|${l}${n ? `|${n}` : ''}`)
 }
 
 /** Картинка-заглушка вместо настоящего результата: градиент от «зерна» + подпись. */
@@ -147,11 +150,22 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   // Что уже лежит в корне результатов: «пара готовых» файлов и результаты всех прогонов. Нужно правилу «занятое не затираем».
   // LoRA у «ComfyUI»: по нескольку на семейство, с триггерами; загрузка и скачивание по ссылке имитируются.
   const loras: LoraFile[] = [
-    { name: 'qwen/anything2real_2601_A_final_patched.safetensors', family: 'qwen', bytes: 295_000_000, triggers: [], title: 'Anything2Real' },
-    { name: 'qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors', family: 'qwen', bytes: 590_000_000, triggers: ['anime style'], title: 'Anime 2511' },
-    { name: 'qwen/watercolor-soft.safetensors', family: 'qwen', bytes: 172_000_000, triggers: ['watercolor', 'soft edges'], title: null },
-    { name: 'krea2/film-grain.safetensors', family: 'krea2', bytes: 98_000_000, triggers: ['film grain'], title: 'Film grain' },
-    { name: 'krea2/portrait-light.safetensors', family: 'krea2', bytes: 140_000_000, triggers: ['studio light', 'rim light'], title: 'Portrait light' },
+    { name: 'qwen/anything2real_2601_A_final_patched.safetensors', family: 'qwen', bytes: 295_000_000, triggers: [], title: 'Anything2Real', familySource: 'file' },
+    { name: 'qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors', family: 'qwen', bytes: 590_000_000, triggers: ['anime style'], title: 'Anime 2511', familySource: 'folder' },
+    { name: 'qwen/watercolor-soft.safetensors', family: 'qwen', bytes: 172_000_000, triggers: ['watercolor', 'soft edges'], title: null, familySource: 'folder' },
+    { name: 'krea2/film-grain.safetensors', family: 'krea2', bytes: 98_000_000, triggers: ['film grain'], title: 'Film grain', familySource: 'folder' },
+    { name: 'krea2/portrait-light.safetensors', family: 'krea2', bytes: 140_000_000, triggers: ['studio light', 'rim light'], title: 'Portrait light', familySource: 'folder' },
+  ]
+  // Модели у «ComfyUI»: как на диске владельца — часть в корне папки (семейство неизвестно), часть в папках.
+  const models: ModelFile[] = [
+    { name: 'krea2_turbo_int8_convrot.safetensors', kind: 'diffusion', family: null, familySource: null, bytes: 11_400_000_000 },
+    { name: 'krea2/krea2_pn_fp8.safetensors', kind: 'diffusion', family: 'krea2', familySource: 'folder', bytes: 11_900_000_000 },
+    { name: 'qwen-image-edit-2511-Q5_K_M.gguf', kind: 'diffusion', family: null, familySource: null, bytes: 14_600_000_000 },
+    { name: 'WanVideo/Wan2.2-Enhanced-SVI-Camera.gguf', kind: 'diffusion', family: 'WanVideo', familySource: 'folder', bytes: 10_800_000_000 },
+    { name: 'qwen3vl_4b_fp8_scaled.safetensors', kind: 'text_encoder', family: null, familySource: null, bytes: 4_900_000_000 },
+    { name: 'qwen_2.5_vl_7b_fp8_scaled.safetensors', kind: 'text_encoder', family: null, familySource: null, bytes: 9_400_000_000 },
+    { name: 'qwen_image_vae.safetensors', kind: 'vae', family: null, familySource: null, bytes: 254_000_000 },
+    { name: 'wan_2.1_vae.safetensors', kind: 'vae', family: null, familySource: null, bytes: 254_000_000 },
   ]
   const hidden = new Set<string>() // убранные из ленты прогоны: файлы остаются, из списков пропадают
   const takenPaths = new Set<string>(['cat__4x-UltraSharp.png', 'cat__upscale.png', 'клиент/баннеры/cat__4x-UltraSharp.png'])
@@ -211,6 +225,21 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     return list
   }
 
+  /** Правки нод: как на сервере — только существующие входы существующих нод, и не те, что уже задал параметр. */
+  function checkNodes(req: NewRun, p: Pipeline) {
+    if (!req.nodes) return
+    const known = new Map(mockNodes(p.id, true).groups.flatMap((g) => g.inputs).map((i) => [`${i.nodeId}\0${i.input}`, i]))
+    for (const [id, edits] of Object.entries(req.nodes)) {
+      for (const [input, value] of Object.entries(edits)) {
+        const i = known.get(`${id}\0${input}`)
+        if (!i) throw new ApiFail({ error: 'bad_params', message: `Нода «${id}», вход «${input}»: такого входа нет.` })
+        if (i.curatedBy) throw new ApiFail({ error: 'bad_params', message: `Нода «${i.title}» (${id}), вход «${input}»: его уже задаёт параметр «${i.curatedBy}», меняйте параметр.` })
+        if ((i.type === 'int' || i.type === 'float') && typeof value !== 'number') throw new ApiFail({ error: 'bad_params', message: `Нода «${i.title}», вход «${input}»: нужно число.` })
+        if (i.type === 'select' && i.options && !i.options.includes(String(value))) throw new ApiFail({ error: 'bad_params', message: `Нода «${i.title}», вход «${input}»: значение не из списка.` })
+      }
+    }
+  }
+
   function varyOf(req: NewRun, p: Pipeline): Vary | null {
     if (!req.vary) return null
     if (req.vary.param === 'preset') {
@@ -244,6 +273,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       throw new ApiFail({ error: 'bad_params', message: `Нет стиля «${req.params.preset}» у пайплайна «${p.title}».` })
     }
     checkLoras(req, p)
+    checkNodes(req, p)
     const steps = items.length * (varyOf(req, p)?.values.length ?? 1)
     const seconds = steps * p.estSeconds
     return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash: paramsHash({ ...req, items }) }
@@ -262,7 +292,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const id = `run_${hex(8)}`
     const p = pipelineOf(pipelineId)
     const run: Run = {
-      id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, i])), loras: [], steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
+      id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, i])), loras: [], nodes: {}, steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
       attempt: 0, cancelRequested: false, error: null, position: null, reason: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
@@ -603,13 +633,43 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
     async listLoras(family) { return loras.filter((l) => !family || l.family === family).map((l) => ({ ...l })) },
 
+    async getNodes(pipelineId, all = false) {
+      pipelineOf(pipelineId)
+      return structuredClone(mockNodes(pipelineId, all))
+    },
+
+    async listModels(kind?: ModelKind, family?: string) { return models.filter((m) => (!kind || m.kind === kind) && (family === undefined || m.family === family)).map((m) => ({ ...m })) },
+
+    async setModelFamily(kind, name, family) {
+      const m = models.find((x) => x.kind === kind && x.name === name)
+      if (!m) throw new ApiFail({ error: 'not_found', message: `Нет модели «${name}» вида «${kind}».` })
+      if (family !== null && !pipelines.some((p) => p.lora?.family === family || p.params.some((q) => q.family === family))) throw new ApiFail({ error: 'bad_params', message: `Семейство «${family}» не объявлено ни одним пайплайном.` })
+      const folder = name.includes('/') ? name.split('/')[0]! : null
+      if (family === null) { m.family = folder; m.familySource = folder ? 'folder' : null } else { m.family = family; m.familySource = 'manual' }
+      return { ...m }
+    },
+
+    async loraFamilies() {
+      const labels: Record<string, string> = { qwen: 'Qwen', krea2: 'Krea 2' }
+      return [...new Set(pipelines.map((p) => p.lora?.family).filter((f): f is string => !!f))].sort().map((id) => ({ id, label: labels[id] ?? id }))
+    },
+
+    async setLoraFamily(name, family) {
+      const f = loras.find((l) => l.name === name)
+      if (!f) throw new ApiFail({ error: 'not_found', message: `Нет LoRA «${name}».` })
+      if (family !== null && !pipelines.some((p) => p.lora?.family === family)) throw new ApiFail({ error: 'bad_params', message: `Семейство «${family}» не объявлено ни одним пайплайном.` })
+      const folder = name.includes('/') ? name.split('/')[0]! : ''
+      if (family === null) { f.family = folder; f.familySource = 'folder' } else { f.family = family; f.familySource = 'manual' }
+      return { ...f }
+    },
+
     async uploadLora(file, name, family): Promise<LoraFile> {
       if (!/\.safetensors$/i.test(name)) throw new ApiFail({ error: 'bad_params', message: 'Принимаются только файлы .safetensors: файлы .ckpt и .pt при загрузке могут выполнить чужой код.' })
       if (loras.some((l) => l.name === `${family}/${name}`)) throw new ApiFail({ error: 'bad_params', message: 'Такая LoRA уже есть.' })
       // «Загрузка»: ход идёт за полторы секунды, чтобы полоса была видна.
       for (let i = 1; i <= 10; i++) { useUploadProgress.getState().set(i * 10); await new Promise((r) => setTimeout(r, 150)) }
       useUploadProgress.getState().set(null)
-      const f: LoraFile = { name: `${family}/${name}`, family, bytes: file.size, triggers: [], title: null }
+      const f: LoraFile = { name: `${family}/${name}`, family, bytes: file.size, triggers: [], title: null, familySource: 'manual' }
       loras.push(f)
       return { ...f }
     },
@@ -619,7 +679,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const base = decodeURIComponent(url.split('?')[0]!.split('/').filter(Boolean).pop() ?? 'lora').replace(/\.safetensors$/i, '')
       const name = `${family}/${base}.safetensors`
       // Файл появится в списке через несколько секунд — как при настоящем скачивании.
-      setTimeout(() => { if (!loras.some((l) => l.name === name)) loras.push({ name, family, bytes: 210_000_000, triggers: [], title: null }) }, 7000)
+      setTimeout(() => { if (!loras.some((l) => l.name === name)) loras.push({ name, family, bytes: 210_000_000, triggers: [], title: null, familySource: 'manual' }) }, 7000)
       return { accepted: true as const, name }
     },
 
@@ -649,7 +709,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const over = q.credits > budget
       let rec: Rec
       try { rec = makeRec(req.pipelineId, req.params, items, now(), over ? 'waiting_approval' : 'queued', varyOf(req, p), req.save ?? null) } catch (e) { throw toApiFail(e) }
-      rec.run.loras = req.loras ?? []
+      rec.run.loras = req.loras ?? []; rec.run.nodes = req.nodes ?? {}
       rec.run.budgetCredits = budget
       emit(rec, 'run.queued')
       if (over) emit(rec, 'run.waiting_approval', { credits: q.credits, budget })

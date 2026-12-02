@@ -19,7 +19,10 @@ export type StepStatus = 'pending' | 'submitting' | 'submitted' | 'succeeded' | 
 export type StepKind = 'plan' | 'quote' | 'approve' | 'generate' | 'assemble'
 
 /** Вид параметра пайплайна: от него зависит поле в форме и проверка. */
-export type ParamType = 'text' | 'image' | 'video' | 'int' | 'seed' | 'select'
+export type ParamType = 'text' | 'image' | 'video' | 'int' | 'seed' | 'select' | 'model'
+
+/** Вид файла модели: диффузионная (unet), текстовый кодировщик, VAE. */
+export type ModelKind = 'diffusion' | 'text_encoder' | 'vae'
 
 /** Один параметр пайплайна: куда в графе ComfyUI подставить значение. */
 export interface PipelineParam {
@@ -33,6 +36,9 @@ export interface PipelineParam {
   min?: number
   max?: number
   options?: string[] // для select
+  /** Для `model`: какой вид файла и (необязательно) какого семейства. Список — файлы на диске (`GET /models`), не `options`. */
+  kind?: ModelKind
+  family?: string
   /** Параметр, который предлагается менять для сравнения: «тот же файл на четырёх моделях апскейла». */
   compare?: boolean
   hint?: string
@@ -89,6 +95,7 @@ export interface Run {
   items: Array<string | number> // значения параметра `each`
   vary: Vary | null // сравнение вариантов, если прогон его просил
   loras: LoraUse[]
+  nodes: NodeEdits // правки литералов графа; у прогонов без них — {}
   /** Имя на диске → как файл назывался у человека. Чтобы показывать «cafe.png», а не uuid. */
   itemNames: Record<string, string>
   save: SaveOptions | null
@@ -178,8 +185,39 @@ export interface NewRun {
   save?: SaveOptions
   /** Свои LoRA по порядку; сила от -2 до 2. Встраиваются после ноды `pipeline.lora.after`. */
   loras?: LoraUse[]
+  /** Правки литералов графа: только существующие литеральные входы существующих нод (проверяется по графу и типам ComfyUI). */
+  nodes?: NodeEdits
   budgetCredits?: number
 }
+
+/** Значение входа ноды, которое можно поменять: число, строка или переключатель. */
+export type NodeValue = string | number | boolean
+/** Правки литералов графа: номер ноды → вход → значение. */
+export type NodeEdits = Record<string, Record<string, NodeValue>>
+
+/** Смысловые группы входов графа (то, что влияет на результат); `other` — остальное, по кнопке «показать всё остальное». */
+export type NodeGroupId = 'models' | 'lora' | 'sampler' | 'size' | 'prompts' | 'video' | 'other'
+
+/** Один литеральный вход ноды графа. */
+export interface NodeInput {
+  nodeId: string
+  title: string // заголовок ноды (`_meta.title`)
+  classType: string
+  input: string
+  value: NodeValue // значение, записанное в графе
+  type: 'select' | 'int' | 'float' | 'text' | 'bool'
+  typed: boolean // тип и варианты взяты у ComfyUI (`/object_info`) или из его кэша; иначе угаданы по значению
+  options?: string[]
+  min?: number
+  max?: number
+  step?: number
+  kind?: ModelKind // для входов-файлов моделей: список — `GET /models`, с семейством
+  /** Вход уже задаёт параметр пайплайна с таким именем: менять там, а не здесь. */
+  curatedBy?: string
+}
+export interface NodeGroup { id: NodeGroupId; label: string; inputs: NodeInput[] }
+/** Ответ `GET /pipelines/:id/nodes`. */
+export interface PipelineNodes { groups: NodeGroup[]; typed: boolean }
 
 export interface LoraUse {
   name: string // путь от models/loras: `qwen/anime.safetensors`
@@ -189,10 +227,26 @@ export interface LoraUse {
 /** LoRA, которая лежит у ComfyUI. */
 export interface LoraFile {
   name: string // путь от models/loras
-  family: string // первая папка пути; файлы в корне — ''
+  family: string // ручной выбор, иначе из заголовка файла, иначе первая папка пути (в корне — '')
+  familySource: 'manual' | 'file' | 'folder' // откуда семейство: выбрано вручную / записано в файле / по папке
   bytes: number
   triggers: string[] // слова-триггеры из описания файла, если они там есть
   title: string | null // человеческое название из описания, если есть
+}
+
+/** Семейство моделей, которое объявил хотя бы один пайплайн (`lora.family`): выбор для LoRA. */
+export interface FamilyInfo {
+  id: string // qwen, krea2
+  label: string // «Qwen», «Krea 2»
+}
+
+/** Файл модели у ComfyUI. */
+export interface ModelFile {
+  name: string // путь от папки вида — ровно то, что ждёт нода-загрузчик: `krea2/krea2_pn_fp8.safetensors`
+  kind: ModelKind
+  family: string | null // ручной выбор, иначе первая папка пути, иначе неизвестно
+  familySource: 'manual' | 'folder' | null
+  bytes: number
 }
 
 /** Куда и под каким именем класть результаты. Всё необязательно: без этого файлы лягут в корень результатов. */
@@ -270,8 +324,18 @@ export interface Api {
   resultsFor(item: string): Promise<Array<{ run: Run; step: Step }>>
   /** Лента главного экрана: последние прогоны вместе с шагами (свежие сверху), идущие и в очереди — тоже. */
   recentRuns(limit?: number): Promise<RunDetail[]>
-  /** LoRA у ComfyUI; `family` — только из этой папки. */
+  /** LoRA у ComfyUI; `family` — только это семейство (с учётом ручного выбора); без него — все. */
   listLoras(family?: string): Promise<LoraFile[]>
+  /** Семейства из загруженных пайплайнов, с подписями. */
+  loraFamilies(): Promise<FamilyInfo[]>
+  /** Выбрать семейство LoRA вручную; `null` снимает выбор (дальше — запись в файле, потом папка). Отдаёт обновлённую LoRA. */
+  setLoraFamily(name: string, family: string | null): Promise<LoraFile>
+  /** Входы графа пайплайна, которые влияют на результат, по группам; `all` — ещё и остальные. */
+  getNodes(pipelineId: string, all?: boolean): Promise<PipelineNodes>
+  /** Файлы моделей у ComfyUI (только чтение); `family` — только это семейство. */
+  listModels(kind?: ModelKind, family?: string): Promise<ModelFile[]>
+  /** Выбрать семейство файла модели вручную; `null` снимает выбор. Отдаёт обновлённый файл. */
+  setModelFamily(kind: ModelKind, name: string, family: string | null): Promise<ModelFile>
   /** Добавить свою LoRA файлом (.safetensors) в папку семейства. */
   uploadLora(file: Blob, name: string, family: string): Promise<LoraFile>
   /** Скачать LoRA по ссылке (Hugging Face или Civitai) в папку семейства. Долгое: ответ сразу, файл появится позже. */

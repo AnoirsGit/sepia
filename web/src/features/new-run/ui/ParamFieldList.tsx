@@ -3,22 +3,28 @@ import type { Pipeline, PipelineParam } from '@contract'
 import { compareParam, editValue, presetKeys, type Draft } from '../model/request'
 import { MediaField } from './MediaField'
 import { LoraSection } from './LoraSection'
+import { ModelField } from './ModelField'
+import { NodesSection } from './NodesSection'
 import { CompareSelectField, FieldFrame, IntField, SeedField, SelectField, TextField } from './ParamFields'
 
 /**
  * Поля пайплайна по его описанию — общие для подробной формы и для «⚙ тонко» в полосе постановки.
  * `skip` убирает поля, которые экран показывает сам (например, загрузку файлов).
  */
-export function ParamFieldList({ pipeline, draft, setDraft, skip }: {
+export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
   pipeline: Pipeline; draft: Draft; setDraft: Dispatch<SetStateAction<Draft>>; skip?: (p: PipelineParam) => boolean
+  /** Перейти на другой пайплайн вместе с черновиком (LoRA другого семейства); без него кнопки «Открыть в …» нет. */
+  onSwitch?: (pipelineId: string, draft: Draft) => void
 }) {
   const set = (name: string, v: string | number) => setDraft((d) => editValue(pipeline, d, name, v))
   const fromStyle = presetKeys(pipeline, draft)
   const styleCompare = draft.vary?.param === 'preset' // при сравнении стилей эти поля у каждого стиля свои
-  return (
-    <>
-      {styleCompare && <p className="text-[12px] text-mute">При сравнении стилей эти поля у каждого стиля свои — серые поля менять нельзя.</p>}
-      {pipeline.params.filter((prm) => !skip?.(prm)).map((prm) => (
+  const visible = pipeline.params.filter((prm) => !skip?.(prm))
+  // Кодировщик и VAE — тонкая настройка: свёрнуты в «Дополнительно», основная модель остаётся на виду.
+  const isAdvanced = (prm: PipelineParam) => prm.type === 'model' && prm.kind !== undefined && prm.kind !== 'diffusion'
+  const main = visible.filter((prm) => !isAdvanced(prm))
+  const advanced = visible.filter(isAdvanced)
+  const field = (prm: PipelineParam) => (
         <FieldFrame key={prm.name} fromStyle={fromStyle.includes(prm.name)} locked={styleCompare && fromStyle.includes(prm.name)}>
           {(() => {
         const isEach = pipeline.each?.param === prm.name
@@ -43,6 +49,14 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip }: {
                 count={isEach ? draft.seedCount : undefined} onCount={(n) => setDraft((d) => ({ ...d, seedCount: n }))} max={pipeline.each?.max}
               />
             )
+          case 'model':
+            return (
+              <ModelField
+                key={prm.name} param={prm} value={String(draft.values[prm.name] ?? prm.default ?? '')} onChange={(v) => set(prm.name, v)}
+                vary={draft.vary?.param === prm.name ? draft.vary.values : null}
+                onVary={(vals) => setDraft((d) => ({ ...d, vary: vals ? { param: prm.name, values: vals as string[] } : null }))}
+              />
+            )
           case 'select':
             if (compareParam(pipeline)?.name === prm.name) {
               return (
@@ -57,9 +71,20 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip }: {
         }
           })()}
         </FieldFrame>
-      ))}
+  )
+  return (
+    <>
+      {styleCompare && <p className="text-[12px] text-mute">При сравнении стилей эти поля у каждого стиля свои — серые поля менять нельзя.</p>}
+      {main.map(field)}
+      {advanced.length > 0 && (
+        <details className="rounded border border-line bg-panel p-2">
+          <summary className="cursor-pointer font-medium">Дополнительно <span className="font-normal text-mute">· текстовый кодировщик, VAE</span></summary>
+          <div className="mt-3 flex flex-col gap-4">{advanced.map(field)}</div>
+        </details>
+      )}
 
-      <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} />
+      <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />
+      <NodesSection pipeline={pipeline} draft={draft} setDraft={setDraft} />
     </>
   )
 }

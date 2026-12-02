@@ -6,15 +6,16 @@ import { Button } from '@/shared/ui/Button'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { countWord, formatDuration } from '@/shared/lib/format'
 import { buildRequest, defaultValues, loadSave, missingFields, rememberSave, stepsFormula, type Draft } from '../model/request'
+import { countEdits } from '../model/nodes'
 import { useQuote } from '../model/useQuote'
 import { ParamFieldList } from './ParamFieldList'
 import { PresetPicker } from './PresetPicker'
 import { SaveBlock } from './SaveBlock'
 
 /** Форма строится из `params` описания пайплайна: новый пайплайн не требует нового кода. */
-export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
+export function NewRunForm({ pipeline, initial, onSwitch }: { pipeline: Pipeline; initial?: Draft; onSwitch?: (pipelineId: string, draft: Draft) => void }) {
   const nav = useNavigate()
-  const [draft, setDraft] = useState<Draft>(() => ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], save: loadSave(pipeline.id) }))
+  const [draft, setDraft] = useState<Draft>(() => initial ?? ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: loadSave(pipeline.id) }))
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -42,7 +43,7 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
     <form onSubmit={(e) => { e.preventDefault(); void submit() }} className="flex flex-col gap-4">
       {pipeline.presets?.length ? <PresetPicker pipeline={pipeline} draft={draft} onChange={setDraft} /> : null}
 
-      <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft} />
+      <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />
 
       <SaveBlock save={draft.save} compare={!!draft.vary} req={req} onChange={(save) => { rememberSave(pipeline.id, save); setDraft((d) => ({ ...d, save })) }} />
 
@@ -61,6 +62,8 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
         ) : (
           <p className="text-mute">Считаю оценку…</p>
         )}
+
+        {countEdits(draft.nodes) > 0 && <p className="mt-2 text-[13px] text-accent">изменено в нодах: {countEdits(draft.nodes)}</p>}
 
         {over && quote && (
           <p className="mt-3 rounded border border-st-cancelling/60 p-3 text-st-cancelling" role="status">

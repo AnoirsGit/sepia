@@ -7,6 +7,7 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { LoraFile, LoraUse } from '../../shared/types.ts'
 import type { Workflow } from './pipelines.ts'
+import type { FamilyStore } from './families.ts'
 import { BadSafetensors, MAX_HEADER, baseFamily, metaFromHeader, metaFromSidecar, readHeader } from './safetensors.ts'
 import type { LoraMeta } from './safetensors.ts'
 
@@ -38,18 +39,22 @@ async function metaOf(abs: string, sig: string): Promise<LoraMeta> {
 
 const folderOf = (name: string) => (name.includes('/') ? name.split('/')[0]! : '')
 
-async function fileInfo(root: string, abs: string): Promise<LoraFile> {
+async function fileInfo(root: string, abs: string, fam?: FamilyStore): Promise<LoraFile> {
   const s = await stat(abs)
   const name = relative(root, abs).split(sep).join('/')
   const { base, ...meta } = await metaOf(abs, `${s.size}:${s.mtimeMs}`)
-  return { name, family: base ?? folderOf(name), bytes: s.size, ...meta }
+  // Порядок: ручной выбор > заголовок файла > папка.
+  const manual = fam?.get('lora', name)
+  if (manual) return { name, family: manual, familySource: 'manual', bytes: s.size, ...meta }
+  if (base) return { name, family: base, familySource: 'file', bytes: s.size, ...meta }
+  return { name, family: folderOf(name), familySource: 'folder', bytes: s.size, ...meta }
 }
 
 /**
  * Семейство одной LoRA для проверки запроса, синхронно: undefined — файла нет. Заголовок читается только
  * если список его ещё не прочитал (кэш по размеру и времени), и только сам заголовок.
  */
-export function familyOfSync(root: string, name: string): string | undefined {
+export function familyOfSync(root: string, name: string, fam?: FamilyStore): string | undefined {
   const abs = join(root, ...name.split('/'))
   let s
   try {
@@ -58,6 +63,8 @@ export function familyOfSync(root: string, name: string): string | undefined {
     return undefined
   }
   if (!s.isFile()) return undefined
+  const manual = fam?.get('lora', name)
+  if (manual) return manual
   const hit = cache.get(abs)
   if (hit?.sig === `${s.size}:${s.mtimeMs}`) return hit.meta.base ?? folderOf(name)
   let base: string | null = null
@@ -80,7 +87,7 @@ export function familyOfSync(root: string, name: string): string | undefined {
   return base ?? folderOf(name)
 }
 
-export async function listLoras(root: string, family?: string): Promise<LoraFile[]> {
+export async function listLoras(root: string, family?: string, fam?: FamilyStore): Promise<LoraFile[]> {
   const out: LoraFile[] = []
   async function walk(dir: string) {
     let entries
@@ -93,7 +100,7 @@ export async function listLoras(root: string, family?: string): Promise<LoraFile
       if (e.name.startsWith('.')) continue // скрытое и недокачанное (.part)
       const abs = join(dir, e.name)
       if (e.isDirectory()) await walk(abs)
-      else if (e.isFile() && e.name.toLowerCase().endsWith(EXT)) out.push(await fileInfo(root, abs))
+      else if (e.isFile() && e.name.toLowerCase().endsWith(EXT)) out.push(await fileInfo(root, abs, fam))
     }
   }
   await walk(root)
@@ -128,7 +135,7 @@ function limiter(limit: number): Transform {
 }
 
 /** Проверить недокачанный файл как safetensors и положить на место; занятое имя получает -2, -3. */
-async function settle(root: string, family: string, part: string, fileName: string): Promise<LoraFile> {
+async function settle(root: string, family: string, part: string, fileName: string, fam?: FamilyStore): Promise<LoraFile> {
   try {
     await readHeader(part)
   } catch (e) {
@@ -141,13 +148,19 @@ async function settle(root: string, family: string, part: string, fileName: stri
   let final = fileName
   for (let n = 2; await exists(join(dir, final)); n++) final = `${base}-${n}${EXT}`
   await rename(part, join(dir, final)) // rename внутри одной папки: файл появляется в списке уже целым
-  return fileInfo(root, join(dir, final))
+  // Человек выбрал семейство явно: если заголовок файла говорит другое, побеждает выбор.
+  const info = await fileInfo(root, join(dir, final), fam)
+  if (fam && info.family !== family) {
+    fam.set('lora', info.name, family)
+    return fileInfo(root, join(dir, final), fam)
+  }
+  return info
 }
 
 const exists = (p: string) => stat(p).then(() => true, () => false)
 
 /** Загрузка файлом: поток → `.part` в папке семейства → проверка заголовка → на место. */
-export async function storeLora(root: string, family: string, rawName: string, source: Readable): Promise<LoraFile> {
+export async function storeLora(root: string, family: string, rawName: string, source: Readable, fam?: FamilyStore): Promise<LoraFile> {
   checkFamily(family)
   const fileName = loraFileName(rawName)
   await mkdir(join(root, family), { recursive: true })
@@ -159,7 +172,7 @@ export async function storeLora(root: string, family: string, rawName: string, s
     if (e instanceof BadLora) throw e
     throw new BadLora('Загрузка оборвалась.')
   }
-  return settle(root, family, part, fileName)
+  return settle(root, family, part, fileName, fam)
 }
 
 // ───── скачивание по ссылке ─────
@@ -204,6 +217,7 @@ export const waitDownloads = () => Promise.allSettled([...pending]).then(() => u
 
 export interface FetchOpts {
   fetchFn?: typeof fetch
+  families?: FamilyStore // ручной выбор семейства: скачанной LoRA он ставится, если заголовок говорит другое
   token?: string // CIVITAI_TOKEN: уходит только на civitai.com и никуда не пишется
   log?: (m: string) => void
 }
@@ -242,7 +256,7 @@ export async function startFetch(root: string, family: string, rawUrl: string, o
   const job = (async () => {
     try {
       await pipeline(body, limiter(MAX_LORA_BYTES), createWriteStream(part, { flags: 'wx' }))
-      const file = await settle(root, family, part, fileName)
+      const file = await settle(root, family, part, fileName, opts.families)
       log(`LoRA скачана: ${file.name}`)
     } catch (e) {
       await rm(part, { force: true })

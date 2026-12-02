@@ -64,6 +64,16 @@ export function createHttpApi(): Api {
     listRuns: () => call('/runs'),
     listLoras: (family) => call(`/loras${family ? `?family=${encodeURIComponent(family)}` : ''}`),
     // Загрузка идёт через XMLHttpRequest: у fetch нет хода отправки, а для файла в сотни мегабайт полоса нужна.
+    getNodes: (id, all) => call(`/pipelines/${encodeURIComponent(id)}/nodes${all ? '?all=1' : ''}`),
+    listModels: (kind, family) => {
+      const q = new URLSearchParams()
+      if (kind) q.set('kind', kind)
+      if (family) q.set('family', family)
+      return call(`/models${q.size ? `?${q}` : ''}`)
+    },
+    setModelFamily: (kind, name, family) => call('/models/family', json({ kind, name, family })),
+    loraFamilies: () => call('/loras/families'),
+    setLoraFamily: (name, family) => call('/loras/family', json({ name, family })),
     uploadLora: (file, name, family) => new Promise((resolve, reject) => {
       const x = new XMLHttpRequest()
       x.open('POST', `${BASE}/loras/upload?family=${encodeURIComponent(family)}&name=${encodeURIComponent(name)}`)

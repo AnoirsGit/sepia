@@ -19,7 +19,7 @@ export function accepts(p: Pipeline, kind: 'image' | 'video', count: number): bo
 }
 
 export function emptyDraft(p: Pipeline): Draft {
-  return { values: defaultValues(p), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], save: loadSave(p.id) }
+  return { values: defaultValues(p), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: loadSave(p.id) }
 }
 
 // ── Последние выбор по пайплайну: значения полей и стили. Папка и шаблон запоминает блок «Куда сохранить». ─────────

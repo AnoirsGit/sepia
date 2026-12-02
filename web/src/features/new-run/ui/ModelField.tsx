@@ -1,0 +1,57 @@
+import { useState } from 'react'
+import type { PipelineParam } from '@contract'
+import { errorText } from '@/shared/api'
+import { familyName, sourceText } from '../model/loras'
+import { modelFits, modelLabel, modelOptions } from '../model/models'
+import { useFamilies } from '../model/useLoras'
+import { useModelStore, useModels } from '../model/useModels'
+import { CompareSelectField, SelectField } from './ParamFields'
+
+/**
+ * Параметр-файл модели (`type: 'model'`): список — файлы на диске нужного вида, с размером и семейством; у выбранного
+ * можно сменить семейство (как у LoRA). Главный параметр с `compare` умеет «сравнить все модели».
+ * Файл без семейства подходит любому пайплайну, но об этом сказано под списком.
+ */
+export function ModelField({ param, value, onChange, vary, onVary }: {
+  param: PipelineParam; value: string; onChange: (v: string) => void
+  vary?: string[] | null; onVary?: (v: string[] | null) => void
+}) {
+  const files = useModels(param.kind)
+  const families = useFamilies()
+  const [err, setErr] = useState<string | null>(null)
+  const label = (id: string) => familyName(families, id)
+  const byName = new Map((files ?? []).map((f) => [f.name, f]))
+  const chosen = byName.get(value)
+  const options = modelOptions(param, files ?? [], value)
+  const enriched: PipelineParam = { ...param, options }
+  const optionLabel = (o: string) => { const f = byName.get(o); return f ? modelLabel(f, label) : `${o} · файла нет на диске` }
+
+  async function change(f: string) {
+    if (!chosen || !param.kind) return
+    setErr(null)
+    try { await useModelStore.getState().setFamily(param.kind, chosen.name, f === '' ? null : f) } catch (e) { setErr(errorText(e)) }
+  }
+
+  return (
+    <div>
+      {files === null ? <p className="text-mute">Загружаю список «{param.label}»…</p>
+        : onVary && param.compare
+          ? <CompareSelectField param={enriched} value={value} onChange={onChange} vary={vary ?? null} onVary={onVary} word="модели" optionLabel={optionLabel} />
+          : <SelectField param={enriched} value={value} onChange={onChange} optionLabel={optionLabel} />}
+      {chosen && (
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-mute">
+          <span>{chosen.family ? `${label(chosen.family)} · ${chosen.familySource === 'manual' ? sourceText('manual') : sourceText('folder')}` : 'семейство не указано — подойдёт любому, но лучше выбрать'}</span>
+          <label className="ml-auto flex items-center gap-1">
+            семейство
+            <select value={chosen.familySource === 'manual' ? chosen.family ?? '' : ''} onChange={(e) => void change(e.target.value)} aria-label={`Семейство: ${chosen.name}`} className="min-h-9 rounded border border-line bg-bg px-2 text-ink">
+              <option value="">{chosen.familySource === 'manual' ? 'как в папке' : chosen.family ? `${label(chosen.family)} (по папке)` : 'не указано'}</option>
+              {families.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
+      {chosen && !modelFits(param, chosen) && <p role="alert" className="mt-1 text-[12px] text-st-fail">Это файл семейства «{label(chosen.family!)}», а пайплайну нужно «{label(param.family!)}».</p>}
+      {err && <p role="alert" className="mt-1 text-[12px] text-st-fail">{err}</p>}
+    </div>
+  )
+}
