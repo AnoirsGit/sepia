@@ -1,4 +1,6 @@
 import type { NewRun, Pipeline, PipelineParam, Run, Upload } from '@contract'
+import { familyOfName } from '@/shared/lib/family'
+import { familyFits, valueFits } from '@/features/new-run/model/models'
 import { buildRequest, defaultValues, loadSave, selectPreset, setPresetVary, type Draft } from '@/features/new-run/model/request'
 
 /** Главные кнопки полосы: известные пайплайны получают человеческое слово; остальные уходят в «Ещё». */
@@ -32,7 +34,13 @@ export function loadLast(p: Pipeline): Draft {
   try {
     const v = JSON.parse(localStorage.getItem(lastKey(p.id)) ?? 'null') as Last | null
     if (v && typeof v === 'object') {
-      d = { ...d, values: { ...d.values, ...(v.values ?? {}) }, loras: Array.isArray(v.loras) ? v.loras : [] }
+      // Запомненное могло устареть: файл модели или LoRA другого семейства (так в форму Qwen попал файл Krea 2) — отбрасываем.
+      const kept = Object.fromEntries(Object.entries(v.values ?? {}).filter(([k, x]) => {
+        const prm = p.params.find((q) => q.name === k)
+        return !prm || valueFits(prm, x)
+      }))
+      const loras = (Array.isArray(v.loras) ? v.loras : []).filter((l) => !p.lora || familyFits({ family: p.lora.family }, familyOfName(l.name)))
+      d = { ...d, values: { ...d.values, ...kept }, loras }
       const ids = (v.styles ?? []).filter((id) => p.presets?.some((x) => x.id === id))
       d = ids.length > 1 ? setPresetVary(d, ids) : ids.length === 1 ? selectPreset(p, d, ids[0]!) : d
     }

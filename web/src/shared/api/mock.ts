@@ -1,6 +1,7 @@
 // Подделка всего `Api` в памяти. Нужна, пока настоящего движка нет: экраны живут на ней, а по мере шагов
 // курса методы переключаются на сервер в stages.ts. Она не просто отдаёт картинки: прогоны идут по шагам,
 // воркер «умирает», ответ «теряется» и сверяется — чтобы экраны видели всё, чему учит курс.
+import { familyFromName } from '@/shared/lib/family'
 import { unzipSync } from 'fflate'
 import type {
   Api, ComfyBatch, ComfyJob, ComfyQueue, Executor, ExecutorState, GpuStatus, LoraFile, LoraUse, Media, ModelFile, ModelKind, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
@@ -180,19 +181,24 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     { name: 'qwen/anything2real_2601_A_final_patched.safetensors', family: 'qwen', bytes: 295_000_000, triggers: [], title: 'Anything2Real', familySource: 'file' },
     { name: 'qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors', family: 'qwen', bytes: 590_000_000, triggers: ['anime style'], title: 'Anime 2511', familySource: 'folder' },
     { name: 'qwen/watercolor-soft.safetensors', family: 'qwen', bytes: 172_000_000, triggers: ['watercolor', 'soft edges'], title: null, familySource: 'folder' },
+    { name: 'krea2/krea2_softwatercolor.safetensors', family: 'krea2', bytes: 168_000_000, triggers: [], title: 'Soft watercolor', familySource: 'folder' },
+    { name: 'krea2/krea2_retroanime.safetensors', family: 'krea2', bytes: 168_000_000, triggers: ['retro anime'], title: 'Retro anime', familySource: 'folder' },
+    { name: 'krea2/krea2_darkbrush.safetensors', family: 'krea2', bytes: 168_000_000, triggers: [], title: 'Dark brush', familySource: 'folder' },
+    { name: 'krea2/krea2_neondrip.safetensors', family: 'krea2', bytes: 168_000_000, triggers: [], title: 'Neon drip', familySource: 'folder' },
+    { name: 'krea2/anime-lineart-v2.safetensors', family: 'krea2', bytes: 212_000_000, triggers: ['anime lineart', 'cel shading'], title: 'Anime lineart v2', familySource: 'file' },
     { name: 'krea2/film-grain.safetensors', family: 'krea2', bytes: 98_000_000, triggers: ['film grain'], title: 'Film grain', familySource: 'folder' },
     { name: 'krea2/portrait-light.safetensors', family: 'krea2', bytes: 140_000_000, triggers: ['studio light', 'rim light'], title: 'Portrait light', familySource: 'folder' },
   ]
   // Модели у «ComfyUI»: как на диске владельца — часть в корне папки (семейство неизвестно), часть в папках.
   const models: ModelFile[] = [
-    { name: 'krea2_turbo_int8_convrot.safetensors', kind: 'diffusion', family: null, familySource: null, bytes: 11_400_000_000 },
+    { name: 'krea2_turbo_int8_convrot.safetensors', kind: 'diffusion', family: 'krea2', familySource: 'name', bytes: 11_400_000_000 },
     { name: 'krea2/krea2_pn_fp8.safetensors', kind: 'diffusion', family: 'krea2', familySource: 'folder', bytes: 11_900_000_000 },
-    { name: 'qwen-image-edit-2511-Q5_K_M.gguf', kind: 'diffusion', family: null, familySource: null, bytes: 14_600_000_000 },
+    { name: 'qwen-image-edit-2511-Q5_K_M.gguf', kind: 'diffusion', family: 'qwen', familySource: 'name', bytes: 14_600_000_000 },
     { name: 'WanVideo/Wan2.2-Enhanced-SVI-Camera.gguf', kind: 'diffusion', family: 'WanVideo', familySource: 'folder', bytes: 10_800_000_000 },
-    { name: 'qwen3vl_4b_fp8_scaled.safetensors', kind: 'text_encoder', family: null, familySource: null, bytes: 4_900_000_000 },
-    { name: 'qwen_2.5_vl_7b_fp8_scaled.safetensors', kind: 'text_encoder', family: null, familySource: null, bytes: 9_400_000_000 },
-    { name: 'qwen_image_vae.safetensors', kind: 'vae', family: null, familySource: null, bytes: 254_000_000 },
-    { name: 'wan_2.1_vae.safetensors', kind: 'vae', family: null, familySource: null, bytes: 254_000_000 },
+    { name: 'qwen3vl_4b_fp8_scaled.safetensors', kind: 'text_encoder', family: 'qwen', familySource: 'name', bytes: 4_900_000_000 },
+    { name: 'qwen_2.5_vl_7b_fp8_scaled.safetensors', kind: 'text_encoder', family: 'qwen', familySource: 'name', bytes: 9_400_000_000 },
+    { name: 'qwen_image_vae.safetensors', kind: 'vae', family: 'qwen', familySource: 'name', bytes: 254_000_000 },
+    { name: 'wan_2.1_vae.safetensors', kind: 'vae', family: 'wan', familySource: 'name', bytes: 254_000_000 },
   ]
   const fsm = createMockFs(now)
   const hidden = new Set<string>() // убранные из ленты прогоны: файлы остаются, из списков пропадают
@@ -251,6 +257,23 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       if (!(l.strength >= -2 && l.strength <= 2)) throw new ApiFail({ error: 'bad_params', message: 'Сила LoRA должна быть от −2 до 2.' })
     }
     return list
+  }
+
+  /** Параметры `model` и `lora`: как на сервере — файл есть, семейство и формат подходят (иначе ComfyUI упал бы на карте). */
+  function checkFiles(req: NewRun, p: Pipeline) {
+    for (const prm of p.params) {
+      const v = req.params[prm.name]
+      if (typeof v !== 'string' || !v) continue
+      if (prm.type === 'lora') {
+        const f = loras.find((x) => x.name === v)
+        if (!f || (prm.family && f.family !== prm.family)) throw new ApiFail({ error: 'bad_params', message: `«${prm.name}»: LoRA «${v}» ${f ? `— семейство «${f.family}», а нужно «${prm.family}»` : 'не найдена'}.` })
+      } else if (prm.type === 'model') {
+        const f = models.find((x) => x.kind === prm.kind && x.name === v)
+        if (!f) throw new ApiFail({ error: 'bad_params', message: `«${prm.name}»: файла «${v}» нет среди моделей вида «${prm.kind}».` })
+        if (prm.family && f.family && f.family !== prm.family) throw new ApiFail({ error: 'bad_params', message: `«${prm.name}»: «${v}» — семейство «${f.family}», а нужно «${prm.family}».` })
+        if (prm.kind === 'diffusion' && String(prm.default ?? '').toLowerCase().endsWith('.gguf') !== v.toLowerCase().endsWith('.gguf')) throw new ApiFail({ error: 'bad_params', message: `«${prm.name}»: загрузчик пайплайна не откроет файл «${v}» (другой формат).` })
+      }
+    }
   }
 
   /** Правки нод: как на сервере — только существующие входы существующих нод, и не те, что уже задал параметр. */
@@ -332,6 +355,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       throw new ApiFail({ error: 'bad_params', message: `Нет стиля «${req.params.preset}» у пайплайна «${p.title}».` })
     }
     checkLoras(req, p)
+    checkFiles(req, p)
     checkNodes(req, p)
     checkSaveRoot(req)
     const steps = items.length * (varyOf(req, p)?.values.length ?? 1)
@@ -793,7 +817,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       if (!m) throw new ApiFail({ error: 'not_found', message: `Нет модели «${name}» вида «${kind}».` })
       if (family !== null && !pipelines.some((p) => p.lora?.family === family || p.params.some((q) => q.family === family))) throw new ApiFail({ error: 'bad_params', message: `Семейство «${family}» не объявлено ни одним пайплайном.` })
       const folder = name.includes('/') ? name.split('/')[0]! : null
-      if (family === null) { m.family = folder; m.familySource = folder ? 'folder' : null } else { m.family = family; m.familySource = 'manual' }
+      const byName = folder ? null : familyFromName(name)
+      if (family === null) { m.family = folder ?? byName; m.familySource = folder ? 'folder' : byName ? 'name' : null } else { m.family = family; m.familySource = 'manual' }
       return { ...m }
     },
 

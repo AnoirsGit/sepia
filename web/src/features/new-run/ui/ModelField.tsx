@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { PipelineParam } from '@contract'
 import { errorText } from '@/shared/api'
 import { familyName, sourceText } from '../model/loras'
-import { modelFits, modelLabel, modelOptions } from '../model/models'
+import { modelChoices, modelFits, modelLabel } from '../model/models'
 import { useFamilies } from '../model/useLoras'
 import { useModelStore, useModels } from '../model/useModels'
 import { CompareSelectField, SelectField } from './ParamFields'
@@ -19,10 +19,12 @@ export function ModelField({ param, value, onChange, vary, onVary }: {
   const files = useModels(param.kind)
   const families = useFamilies()
   const [err, setErr] = useState<string | null>(null)
+  const [showAll, setShowAll] = useState(false)
   const label = (id: string) => familyName(families, id)
   const byName = new Map((files ?? []).map((f) => [f.name, f]))
   const chosen = byName.get(value)
-  const options = modelOptions(param, files ?? [], value)
+  const { options, blocked } = modelChoices(param, files ?? [], value, showAll)
+  const hiddenCount = param.family ? modelChoices(param, files ?? [], value, true).options.length - modelChoices(param, files ?? [], value, false).options.length : 0
   const enriched: PipelineParam = { ...param, options }
   const optionLabel = (o: string) => { const f = byName.get(o); return f ? modelLabel(f, label) : `${o} · файла нет на диске` }
 
@@ -36,8 +38,14 @@ export function ModelField({ param, value, onChange, vary, onVary }: {
     <div>
       {files === null ? <p className="text-mute">Загружаю список «{param.label}»…</p>
         : onVary && param.compare
-          ? <CompareSelectField param={enriched} value={value} onChange={onChange} vary={vary ?? null} onVary={onVary} word="модели" optionLabel={optionLabel} />
-          : <SelectField param={enriched} value={value} onChange={onChange} optionLabel={optionLabel} />}
+          ? <CompareSelectField param={enriched} value={value} onChange={onChange} vary={vary ?? null} onVary={onVary} word="модели" optionLabel={optionLabel} blocked={blocked} />
+          : <SelectField param={enriched} value={value} onChange={onChange} optionLabel={optionLabel} blocked={blocked} />}
+      {(hiddenCount > 0 || showAll) && (
+        <label className="mt-1 flex min-h-9 cursor-pointer items-center gap-2 text-[12px] text-mute">
+          <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="size-4 accent-[var(--accent)]" />
+          показать все файлы{hiddenCount > 0 && !showAll ? ` (ещё ${hiddenCount} — другого семейства или формата)` : ''}
+        </label>
+      )}
       {chosen && (
         <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-mute">
           <span>{chosen.family ? `${label(chosen.family)} · ${chosen.familySource === 'manual' ? sourceText('manual') : sourceText('folder')}` : 'семейство не указано — подойдёт любому, но лучше выбрать'}</span>
@@ -50,7 +58,7 @@ export function ModelField({ param, value, onChange, vary, onVary }: {
           </label>
         </div>
       )}
-      {chosen && !modelFits(param, chosen) && <p role="alert" className="mt-1 text-[12px] text-st-fail">Это файл семейства «{label(chosen.family!)}», а пайплайну нужно «{label(param.family!)}».</p>}
+      {chosen && !modelFits(param, chosen) && <p role="alert" className="mt-1 text-[12px] text-st-fail">{modelFits({ ...param, kind: undefined }, chosen) ? `Загрузчик этого пайплайна не откроет «${chosen.name}»: нужен другой формат файла.` : `Это файл семейства «${label(chosen.family!)}», а пайплайну нужно «${label(param.family!)}».`}</p>}
       {err && <p role="alert" className="mt-1 text-[12px] text-st-fail">{err}</p>}
     </div>
   )

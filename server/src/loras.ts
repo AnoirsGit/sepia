@@ -7,9 +7,10 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { LoraFile, LoraUse } from '../../shared/types.ts'
 import type { Workflow } from './pipelines.ts'
-import type { FamilyStore } from './families.ts'
+import { familyFromName, type FamilyStore } from './families.ts'
 import { BadSafetensors, MAX_HEADER, baseFamily, metaFromHeader, metaFromSidecar, readHeader } from './safetensors.ts'
 import type { LoraMeta } from './safetensors.ts'
+import type { PipelineParam } from '../../shared/types.ts'
 
 export const MAX_LORA_BYTES = 2 * 1024 * 1024 * 1024
 export const MAX_LORAS = 6
@@ -38,16 +39,22 @@ async function metaOf(abs: string, sig: string): Promise<LoraMeta> {
 }
 
 const folderOf = (name: string) => (name.includes('/') ? name.split('/')[0]! : '')
+/** Семейство без заголовка: папка, а в корне — догадка по имени файла ('' — ничего не говорит). */
+const lastFamily = (name: string) => folderOf(name) || familyFromName(name) || ''
 
 async function fileInfo(root: string, abs: string, fam?: FamilyStore): Promise<LoraFile> {
   const s = await stat(abs)
   const name = relative(root, abs).split(sep).join('/')
   const { base, ...meta } = await metaOf(abs, `${s.size}:${s.mtimeMs}`)
-  // Порядок: ручной выбор > заголовок файла > папка.
+  // Порядок: ручной выбор > заголовок файла > папка > имя файла.
   const manual = fam?.get('lora', name)
   if (manual) return { name, family: manual, familySource: 'manual', bytes: s.size, ...meta }
   if (base) return { name, family: base, familySource: 'file', bytes: s.size, ...meta }
-  return { name, family: folderOf(name), familySource: 'folder', bytes: s.size, ...meta }
+  const folder = folderOf(name)
+  if (folder) return { name, family: folder, familySource: 'folder', bytes: s.size, ...meta }
+  // В корне папки LoRA ничего не говорит о семействе — последняя догадка по имени файла.
+  const byName = familyFromName(name)
+  return byName ? { name, family: byName, familySource: 'name', bytes: s.size, ...meta } : { name, family: '', familySource: 'folder', bytes: s.size, ...meta }
 }
 
 /**
@@ -66,7 +73,7 @@ export function familyOfSync(root: string, name: string, fam?: FamilyStore): str
   const manual = fam?.get('lora', name)
   if (manual) return manual
   const hit = cache.get(abs)
-  if (hit?.sig === `${s.size}:${s.mtimeMs}`) return hit.meta.base ?? folderOf(name)
+  if (hit?.sig === `${s.size}:${s.mtimeMs}`) return hit.meta.base ?? lastFamily(name)
   let base: string | null = null
   try {
     const fd = openSync(abs, 'r')
@@ -84,7 +91,7 @@ export function familyOfSync(root: string, name: string, fam?: FamilyStore): str
       closeSync(fd)
     }
   } catch { /* битый заголовок — решает папка */ }
-  return base ?? folderOf(name)
+  return base ?? lastFamily(name)
 }
 
 const STALE_PART_MS = 24 * 3600_000
@@ -356,4 +363,17 @@ export function insertLoras(wf: Workflow, afterTitle: string, loras: LoraUse[]):
     prev = id
   })
   for (const [id, input] of consumers) wf[id]!.inputs[input] = [prev, 0]
+}
+
+/**
+ * Проверка значения параметра `lora` для запроса: файл есть на диске, и его семейство — то, что нужно параметру
+ * (`spec.family`). LoRA без известного семейства не подходит: в отличие от моделей, её слой встраивается в граф
+ * и чужая по базе даёт мусор, а не ошибку.
+ */
+export function checkLoraValue(root: string, fam: FamilyStore | undefined, spec: PipelineParam, value: string, label: string): string | null {
+  if (value.includes('..') || value.includes('\\') || value.startsWith('/') || !value.toLowerCase().endsWith(EXT)) return `${label}: нужен путь вида ${spec.family ?? 'семейство'}/имя${EXT}`
+  const family = familyOfSync(root, value, fam)
+  if (family === undefined) return `${label}: LoRA «${value}» не найдена`
+  if (spec.family && family !== spec.family) return `${label}: LoRA «${value}» — семейство «${family || 'не указано'}», а нужно «${spec.family}»`
+  return null
 }

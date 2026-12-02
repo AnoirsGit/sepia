@@ -2,7 +2,8 @@
 import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ModelFile, ModelKind, PipelineParam } from '../../shared/types.ts'
-import type { FamilyStore } from './families.ts'
+import { familyFromName, type FamilyStore } from './families.ts'
+import type { ObjectInfo } from './objectinfo.ts'
 
 export const MODEL_KINDS: readonly ModelKind[] = ['diffusion', 'text_encoder', 'vae']
 
@@ -46,7 +47,7 @@ function walk(dir: string, rel: string, depth: number, out: Array<{ name: string
 }
 
 /**
- * Файлы моделей вида `kind`. Семейство: ручной выбор > первая папка пути > неизвестно (null).
+ * Файлы моделей вида `kind`. Семейство: ручной выбор > первая папка пути > догадка по имени файла > неизвестно (null).
  * Заголовки не читаем: файлы большие, а семейство моделей по ним не надёжнее папки.
  */
 export function listModels(root: string, kind?: ModelKind, fam?: FamilyStore, family?: string): ModelFile[] {
@@ -61,9 +62,12 @@ export function listModels(root: string, kind?: ModelKind, fam?: FamilyStore, fa
         seen.add(f.name)
         const manual = fam?.get('model', `${k}:${f.name}`)
         const folder = f.name.includes('/') ? f.name.split('/')[0]! : null
+        const byName = folder ? null : familyFromName(f.name)
         const fm: ModelFile = manual
           ? { name: f.name, kind: k, family: manual, familySource: 'manual', bytes: f.bytes }
-          : { name: f.name, kind: k, family: folder, familySource: folder ? 'folder' : null, bytes: f.bytes }
+          : folder
+            ? { name: f.name, kind: k, family: folder, familySource: 'folder', bytes: f.bytes }
+            : { name: f.name, kind: k, family: byName, familySource: byName ? 'name' : null, bytes: f.bytes }
         if (family === undefined || fm.family === family) out.push(fm)
       }
     }
@@ -80,5 +84,30 @@ export function checkModelValue(root: string, fam: FamilyStore | undefined, spec
   const file = listModels(root, spec.kind, fam).find((f) => f.name === value)
   if (!file) return `${label}: файла «${value}» нет среди моделей вида «${spec.kind}»`
   if (spec.family && file.family && file.family !== spec.family) return `${label}: «${value}» — семейство «${file.family}», а нужно «${spec.family}»`
+  return null
+}
+
+/** Расширения, которые загрузчик ноды принимает, когда ComfyUI не отдал список файлов (нет связи и кэша). null — правила нет. */
+function loaderExts(classType: string): string[] | null {
+  if (/gguf/i.test(classType)) return ['.gguf']
+  if (classType === 'UNETLoader') return ['.safetensors', '.sft', '.pt']
+  return null
+}
+
+/**
+ * Сможет ли ноде-загрузчику загрузить этот файл. Есть список вариантов входа в кэше object_info — значение должно
+ * в нём быть (так ComfyUI и ответит на запуск); нет — запасное правило по расширению: UnetLoaderGGUF и прочие
+ * «GGUF» берут только .gguf, UNETLoader — .safetensors/.sft/.pt. Иначе прогон упал бы в ComfyUI уже на карте.
+ */
+export function checkLoaderFits(info: ObjectInfo | undefined, classType: string | undefined, input: string, value: string, label: string): string | null {
+  if (!classType) return null
+  const spec = info?.lookup(classType, input)
+  if (spec?.type === 'select' && spec.options?.length) {
+    return spec.options.includes(value) ? null : `${label}: загрузчик «${classType}» не видит файл «${value}» (его нет в списке ComfyUI для этого входа)`
+  }
+  const exts = loaderExts(classType)
+  if (exts && !exts.some((x) => value.toLowerCase().endsWith(x))) {
+    return `${label}: загрузчик «${classType}» берёт только файлы ${exts.join(', ')}, а «${value}» — не такой`
+  }
   return null
 }

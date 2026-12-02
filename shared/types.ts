@@ -19,7 +19,7 @@ export type StepStatus = 'pending' | 'submitting' | 'submitted' | 'succeeded' | 
 export type StepKind = 'plan' | 'quote' | 'approve' | 'generate' | 'assemble'
 
 /** Вид параметра пайплайна: от него зависит поле в форме и проверка. */
-export type ParamType = 'text' | 'image' | 'video' | 'int' | 'seed' | 'select' | 'model'
+export type ParamType = 'text' | 'image' | 'video' | 'int' | 'seed' | 'select' | 'model' | 'lora'
 
 /** Вид файла модели: диффузионная (unet), текстовый кодировщик, VAE. */
 export type ModelKind = 'diffusion' | 'text_encoder' | 'vae'
@@ -38,6 +38,7 @@ export interface PipelineParam {
   options?: string[] // для select
   /** Для `model`: какой вид файла и (необязательно) какого семейства. Список — файлы на диске (`GET /models`), не `options`. */
   kind?: ModelKind
+  /** Для `model` и `lora`: семейство. У `lora` список — LoRA этого семейства с диска (`GET /loras?family=`), не `options`. */
   family?: string
   /** Параметр, который предлагается менять для сравнения: «тот же файл на четырёх моделях апскейла». */
   compare?: boolean
@@ -280,7 +281,7 @@ export interface LoraUse {
 export interface LoraFile {
   name: string // путь от models/loras
   family: string // ручной выбор, иначе из заголовка файла, иначе первая папка пути (в корне — '')
-  familySource: 'manual' | 'file' | 'folder' // откуда семейство: выбрано вручную / записано в файле / по папке
+  familySource: 'manual' | 'file' | 'folder' | 'name' // откуда семейство: выбрано вручную / записано в файле / по папке / по имени файла (последняя догадка)
   bytes: number
   triggers: string[] // слова-триггеры из описания файла, если они там есть
   title: string | null // человеческое название из описания, если есть
@@ -297,7 +298,7 @@ export interface ModelFile {
   name: string // путь от папки вида — ровно то, что ждёт нода-загрузчик: `krea2/krea2_pn_fp8.safetensors`
   kind: ModelKind
   family: string | null // ручной выбор, иначе первая папка пути, иначе неизвестно
-  familySource: 'manual' | 'folder' | null
+  familySource: 'manual' | 'folder' | 'name' | null // 'name' — догадка по имени файла: в корне папки (qwen-…gguf, krea2_….safetensors)
   bytes: number
 }
 

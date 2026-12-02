@@ -1,5 +1,6 @@
-import type { LoraFile, LoraUse, Pipeline } from '@contract'
+import type { LoraFile, LoraUse, Pipeline, PipelineParam } from '@contract'
 import { defaultValues, type Draft } from './request'
+import { valueFits } from './models'
 
 export const MAX_LORAS = 6
 export const STRENGTH_MIN = -2
@@ -57,14 +58,20 @@ export const pipelinesForFamily = (pipelines: Pipeline[], family: string): Pipel
  * LoRA: выбранная и те из прежних, что подходят и новому семейству (`familyOf` — их семейство по списку).
  */
 /** Общие поля двух пайплайнов: то же имя и тип; select — только если такое значение есть в вариантах нового. Файлы идут вместе. */
-export function carryFields(from: Pipeline, to: Pipeline, d: Draft): Pick<Draft, 'values' | 'uploads'> {
+/**
+ * Значения `model` и `lora` не переезжают, если не подходят параметру нового пайплайна: другое семейство (файл Krea 2 в
+ * форме Qwen) или не тот формат (.safetensors у загрузчика GGUF) — иначе прогон упал бы в ComfyUI. Тогда остаётся значение
+ * по умолчанию. `familyOf` — семейство файла по спискам с диска; без него — догадка по папке и имени.
+ */
+export function carryFields(from: Pipeline, to: Pipeline, d: Draft, familyOf?: (param: PipelineParam, value: string) => string | null | undefined): Pick<Draft, 'values' | 'uploads'> {
   const values: Draft['values'] = {}
   const uploads: Draft['uploads'] = {}
   for (const prm of to.params) {
     const old = from.params.find((x) => x.name === prm.name && x.type === prm.type)
     if (!old) continue
     const v = d.values[prm.name]
-    if (v !== undefined && !(prm.type === 'select' && !prm.options?.includes(String(v)))) values[prm.name] = v
+    const fits = prm.type === 'model' || prm.type === 'lora' ? valueFits(prm, v, familyOf && ((x) => familyOf(prm, x))) : true
+    if (v !== undefined && fits && !(prm.type === 'select' && !prm.options?.includes(String(v)))) values[prm.name] = v
     if (d.uploads[prm.name]) uploads[prm.name] = d.uploads[prm.name]!
   }
   return { values: { ...defaultValues(to), ...values }, uploads }

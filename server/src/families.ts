@@ -39,3 +39,19 @@ export function openFamilyStore(file: string): FamilyStore {
     },
   }
 }
+
+/**
+ * Семейство по имени файла — последняя догадка, когда нет ни ручного выбора, ни заголовка, ни папки.
+ * Файлы в корне models/diffusion_models (`qwen-image-edit-2511-Q5.gguf`, `krea2_turbo_int8_convrot.safetensors`)
+ * иначе числились «не указано» и подходили любому пайплайну — в форму Qwen попадала модель Krea 2 (docs/notes.md).
+ * Смотрим только последнюю часть пути, без регистра. null — имя ничего не говорит.
+ */
+export function familyFromName(name: string): string | null {
+  const base = (name.split('/').pop() ?? name).toLowerCase()
+  if (base.includes('qwen')) return 'qwen'
+  if (base.includes('krea')) return 'krea2'
+  if (/(^|[^a-z])wan([^a-z]|$)/.test(base)) return 'wan' // wan2, wan22, _wan, wan_ — но не «swan» и не «wander»
+  if (base.includes('flux')) return 'flux'
+  if (base.includes('ltx')) return 'ltx'
+  return null
+}
