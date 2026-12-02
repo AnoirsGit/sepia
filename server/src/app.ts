@@ -1,5 +1,5 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
-import { createRun, getRun, listRuns, resultsFor } from './runs.ts'
+import { createRun, getRun, listRuns, recentRuns, resultsFor } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -7,7 +7,7 @@ import { join, resolve, sep } from 'node:path'
 import Fastify from 'fastify'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
-import type { ApiError, NewRun, OutputPlan } from '../../shared/types.ts'
+import type { ApiError, NewRun, OutputPlan, Run } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog } from './pipelines.ts'
 import { sendFile } from './files.ts'
@@ -199,25 +199,47 @@ export function buildApp(deps: Deps): FastifyInstance {
     // Прогоны (шаг 1). Без базы их негде хранить — 503, а не падение.
     const needDb = (reply: FastifyReply) => (pool ? null : fail(reply, 503, 'not_ready', 'База не подключена.'))
 
+    /** Имена загрузок («cafe.png» вместо uuid) — во все прогоны, которые отдаёт API. */
+    async function withNames<T extends Run>(runs: T[]): Promise<T[]> {
+      for (const run of runs) {
+        for (const it of run.items) if (typeof it === 'string') run.itemNames[it] = (await readOriginal(config.dataDir, it)) ?? it
+      }
+      return runs
+    }
+
     r.post<{ Body: NewRun }>('/runs', async (req, reply) => {
       const found = checkRun(req.body, reply)
       if (!found) return reply
       if (needDb(reply)) return reply
-      return reply.code(201).send(await createRun(pool!, found.pipeline, req.body, config.defaultBudget))
+      return reply.code(201).send((await withNames([await createRun(pool!, found.pipeline, req.body, config.defaultBudget)]))[0])
     })
 
-    r.get('/runs', async (_req, reply) => needDb(reply) ?? listRuns(pool!))
+    r.get('/runs', async (_req, reply) => (needDb(reply) ? reply : withNames(await listRuns(pool!))))
+
+    // Раньше `/runs/:id`: иначе «recent» приняли бы за номер прогона.
+    r.get<{ Querystring: { limit?: string } }>('/runs/recent', async (req, reply) => {
+      if (needDb(reply)) return reply
+      const n = req.query.limit === undefined ? 20 : Number(req.query.limit)
+      if (!Number.isInteger(n) || n < 1) return fail(reply, 400, 'bad_params', 'limit — целое число от 1 до 100.')
+      const list = await recentRuns(pool!, Math.min(n, 100))
+      await withNames(list.map((d) => d.run))
+      return list
+    })
 
     r.get<{ Querystring: { item?: string } }>('/results', async (req, reply) => {
       if (needDb(reply)) return reply
       if (!req.query.item) return fail(reply, 400, 'bad_params', 'Нужен ?item=<имя загруженного файла>.')
-      return resultsFor(pool!, req.query.item)
+      const found = await resultsFor(pool!, req.query.item)
+      await withNames(found.map((x) => x.run))
+      return found
     })
 
     r.get<{ Params: { id: string } }>('/runs/:id', async (req, reply) => {
       if (needDb(reply)) return reply
       const detail = await getRun(pool!, req.params.id)
-      return detail ?? fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
+      if (!detail) return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
+      await withNames([detail.run])
+      return detail
     })
 
     r.post<{ Body: NewRun }>('/quote', async (req, reply) => {
