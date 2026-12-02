@@ -1,10 +1,10 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
 import { classesOf, listNodeInputs, validateNodes } from './nodes.ts'
 import { openObjectInfo, type ObjectInfo } from './objectinfo.ts'
-import { checkModelValue, listModels, MODEL_KINDS } from './models.ts'
+import { checkLoaderFits, checkModelValue, listModels, MODEL_KINDS } from './models.ts'
 import type { ModelKind } from '../../shared/types.ts'
 import { familyLabel, openFamilyStore, type FamilyStore } from './families.ts'
-import { familyOfSync, listLoras, startFetch, storeLora, BadLora } from './loras.ts'
+import { checkLoraValue, familyOfSync, listLoras, startFetch, storeLora, BadLora } from './loras.ts'
 import { planZip, zipStream } from './zip.ts'
 import { expandFsItems, fsBase, FsItemError, isFsItem, parseFsItem, stampParams, type FsMeta } from './fsitems.ts'
 import { listDir, makeDir, thumbFor, THUMB_SIZES } from './browse.ts'
@@ -18,7 +18,7 @@ import { join, relative } from 'node:path'
 import Fastify from 'fastify'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
-import type { ApiError, NewRun, OutputPlan, Run } from '../../shared/types.ts'
+import type { ApiError, NewRun, OutputPlan, PipelineParam, Run } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog } from './pipelines.ts'
 import { sendFile } from './files.ts'
@@ -160,7 +160,14 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (body.vary !== undefined && (typeof body.vary !== 'object' || body.vary === null || typeof body.vary.param !== 'string' || !Array.isArray(body.vary.values))) {
       return bad('vary должен быть вида { param, values: [...] }.')
     }
-    const errors = validateParams(found.pipeline, body, { roots: config.roots, loraFamily: (n) => familyOfSync(config.loraRoot, n, families), models: (spec, v, label) => checkModelValue(config.modelsRoot, families, spec, v, label) })
+    // Файл модели: есть на диске, семейство подходит, и загрузчик ноды его возьмёт (список ComfyUI или расширение).
+    const classOf = (spec: PipelineParam) => Object.values(found.workflow).find((n) => n._meta?.title === spec.node)?.class_type
+    const errors = validateParams(found.pipeline, body, {
+      roots: config.roots,
+      loraFamily: (n) => familyOfSync(config.loraRoot, n, families),
+      models: (spec, v, label) => checkModelValue(config.modelsRoot, families, spec, v, label) ?? checkLoaderFits(info, classOf(spec), spec.input, v, label),
+      loras: (spec, v, label) => checkLoraValue(config.loraRoot, families, spec, v, label),
+    })
     errors.push(...validateNodes(found, body.nodes, info))
     return errors.length ? bad(errors.join('; ') + '.') : found
   }

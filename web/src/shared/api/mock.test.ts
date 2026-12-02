@@ -289,7 +289,7 @@ describe('семейство LoRA в подделке', () => {
     expect([f.family, f.familySource]).toEqual(['krea2', 'manual'])
     expect((await api.listLoras('krea2')).map((l) => l.name)).toContain(name)
     expect((await api.listLoras('qwen')).map((l) => l.name)).not.toContain(name)
-    expect((await api.listLoras()).length).toBe(5)
+    expect((await api.listLoras()).length).toBe(10)
     await expect(api.setLoraFamily(name, 'flux')).rejects.toMatchObject({ error: 'bad_params' })
     expect(await api.setLoraFamily(name, null)).toMatchObject({ family: 'qwen', familySource: 'folder' })
   })
@@ -319,11 +319,11 @@ describe('модели в подделке', () => {
   it('список по видам; семейство вручную и снятие; запрос со сравнением моделей проходит', async () => {
     const api = fresh()
     expect((await api.listModels('vae')).map((m) => m.name)).toEqual(['qwen_image_vae.safetensors', 'wan_2.1_vae.safetensors'])
-    expect((await api.listModels('diffusion', 'krea2')).map((m) => m.name)).toEqual(['krea2/krea2_pn_fp8.safetensors'])
+    expect((await api.listModels('diffusion', 'krea2')).map((m) => m.name)).toEqual(['krea2_turbo_int8_convrot.safetensors', 'krea2/krea2_pn_fp8.safetensors']) // корень — по имени файла
     const name = 'krea2_turbo_int8_convrot.safetensors'
     expect(await api.setModelFamily('diffusion', name, 'krea2')).toMatchObject({ family: 'krea2', familySource: 'manual' })
     expect((await api.listModels('diffusion', 'krea2')).length).toBe(2)
-    expect(await api.setModelFamily('diffusion', name, null)).toMatchObject({ family: null, familySource: null })
+    expect(await api.setModelFamily('diffusion', name, null)).toMatchObject({ family: 'krea2', familySource: 'name' })
     await expect(api.setModelFamily('vae', name, 'krea2')).rejects.toMatchObject({ error: 'not_found' })
     await expect(api.setModelFamily('diffusion', name, 'flux')).rejects.toMatchObject({ error: 'bad_params' })
     const q = await api.quote({ pipelineId: 'krea2-i2i', params: {}, items: ['a.png'], vary: { param: 'model', values: [name, 'krea2/krea2_pn_fp8.safetensors'] } })

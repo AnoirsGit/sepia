@@ -69,22 +69,12 @@
     },
     {
       "name": "style_lora",
-      "type": "select",
+      "type": "lora",
+      "family": "krea2",
       "label": "Стилевая LoRA",
       "node": "Style LoRA",
       "input": "lora_name",
-      "default": "krea2/krea2_softwatercolor.safetensors",
-      "options": [
-        "krea2/krea2_darkbrush.safetensors",
-        "krea2/krea2_dotmatrix.safetensors",
-        "krea2/krea2_kidsdrawing.safetensors",
-        "krea2/krea2_neondrip.safetensors",
-        "krea2/krea2_rainywindow.safetensors",
-        "krea2/krea2_retroanime.safetensors",
-        "krea2/krea2_softwatercolor.safetensors",
-        "krea2/krea2_sunsetblur.safetensors",
-        "krea2/krea2_vintagetarot.safetensors"
-      ]
+      "default": "krea2/krea2_softwatercolor.safetensors"
     },
     {
       "name": "style_lora_strength",

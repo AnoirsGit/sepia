@@ -35,27 +35,27 @@ test('список: три вида, .safetensors и .gguf, unet наравне 
   const root = await modelsRoot()
   const all = listModels(root)
   assert.deepEqual(all.filter((f) => f.kind === 'diffusion').map((f) => [f.name, f.family, f.familySource, f.bytes]), [
-    ['krea2_turbo_int8_convrot.safetensors', null, null, 4], // повтор в unet не затирает: берётся первая папка
+    ['krea2_turbo_int8_convrot.safetensors', 'krea2', 'name', 4], // повтор в unet не затирает: берётся первая папка; семейство — по имени файла
     ['krea2/krea2_pn_fp8.safetensors', 'krea2', 'folder', 2],
-    ['qwen-image-edit-2511-Q5_K_M.gguf', null, null, 3],
+    ['qwen-image-edit-2511-Q5_K_M.gguf', 'qwen', 'name', 3],
     ['WanVideo/wan.gguf', 'WanVideo', 'folder', 1],
   ])
   assert.deepEqual(listModels(root, 'text_encoder').map((f) => f.name), ['qwen_2.5_vl_7b.safetensors', 'qwen3vl_4b_fp8_scaled.safetensors'])
   assert.deepEqual(listModels(root, 'vae').map((f) => f.name), ['qwen_image_vae.safetensors'])
-  assert.deepEqual(listModels(root, 'diffusion', undefined, 'krea2').map((f) => f.name), ['krea2/krea2_pn_fp8.safetensors'])
+  assert.deepEqual(listModels(root, 'diffusion', undefined, 'krea2').map((f) => f.name), ['krea2_turbo_int8_convrot.safetensors', 'krea2/krea2_pn_fp8.safetensors'])
   assert.deepEqual(listModels('/нет/такой'), [])
 })
 
 test('ручное семейство модели важнее папки; ключ — вид и имя; снятие возвращает папку', async () => {
   const root = await modelsRoot()
   const fam = openFamilyStore(join(await tmp(), 'f.json'))
-  fam.set('model', 'diffusion:krea2_turbo_int8_convrot.safetensors', 'krea2')
+  fam.set('model', 'diffusion:krea2_turbo_int8_convrot.safetensors', 'flux')
   fam.set('model', 'vae:krea2/krea2_pn_fp8.safetensors', 'qwen') // другой вид с тем же именем — не наш файл
   const d = listModels(root, 'diffusion', fam)
-  assert.deepEqual(d.find((f) => f.name === 'krea2_turbo_int8_convrot.safetensors'), { name: 'krea2_turbo_int8_convrot.safetensors', kind: 'diffusion', family: 'krea2', familySource: 'manual', bytes: 4 })
+  assert.deepEqual(d.find((f) => f.name === 'krea2_turbo_int8_convrot.safetensors'), { name: 'krea2_turbo_int8_convrot.safetensors', kind: 'diffusion', family: 'flux', familySource: 'manual', bytes: 4 })
   assert.equal(d.find((f) => f.name === 'krea2/krea2_pn_fp8.safetensors')!.familySource, 'folder')
   fam.set('model', 'diffusion:krea2_turbo_int8_convrot.safetensors', null)
-  assert.equal(listModels(root, 'diffusion', fam).find((f) => f.name === 'krea2_turbo_int8_convrot.safetensors')!.familySource, null)
+  assert.equal(listModels(root, 'diffusion', fam).find((f) => f.name === 'krea2_turbo_int8_convrot.safetensors')!.familySource, 'name', 'после снятия ручного — догадка по имени')
 })
 
 async function appWith(root: string) {
@@ -78,18 +78,23 @@ test('маршруты: список с фильтрами, выбор семе�
   const ok = await post({ kind: 'diffusion', name, family: 'qwen' }, '/api')
   assert.equal(ok.statusCode, 200)
   assert.deepEqual([ok.json().family, ok.json().familySource], ['qwen', 'manual'])
-  assert.equal((await get('?kind=diffusion&family=qwen')).json().length, 1)
-  assert.equal((await post({ kind: 'diffusion', name, family: null })).json().familySource, null)
+  assert.equal((await get('?kind=diffusion&family=qwen')).json().length, 2, 'qwen по имени и выбранный вручную')
+  assert.equal((await post({ kind: 'diffusion', name, family: null })).json().familySource, 'name')
 })
 
 test('запрос: файл должен быть на диске, семейство — подходить; без семейства (корень папки) можно; сравнение проверяет каждое значение', async () => {
-  const app = await appWith(await modelsRoot())
+  const root = await modelsRoot()
+  await mkdir(join(root, 'diffusion_models/WanVideo'), { recursive: true })
+  await writeFile(join(root, 'diffusion_models/WanVideo/wan.safetensors'), 'x') // .gguf в форму Krea 2 не годится по формату, этот — только по семейству
+  const app = await appWith(root)
   const quote = (params: object, vary?: object, pipelineId = 'krea2-i2i') => app.inject({ method: 'POST', url: '/quote', payload: { pipelineId, params, items: ['a.png'], ...(vary ? { vary } : {}) } })
   const msg = async (r: Awaited<ReturnType<typeof quote>>) => (r.statusCode === 200 ? 'ok' : r.json().message)
   assert.equal(await msg(await quote({ model: 'krea2/krea2_pn_fp8.safetensors' })), 'ok')
-  assert.equal(await msg(await quote({ model: 'krea2_turbo_int8_convrot.safetensors' })), 'ok', 'семейство неизвестно — разрешено')
+  assert.equal(await msg(await quote({ model: 'krea2_turbo_int8_convrot.safetensors' })), 'ok', 'корень папки, семейство по имени — krea2')
+  assert.match(await msg(await quote({ model: 'qwen-image-edit-2511-Q5_K_M.gguf' })), /семейство «qwen», а нужно «krea2»/)
   assert.match(await msg(await quote({ model: 'нет-такого.safetensors' })), /нет среди моделей вида «diffusion»/)
-  assert.match(await msg(await quote({ model: 'WanVideo/wan.gguf' })), /семейство «WanVideo», а нужно «krea2»/)
+  assert.match(await msg(await quote({ model: 'WanVideo/wan.safetensors' })), /семейство «WanVideo», а нужно «krea2»/)
+  assert.match(await msg(await quote({ model: 'WanVideo/wan.gguf' })), /семейство «WanVideo»/)
   assert.match(await msg(await quote({ model: '../../etc/passwd' })), /нет среди моделей/)
   assert.match(await msg(await quote({ text_encoder: 'vae/qwen_image_vae.safetensors' })), /нет среди моделей вида «text_encoder»/)
   assert.equal(await msg(await quote({ vae: 'qwen_image_vae.safetensors' })), 'ok')
@@ -99,9 +104,9 @@ test('запрос: файл должен быть на диске, семейс
   // style-edit: GGUF из unet
   assert.equal(await msg(await quote({ model: 'qwen-image-edit-2511-Q5_K_M.gguf' }, undefined, 'style-edit')), 'ok')
   // вручную выбранное семейство снимает запрет
-  const set = await app.inject({ method: 'POST', url: '/models/family', payload: { kind: 'diffusion', name: 'WanVideo/wan.gguf', family: 'krea2' } })
+  const set = await app.inject({ method: 'POST', url: '/models/family', payload: { kind: 'diffusion', name: 'WanVideo/wan.safetensors', family: 'krea2' } })
   assert.equal(set.statusCode, 200)
-  assert.equal(await msg(await quote({ model: 'WanVideo/wan.gguf' })), 'ok')
+  assert.equal(await msg(await quote({ model: 'WanVideo/wan.safetensors' })), 'ok')
 })
 
 test('граф: значение model встаёт во вход ноды-загрузчика как есть (путь от папки вида)', async () => {

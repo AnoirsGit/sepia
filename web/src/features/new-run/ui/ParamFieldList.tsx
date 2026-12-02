@@ -4,6 +4,8 @@ import { compareParam, editValue, presetKeys, type Draft } from '../model/reques
 import { MediaField } from './MediaField'
 import { LoraSection } from './LoraSection'
 import { ModelField } from './ModelField'
+import { LoraField } from './LoraField'
+import { appendTrigger } from '../model/loras'
 import { NodesSection } from './NodesSection'
 import { CompareSelectField, FieldFrame, IntField, SeedField, SelectField, TextField } from './ParamFields'
 
@@ -19,6 +21,7 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
   const set = (name: string, v: string | number) => setDraft((d) => editValue(pipeline, d, name, v))
   const fromStyle = presetKeys(pipeline, draft)
   const styleCompare = draft.vary?.param === 'preset' // при сравнении стилей эти поля у каждого стиля свои
+  const promptParam = pipeline.params.find((p) => p.name === 'prompt' && p.type === 'text')
   const visible = pipeline.params.filter((prm) => !skip?.(prm))
   // Кодировщик и VAE — тонкая настройка: свёрнуты в «Дополнительно», основная модель остаётся на виду.
   const isAdvanced = (prm: PipelineParam) => prm.type === 'model' && prm.kind !== undefined && prm.kind !== 'diffusion'
@@ -55,6 +58,13 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
                 key={prm.name} param={prm} value={String(draft.values[prm.name] ?? prm.default ?? '')} onChange={(v) => set(prm.name, v)}
                 vary={draft.vary?.param === prm.name ? draft.vary.values : null}
                 onVary={(vals) => setDraft((d) => ({ ...d, vary: vals ? { param: prm.name, values: vals as string[] } : null }))}
+              />
+            )
+          case 'lora':
+            return (
+              <LoraField
+                key={prm.name} param={prm} value={String(draft.values[prm.name] ?? prm.default ?? '')} onChange={(v) => set(prm.name, v)}
+                onTrigger={promptParam ? (word) => set(promptParam.name, appendTrigger(String(draft.values[promptParam.name] ?? ''), word)) : undefined}
               />
             )
           case 'select':

@@ -8,7 +8,7 @@ import { checkValue } from './quote.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
-  type: z.enum(['text', 'image', 'video', 'int', 'seed', 'select', 'model']),
+  type: z.enum(['text', 'image', 'video', 'int', 'seed', 'select', 'model', 'lora']),
   kind: z.enum(['diffusion', 'text_encoder', 'vae']).optional(),
   family: z.string().regex(/^[a-z0-9_-]{1,40}$/).optional(),
   label: z.string(),

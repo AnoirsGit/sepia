@@ -77,12 +77,12 @@ export function SeedField({
   )
 }
 
-export function SelectField({ param, value, onChange, optionLabel }: { param: PipelineParam; value: string; onChange: (v: string) => void; optionLabel?: (o: string) => string }) {
+export function SelectField({ param, value, onChange, optionLabel, blocked }: { param: PipelineParam; value: string; onChange: (v: string) => void; optionLabel?: (o: string) => string; blocked?: Record<string, string> }) {
   const id = useId()
   return (
     <Field param={param} htmlFor={id}>
       <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} font-sans`}>
-        {param.options?.map((o) => <option key={o} value={o}>{optionLabel?.(o) ?? o}</option>)}
+        {param.options?.map((o) => <option key={o} value={o} disabled={!!blocked?.[o] && o !== value} title={blocked?.[o]}>{optionLabel?.(o) ?? o}{blocked?.[o] ? ` — ${blocked[o]}` : ''}</option>)}
       </select>
     </Field>
   )
@@ -93,8 +93,10 @@ export function SelectField({ param, value, onChange, optionLabel }: { param: Pi
  * и каждый файл пройдёт через каждое из них: так модели сравнивают на одном и том же кадре.
  */
 export function CompareSelectField({
-  param, value, onChange, vary, onVary, word, optionLabel,
+  param, value, onChange, vary, onVary, word, optionLabel, blocked,
 }: {
+  /** Файлы, которые показаны, но выбрать нельзя: значение — причина. */
+  blocked?: Record<string, string>
   param: PipelineParam; value: string; onChange: (v: string) => void
   /** Подпись значения в списке (размер, семейство файла модели); по умолчанию — само значение. */
   optionLabel?: (o: string) => string
@@ -121,22 +123,22 @@ export function CompareSelectField({
       {!on ? (
         <div className="flex flex-wrap gap-2">
           <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} min-w-0 flex-1 font-sans`}>
-            {options.map((o) => <option key={o} value={o}>{optionLabel?.(o) ?? o}</option>)}
+            {options.map((o) => <option key={o} value={o} disabled={!!blocked?.[o] && o !== value}>{optionLabel?.(o) ?? o}{blocked?.[o] ? ` — ${blocked[o]}` : ''}</option>)}
           </select>
-          <button type="button" onClick={() => onVary([...options])} className="min-h-9 cursor-pointer rounded border border-accent px-2.5 text-accent hover:bg-accent-soft">Сравнить все {word}</button>
+          <button type="button" onClick={() => onVary(options.filter((o) => !blocked?.[o]))} className="min-h-9 cursor-pointer rounded border border-accent px-2.5 text-accent hover:bg-accent-soft">Сравнить все {word}</button>
         </div>
       ) : (
         <fieldset id={id} className="rounded border border-line bg-panel p-2">
           <legend className="sr-only">Какие значения сравнивать</legend>
           <div className="mb-2 flex flex-wrap gap-2">
-            <button type="button" onClick={() => onVary([...options])} className="min-h-9 cursor-pointer rounded border border-accent px-2.5 text-accent hover:bg-accent-soft">Сравнить все {word}</button>
+            <button type="button" onClick={() => onVary(options.filter((o) => !blocked?.[o]))} className="min-h-9 cursor-pointer rounded border border-accent px-2.5 text-accent hover:bg-accent-soft">Сравнить все {word}</button>
             <button type="button" onClick={() => onVary([])} className="min-h-9 cursor-pointer rounded border border-line px-2.5 text-mute hover:bg-raise">Снять все</button>
           </div>
           <div className="grid gap-1 sm:grid-cols-2">
             {options.map((o) => (
               <label key={o} className="flex min-h-9 cursor-pointer items-center gap-2 rounded px-1.5 hover:bg-raise">
                 <input
-                  type="checkbox" checked={vary.includes(o)} className="size-4 accent-[var(--accent)]"
+                  type="checkbox" checked={vary.includes(o)} disabled={!!blocked?.[o]} className="size-4 accent-[var(--accent)]"
                   // порядок значений — как в списке пайплайна: от него зависит порядок шагов
                   onChange={(e) => onVary(options.filter((x) => (x === o ? e.target.checked : vary.includes(x))))}
                 />

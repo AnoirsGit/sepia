@@ -32,15 +32,12 @@
     },
     {
       "name": "style_lora",
-      "type": "select",
+      "type": "lora",
+      "family": "qwen",
       "label": "Стилевая LoRA",
       "node": "Style LoRA",
       "input": "lora_name",
       "default": "qwen/anything2real_2601_A_final_patched.safetensors",
-      "options": [
-        "qwen/anything2real_2601_A_final_patched.safetensors",
-        "qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors"
-      ],
       "hint": "Anything2Real — в фото; 2511-Anime — в аниме. Силу ставь ниже"
     },
     {
