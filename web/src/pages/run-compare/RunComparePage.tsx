@@ -8,6 +8,7 @@ import { runTitle } from '@/entities/run/lib/summary'
 import { buildFiles, defaultSides } from '@/features/compare/lib/files'
 import { neighborIndex } from '@/features/compare/lib/keys'
 import { loadStars, saveStars, toggleStar, type Stars } from '@/features/compare/lib/stars'
+import { openAt } from '@/features/lightbox/model/store'
 import { CompareViewer } from '@/features/compare/ui/CompareViewer'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { IconStar } from '@/shared/ui/icons'
@@ -71,7 +72,7 @@ export function RunComparePage() {
                       ? <video src={`${orig.url}#t=0.1`} muted preload="metadata" className="size-12 shrink-0 rounded bg-stage object-cover" />
                       : <img src={orig.url} alt="" className="size-12 shrink-0 rounded bg-stage object-cover" />}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{f.name}</span>
+                      <span className="block truncate font-medium">{f.title}</span>
                       <span className="num block text-[12px] text-mute">{f.candidates.length - 1} вар.{stars[f.name] && <IconStar filled size={12} />}</span>
                     </span>
                   </button>
@@ -84,6 +85,7 @@ export function RunComparePage() {
               candidates={file.candidates} aId={sides.a} bId={sides.b} fileKey={`${id}/${file.name}`}
               onPick={(side, cid) => setPicked((p) => ({ ...p, [file.name]: { ...sides, [side]: cid } }))}
               starred={stars[file.name] ?? null} onStar={onStar} onNav={onNav}
+              onFull={() => openAt(files, file.name, sides.b)}
             />
           </div>
         </div>

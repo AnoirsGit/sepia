@@ -17,7 +17,7 @@ export function RunRows({ detail, pipeline, size, maxRows }: { detail: RunDetail
         return (
           <div key={row.name}>
             {rows.length > 1 && <div className="mb-1 truncate text-[12px] text-mute">{row.title}</div>}
-            <div className="flex gap-2 overflow-x-auto pb-2">
+            <div className={size === 'page' ? 'flex flex-wrap gap-3 pb-2' : 'flex gap-2 overflow-x-auto pb-2'}>
               {row.tiles.map((t) => <Preview key={t.id} tile={t} aspect={aspect} size={size} onOpen={() => openAt(files, row.name, t.cid)} />)}
             </div>
           </div>

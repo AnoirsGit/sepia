@@ -179,7 +179,7 @@ describe('сравнение вариантов в подделке', () => {
   it('сид-данные: готовые сравнения картинок (2×4) и видео (1×2) с настоящими демо-файлами и разными результатами', async () => {
     const api = createMockApi({ chaos: quiet })
     const runs = await api.listRuns()
-    const img = runs.find((r) => r.pipelineId === 'upscale' && r.vary)!
+    const img = runs.find((r) => r.pipelineId === 'upscale' && r.vary && r.status === 'succeeded')!
     const vid = runs.find((r) => r.pipelineId === 'upscale-video' && r.vary)!
     expect(img.status).toBe('succeeded'); expect(img.steps).toBe(8); expect(img.doneSteps).toBe(8)
     expect(vid.steps).toBe(2)
@@ -241,5 +241,25 @@ describe('стили в подделке', () => {
     const res = await api.resultsFor('portrait.png')
     expect(res).toHaveLength(8)
     expect(new Set(res.map((r) => r.step.result!.url)).size).toBe(8)
+  })
+})
+
+describe('лента в подделке', () => {
+  it('recentRuns: свежие сверху, с шагами, без событий; идущий и очередь тоже; имена файлов', async () => {
+    const api = createMockApi({ chaos: quiet })
+    const feed = await api.recentRuns(50)
+    const times = feed.map((d) => d.run.createdAt)
+    expect(times).toEqual([...times].sort().reverse())
+    expect(feed.every((d) => d.events.length === 0)).toBe(true)
+    expect(feed.some((d) => d.run.status === 'running')).toBe(true)
+    expect(feed.some((d) => d.run.status === 'queued')).toBe(true)
+    expect(feed.find((d) => d.run.status === 'running')!.steps.length).toBe(8)
+    expect(feed[0]!.run.itemNames).toBeDefined()
+    expect((await api.recentRuns(3))).toHaveLength(3)
+  })
+  it('itemNames: имя загруженного файла как есть, видно в ответе createRun', async () => {
+    const api = createMockApi({ seedData: false, chaos: quiet })
+    const run = await api.createRun({ pipelineId: 'upscale', params: {}, items: ['cafe.png'] })
+    expect(run.itemNames).toEqual({ 'cafe.png': 'cafe.png' })
   })
 })

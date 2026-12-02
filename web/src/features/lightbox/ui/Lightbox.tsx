@@ -72,9 +72,9 @@ export function Lightbox() {
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Просмотр: ${file.title}`} className="fixed inset-0 z-[60] flex flex-col bg-black/95 text-white">
+    <div role="dialog" aria-modal="true" aria-label={`Просмотр: ${file.title}`} className="fixed inset-0 z-[60] flex flex-col bg-black text-white">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
           <div className="truncate font-medium">{file.title} <span className="text-white/60">· {showOrig ? 'оригинал (держу пробел)' : cand.label}</span></div>
           <div className="num text-[12px] text-white/60">файл {pos.file + 1} из {files.length} · вариант {pos.cand + 1} из {file.candidates.length}{info ? ` · ${info}` : ''}</div>
         </div>

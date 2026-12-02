@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
+import type { Pipeline, Upload } from '@contract'
+import { api, DEFAULT_BUDGET, errorText, originalUrl } from '@/shared/api'
+import { usePipelines } from '@/entities/pipeline/model/store'
+import { countWord, formatDuration } from '@/shared/lib/format'
+import { IconUpload } from '@/shared/ui/icons'
+import { Notice } from '@/shared/ui/Panel'
+import { selectPreset, setPresetVary, stepsFormula, missingFields, rememberSave, type Draft } from '@/features/new-run/model/request'
+import { useQuote } from '@/features/new-run/model/useQuote'
+import { ParamFieldList } from '@/features/new-run/ui/ParamFieldList'
+import { SaveBlock } from '@/features/new-run/ui/SaveBlock'
+import { PRIMARY, accepts, draftFromRun, loadLast, mediaParam, needsStyle, pickedStyles, rememberLast, requestOf, withUploads } from '../model/composer'
+
+const big = 'min-h-11 cursor-pointer rounded-lg border px-4 py-2 text-[15px] font-medium transition'
+const idle = 'border-line bg-panel text-ink hover:bg-raise'
+const on = 'border-accent bg-accent-soft text-accent'
+
+/**
+ * Полоса постановки сверху ленты: кинул файлы → видишь миниатюры → жмёшь, что с ними сделать → «Запустить».
+ * Модель, LoRA, сила, сид, размер, папка и имя — в «⚙ тонко» со значениями по умолчанию.
+ */
+export function Composer({ onCreated }: { onCreated: () => void }) {
+  const pipelines = usePipelines((s) => s.pipelines)
+  const [params, setParams] = useSearchParams()
+  const [uploads, setUploads] = useState<Upload[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [over, setOver] = useState(false)
+  const [pid, setPid] = useState<string | null>(null)
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const [fine, setFine] = useState(false)
+  const [more, setMore] = useState(false)
+  const [sending, setSending] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+
+  const kind = uploads[0]?.kind ?? null
+  const pipeline = pipelines.find((p) => p.id === pid)
+  const draft = useMemo(() => (pipeline ? withUploads(pipeline, drafts[pipeline.id] ?? loadLast(pipeline), uploads) : null), [pipeline, drafts, uploads])
+  const setDraft = useCallback((f: Draft | ((d: Draft) => Draft)) => {
+    if (!pipeline) return
+    setDrafts((all) => {
+      const cur = withUploads(pipeline, all[pipeline.id] ?? loadLast(pipeline), uploads)
+      const next = typeof f === 'function' ? f(cur) : f
+      rememberLast(pipeline, next)
+      return { ...all, [pipeline.id]: next }
+    })
+  }, [pipeline, uploads])
+
+  // «Повторить с другими настройками»: ссылка ?repeat=<прогон> кладёт файлы и настройки прогона в полосу.
+  const repeat = params.get('repeat')
+  useEffect(() => {
+    if (!repeat || !pipelines.length) return
+    let dead = false
+    api.getRun(repeat).then((d) => {
+      const p = pipelines.find((x) => x.id === d.run.pipelineId)
+      if (!p || dead) return
+      const r = draftFromRun(p, d.run, originalUrl)
+      setUploads(r.uploads.map((u) => ({ ...u, url: u.url || '' })))
+      setDrafts((all) => ({ ...all, [p.id]: r.draft }))
+      setPid(p.id); setFine(true)
+      const next = new URLSearchParams(params); next.delete('repeat'); setParams(next, { replace: true })
+    }, (e) => { if (!dead) setError(errorText(e)) })
+    return () => { dead = true }
+    // params меняем сами, повторный запуск не нужен
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repeat, pipelines])
+
+  async function take(files: File[]) {
+    if (!files.length) return
+    setBusy(true); setError(null)
+    try {
+      const got = (await Promise.all(files.map((f) => api.upload(f, f.name)))).flat()
+      const all = [...uploads, ...got]
+      if (all.some((u) => u.kind !== all[0]!.kind)) throw new Error('Картинки и видео вместе не берём: брось что-то одно.')
+      setUploads(all)
+      if (pid && pipeline && !accepts(pipeline, all[0]!.kind, all.length)) setPid(null)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+      if (input.current) input.current.value = ''
+    }
+  }
+
+  const options = useMemo(() => (kind ? pipelines.filter((p) => accepts(p, kind, uploads.length)) : []), [pipelines, kind, uploads.length])
+  const primary = options.filter((p) => PRIMARY[p.id])
+  const others = options.filter((p) => !PRIMARY[p.id])
+  const eachParam = pipeline ? mediaParam(pipeline) : undefined
+
+  const missing = pipeline && draft ? missingFields(pipeline, draft) : []
+  const req = pipeline && draft && !missing.length && !needsStyle(pipeline, draft) ? requestOf(pipeline, draft) : null
+  const { quote, error: quoteError } = useQuote(req)
+  const overLimit = !!quote && quote.credits > DEFAULT_BUDGET
+
+  async function launch() {
+    if (!req || !quote) return
+    setSending(true); setError(null)
+    try {
+      // Согласие на цену (шаг 5) ещё не построено: «дороже лимита» — предупреждение, не запрет. Лимит прогона = оценка.
+      await api.createRun({ ...req, budgetCredits: Math.max(DEFAULT_BUDGET, quote.credits) })
+      setUploads([]); setPid(null); setFine(false)
+      onCreated()
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  function toggleStyle(p: Pipeline, id: string) {
+    const cur = pickedStyles(draft!)
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : p.presets!.map((x) => x.id).filter((x) => x === id || cur.includes(x))
+    setDraft((d) => (next.length > 1 ? setPresetVary(d, next) : next.length === 1 ? selectPreset(p, { ...d, vary: null }, next[0]!) : selectPreset(p, { ...d, vary: null }, null)))
+  }
+
+  return (
+    <section
+      aria-label="Постановка"
+      onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); void take([...e.dataTransfer.files]) }}
+      className={`rounded-lg border border-dashed p-3 md:p-4 ${over ? 'border-accent bg-accent-soft' : 'border-line bg-panel'}`}
+    >
+      <input ref={input} type="file" multiple accept="image/*,video/*,.zip,application/zip" className="sr-only" aria-label="Выбрать файлы" onChange={(e) => void take([...(e.target.files ?? [])])} />
+
+      {uploads.length === 0 ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="grid size-10 place-items-center rounded-lg bg-accent-soft text-accent"><IconUpload /></span>
+          <div className="min-w-0 flex-1">
+            <div className="font-medium">Перетащи картинки или видео сюда</div>
+            <div className="text-[12px] text-mute">Можно сразу много, можно zip с картинками. С телефона — из галереи.</div>
+          </div>
+          <button type="button" disabled={busy} onClick={() => input.current?.click()} className={`${big} ${idle} w-full sm:w-auto`}>{busy ? 'Загружаю…' : 'Выбрать файлы'}</button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <ul className="flex min-w-0 flex-1 gap-2 overflow-x-auto px-1 pb-1 pt-2" aria-label="Загруженные файлы">
+              {uploads.map((u) => (
+                <li key={u.name} className="relative shrink-0">
+                  {u.kind === 'video'
+                    ? <video src={`${u.url}#t=0.1`} muted preload="metadata" className="size-16 rounded-md bg-stage object-cover" />
+                    : <img src={u.url} alt={u.original} className="size-16 rounded-md object-cover" />}
+                  <button type="button" aria-label={`Убрать ${u.original}`} onClick={() => setUploads((x) => x.filter((y) => y !== u))}
+                    className="absolute -right-1.5 -top-1.5 grid size-5 cursor-pointer place-items-center rounded-full bg-ink text-[11px] text-bg">×</button>
+                </li>
+              ))}
+            </ul>
+            <button type="button" disabled={busy} onClick={() => input.current?.click()} className="min-h-9 cursor-pointer rounded-md border border-line px-3 text-mute hover:bg-raise hover:text-ink">{busy ? 'Загружаю…' : '+ ещё'}</button>
+            <button type="button" onClick={() => { setUploads([]); setPid(null) }} className="cursor-pointer text-[12px] text-mute underline hover:text-ink">убрать всё</button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Что сделать">
+            {primary.map((p) => (
+              <button key={p.id} type="button" aria-pressed={pid === p.id} onClick={() => setPid(pid === p.id ? null : p.id)} className={`${big} ${pid === p.id ? on : idle}`}>
+                {PRIMARY[p.id]!.word}{p.presets?.length ? ' ▾' : ''}
+              </button>
+            ))}
+            {others.length > 0 && (
+              <div className="relative">
+                <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)} className={`${big} ${others.some((o) => o.id === pid) ? on : idle}`}>Ещё ▾</button>
+                {more && (
+                  <ul className="absolute left-0 top-full z-20 mt-1 min-w-52 rounded-md border border-line bg-panel p-1 shadow-lg">
+                    {others.map((p) => (
+                      <li key={p.id}><button type="button" onClick={() => { setPid(p.id); setMore(false) }} className="block min-h-9 w-full cursor-pointer rounded px-3 py-1.5 text-left hover:bg-raise">{p.title}</button></li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {primary.length + others.length === 0 && <span className="text-mute">Для таких файлов нет пайплайна.</span>}
+          </div>
+
+          {pipeline && draft && (
+            <>
+              {pipeline.presets?.length ? (
+                <div role="group" aria-label="Стили" className="flex flex-wrap items-center gap-1.5">
+                  {pipeline.presets.map((p) => (
+                    <button key={p.id} type="button" title={p.hint} aria-pressed={pickedStyles(draft).includes(p.id)} onClick={() => toggleStyle(pipeline, p.id)}
+                      className={`min-h-9 cursor-pointer rounded-full border px-3 py-1 ${pickedStyles(draft).includes(p.id) ? on + ' font-medium' : 'border-line text-mute hover:bg-raise hover:text-ink'}`}>{p.label}</button>
+                  ))}
+                  <button type="button" onClick={() => setDraft((d) => setPresetVary(d, pipeline.presets!.map((p) => p.id)))} className="min-h-9 cursor-pointer rounded-full border border-accent px-3 text-accent hover:bg-accent-soft">Все</button>
+                  {pickedStyles(draft).length > 0 && <button type="button" onClick={() => setDraft((d) => selectPreset(pipeline, { ...d, vary: null }, null))} className="cursor-pointer text-[12px] text-mute underline hover:text-ink">снять</button>}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <p className="num min-w-0 flex-1 text-[13px]" aria-live="polite">
+                  {needsStyle(pipeline, draft) ? <span className="font-sans text-mute">Выбери стиль (или несколько — «Все»).</span>
+                    : missing.length ? <span className="font-sans text-mute">Не хватает: {missing.join(', ')} — в «⚙ тонко».</span>
+                    : quoteError ? <span role="alert" className="font-sans text-st-fail">{quoteError}</span>
+                    : quote && req ? <>{stepsFormula(pipeline, req, quote.steps)} · ~{formatDuration(quote.seconds)} карты</>
+                    : <span className="font-sans text-mute">Считаю…</span>}
+                </p>
+                <button type="button" aria-expanded={fine} onClick={() => setFine((v) => !v)} className="min-h-10 cursor-pointer rounded-md px-2 text-mute hover:text-ink">⚙ тонко</button>
+                <button type="button" disabled={!req || !quote || sending} onClick={() => void launch()} className={`${big} border-transparent bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50`}>
+                  {sending ? 'Ставлю…' : 'Запустить'}
+                </button>
+              </div>
+              {overLimit && quote && (
+                <p role="status" className="text-[12px] text-st-cancelling">
+                  Дороже обычного лимита ({formatDuration(quote.seconds)} при {formatDuration(DEFAULT_BUDGET)}). Запуск не блокируется: проверка цены появится на шаге 5.
+                </p>
+              )}
+              {fine && (
+                <div className="flex flex-col gap-4 border-t border-line pt-3">
+                  <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft} skip={(p) => p.name === eachParam?.name || (p.type === 'image' || p.type === 'video')} />
+                  <SaveBlock save={draft.save} compare={!!draft.vary} req={req} onChange={(save) => { rememberSave(pipeline.id, save); setDraft((d) => ({ ...d, save })) }} />
+                  <p className="text-[12px] text-mute">Все поля со значениями по умолчанию; последние выборы запоминаются. <Link to={`/new?pipeline=${pipeline.id}`} className="underline hover:text-ink">Подробная форма</Link></p>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
+      <p className="sr-only">{countWord(uploads.length, 'файл', 'файла', 'файлов')} загружено</p>
+    </section>
+  )
+}

@@ -26,25 +26,25 @@ export function Feed() {
   void now
 
   if (!loaded) return <p className="text-mute">Загружаю…</p>
-  const h = 'mb-2 mt-6 text-[11px] font-semibold uppercase tracking-widest text-mute first:mt-0'
+  const h = 'mb-2 text-[11px] font-semibold uppercase tracking-widest text-mute'
   return (
     <div>
       {error && <Notice tone="error">{error} Пробую снова сам.</Notice>}
       {feed.length === 0 && !error && <p className="text-mute">Пока ничего нет. Брось картинки в полосу сверху — и выбери, что с ними сделать.</p>}
       {running.length > 0 && (
-        <section>
+        <section className="mt-6 first:mt-0">
           <h2 className={h}>Идёт</h2>
           <div className="flex flex-col gap-3">{running.map((d) => <RunBlock key={d.run.id} detail={d} pipeline={pipelineById(pipelines, d.run.pipelineId)} onChanged={refresh} />)}</div>
         </section>
       )}
       {queued.length > 0 && (
-        <section>
+        <section className="mt-6 first:mt-0">
           <h2 className={h}>В очереди</h2>
           <div className="flex flex-col gap-2">{queued.map((d) => <QueuedRow key={d.run.id} detail={d} pipeline={pipelineById(pipelines, d.run.pipelineId)} />)}</div>
         </section>
       )}
       {days.map((day) => (
-        <section key={day.title}>
+        <section key={day.title} className="mt-6">
           <h2 className={h}>{day.title}</h2>
           <div className="flex flex-col gap-3">{day.items.map((d) => <RunBlock key={d.run.id} detail={d} pipeline={pipelineById(pipelines, d.run.pipelineId)} onChanged={refresh} />)}</div>
         </section>

@@ -6,7 +6,7 @@ import { AppShell } from './AppShell'
 import { JournalPage } from '@/pages/journal/JournalPage'
 import { NewRunPage } from '@/pages/new-run/NewRunPage'
 import { PipelinesPage } from '@/pages/pipelines/PipelinesPage'
-import { QueuePage } from '@/pages/queue/QueuePage'
+import { FeedPage } from '@/pages/feed/FeedPage'
 import { ComparePage } from '@/pages/compare/ComparePage'
 import { FileComparePage } from '@/pages/compare/FileComparePage'
 import { RunComparePage } from '@/pages/run-compare/RunComparePage'
@@ -16,17 +16,15 @@ function Layout() {
   const refresh = useRuns((s) => s.refresh)
   const loadPipelines = usePipelines((s) => s.load)
   // Один опрос на всё приложение: карта и очередь читают одно и то же состояние.
+  // Частота зависит от того, идёт ли что-то: раз в 2 с при работе, раз в 15 с в покое. Смена частоты пересоздаёт таймер,
+  // поэтому только что поставленный прогон тут же переводит ленту на быстрый опрос.
+  const interval = useRuns((s) => feedInterval(s.runs))
+  useEffect(() => { void loadPipelines() }, [loadPipelines])
   useEffect(() => {
-    void loadPipelines()
-    let dead = false
-    let timer: ReturnType<typeof setTimeout>
-    const loop = async () => {
-      await refresh()
-      if (!dead) timer = setTimeout(() => void loop(), feedInterval(useRuns.getState().runs))
-    }
-    void loop()
-    return () => { dead = true; clearTimeout(timer) }
-  }, [refresh, loadPipelines])
+    void refresh()
+    const t = setInterval(() => void refresh(), interval)
+    return () => clearInterval(t)
+  }, [refresh, interval])
   return <AppShell><Outlet /></AppShell>
 }
 
@@ -35,7 +33,7 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route element={<Layout />}>
-          <Route index element={<QueuePage />} />
+          <Route index element={<FeedPage />} />
           <Route path="new" element={<NewRunPage />} />
           <Route path="runs/:id" element={<RunDetailPage />} />
           <Route path="compare" element={<ComparePage />} />

@@ -1,15 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router'
+import { Lightbox } from '@/features/lightbox/ui/Lightbox'
 import { GpuLine } from '@/widgets/gpu-strip/GpuStrip'
 import { DemoBanner } from '@/widgets/demo-banner/DemoBanner'
 import { IconChevronsLeft, IconChevronsRight, IconClose, IconCompare, IconExternal, IconJournal, IconMenu, IconPipeline, IconPlus, IconQueue } from '@/shared/ui/icons'
 
 const NAV = [
-  { to: '/', label: 'Очередь', end: true, icon: <IconQueue /> },
-  { to: '/new', label: 'Новый прогон', icon: <IconPlus /> },
+  { to: '/', label: 'Лента', end: true, icon: <IconQueue /> },
   { to: '/compare', label: 'Сравнение', icon: <IconCompare /> },
   { to: '/pipelines', label: 'Пайплайны', icon: <IconPipeline /> },
   { to: '/journal', label: 'Журнал', icon: <IconJournal /> },
+  { to: '/new', label: 'Подробная форма', icon: <IconPlus /> },
 ]
 
 // Ссылка на атлас — только если адрес задан в окружении: хоста в коде нет.
@@ -108,9 +109,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Sidebar collapsed={false} drawer onNavigate={() => setDrawer(false)} />
       </aside>
 
+      <Lightbox />
       <div className="min-w-0 flex-1 pt-12 md:pt-0">
         <DemoBanner />
-        <main className="mx-auto max-w-6xl px-4 py-5 md:px-8 md:py-8">{children}</main>
+        <main className="mx-auto max-w-[1400px] px-4 py-5 md:px-8 md:py-8">{children}</main>
       </div>
     </div>
   )

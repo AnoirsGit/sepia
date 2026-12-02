@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import type { Pipeline, RunDetail } from '@contract'
 import { originalUrl } from '@/shared/api'
@@ -5,8 +6,16 @@ import { runTitle } from '@/entities/run/lib/summary'
 import { formatDuration, secondsBetween } from '@/shared/lib/format'
 
 /** Прогон в очереди — компактно: миниатюры исходников, что это за прогон и сколько ждёт. */
+/** Время «сейчас», которое тикает раз в секунду: «ждёт N с» не должно застывать между опросами. */
+function useNow(ms: number): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t) }, [ms])
+  return now
+}
+
 export function QueuedRow({ detail, pipeline }: { detail: RunDetail; pipeline: Pipeline | undefined }) {
   const { run } = detail
+  const now = useNow(1000)
   const names = [...new Set(run.items.map(String))]
   const kindVideo = pipeline?.kind === 'video'
   const est = (pipeline?.estSeconds ?? 0) * run.steps
@@ -23,7 +32,7 @@ export function QueuedRow({ detail, pipeline }: { detail: RunDetail; pipeline: P
       </span>
       <span className="min-w-0 flex-1 truncate font-medium">{runTitle(run, pipeline)}</span>
       <span className="num shrink-0 text-[12px] text-mute">
-        {run.error ? <span className="text-st-cancelling">{run.error}</span> : run.status === 'waiting_approval' ? <span className="text-st-approval">ждёт согласия</span> : <>~{formatDuration(est)} · ждёт {formatDuration(secondsBetween(run.createdAt, Date.now()))}</>}
+        {run.error ? <span className="text-st-cancelling">{run.error}</span> : run.status === 'waiting_approval' ? <span className="text-st-approval">ждёт согласия</span> : <>~{formatDuration(est)} · ждёт {formatDuration(secondsBetween(run.createdAt, now))}</>}
       </span>
     </Link>
   )

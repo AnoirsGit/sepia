@@ -23,7 +23,7 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   listOutputDirs: { live: true, stage: 0 },
   planOutputs: { live: true, stage: 0 },
   resultsFor: { live: true, stage: '1б' },
-  // Лента: один ответ со всеми шагами. Нет на старом сервере — тогда http.ts собирает её из списка прогонов.
+  // Лента: один ответ со всеми шагами (GET /runs/recent).
   recentRuns: { live: true, stage: '1б' },
   createRun: { live: true, stage: 1 },
   listRuns: { live: true, stage: 1 },

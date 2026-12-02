@@ -31,6 +31,8 @@ interface Props {
   onNav?: (dir: 1 | -1) => void
   /** Подписи сторон в свободном режиме («До» / «После»). */
   sideLabels?: [string, string]
+  /** «На весь экран»: страница открывает просмотр всех вариантов файла. */
+  onFull?: () => void
 }
 
 const seg = (on: boolean) =>
@@ -39,7 +41,7 @@ const ghost = 'min-h-9 cursor-pointer rounded-md border border-line px-2.5 py-1.
 // После щелчка мышью снимаем фокус с кнопки, иначе пробел («мигнуть») нажимал бы её, а не мигал.
 const unfocus = (e: React.MouseEvent<HTMLElement>) => { if (e.detail > 0) e.currentTarget.blur() }
 
-export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, onStar, onNav, sideLabels }: Props) {
+export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, onStar, onNav, sideLabels, onFull }: Props) {
   const [mode, setMode] = useState<Mode>('wipe')
   const [view, setView] = useState<View>(FIT)
   const [frac, setFrac] = useState(0.5)
@@ -135,6 +137,7 @@ export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, 
           <button type="button" className={ghost} onClick={(e) => { setView(FIT); unfocus(e) }}>По размеру</button>
           <button type="button" className={ghost} onClick={(e) => { centerZoom(1.25); unfocus(e) }} aria-label="Приблизить">＋</button>
           <button type="button" className={ghost} onClick={(e) => { centerZoom(0.8); unfocus(e) }} aria-label="Отдалить">−</button>
+          {onFull && <button type="button" className={ghost} onClick={(e) => { onFull(); unfocus(e) }}>На весь экран</button>}
           <button type="button" className={ghost} aria-expanded={help} aria-label="Клавиши" onClick={(e) => { setHelp((h) => !h); unfocus(e) }}>?</button>
         </div>
       </div>

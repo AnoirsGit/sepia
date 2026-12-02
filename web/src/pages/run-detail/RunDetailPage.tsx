@@ -14,7 +14,8 @@ import { originalUrl } from '@/shared/api'
 import { StopButton } from '@/features/stop-run/ui/StopButton'
 import { ConnectionBar } from '@/widgets/run-view/ConnectionBar'
 import { EventLog } from '@/widgets/run-view/EventLog'
-import { ResultsGrid } from '@/widgets/run-view/ResultsGrid'
+import { RunRows } from '@/widgets/run-gallery/RunRows'
+import { itemLabel } from '@/shared/lib/labels'
 import { StepsTable } from '@/widgets/run-view/StepsTable'
 import { Notice, SectionTitle } from '@/shared/ui/Panel'
 import { formatClock, formatDuration } from '@/shared/lib/format'
@@ -64,7 +65,7 @@ export function RunDetailPage() {
     return () => clearInterval(t)
   }, [status, refetch])
 
-  if (error && !detail) return <><Notice tone="error">{error}</Notice><p className="mt-3"><Link className="underline" to="/">К очереди</Link></p></>
+  if (error && !detail) return <><Notice tone="error">{error}</Notice><p className="mt-3"><Link className="underline" to="/">К ленте</Link></p></>
   if (!detail) return <p className="text-mute">Загружаю…</p>
 
   const { run } = detail
@@ -79,7 +80,7 @@ export function RunDetailPage() {
 
   return (
     <div className="pb-24 md:pb-0">
-      <p className="mb-2"><Link to="/" className="text-mute hover:text-ink">← Очередь</Link></p>
+      <p className="mb-2"><Link to="/" className="text-mute hover:text-ink">← Лента</Link></p>
       <ConnectionBar reconnecting={reconnecting} />
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -102,6 +103,9 @@ export function RunDetailPage() {
               {!stages.resultsFor.live && <span className="rounded border border-current px-1 py-px text-[10px] font-normal uppercase tracking-wide opacity-70">шаг {screenStages.compareRun}</span>}
             </Link>
           )}
+          {isFinished(run.status) && (
+            <Link to={`/?repeat=${run.id}`} className="inline-flex min-h-9 items-center rounded-md border border-line px-3 py-1.5 font-medium hover:bg-raise">Повторить с другими настройками</Link>
+          )}
           <span className="hidden md:inline"><StopButton run={run} onDone={refetch} /></span>
         </div>
       </header>
@@ -112,6 +116,8 @@ export function RunDetailPage() {
       {stopped && <div className="mt-3"><Notice>Остановлено. Карта всё равно отработала <span className="num">{formatDuration(run.spentCredits)}</span> — это время списано.</Notice></div>}
       {run.status === 'cancelling' && <div className="mt-3"><Notice>Останавливаю: гашу задачу у карты, а не только перестаю ставить новые шаги.</Notice></div>}
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
+
+      <div className="mt-4"><RunRows detail={detail} pipeline={p} size="page" /></div>
 
       {sheetOpen && sheetFiles.length > 0 && (() => {
         const f = sheetFiles.find((x) => x.name === sheetFile) ?? sheetFiles[0]!
@@ -131,17 +137,17 @@ export function RunDetailPage() {
         )
       })()}
 
+      <details className="mt-8 rounded-lg border border-line bg-panel p-3">
+        <summary className="cursor-pointer font-medium">Как шёл прогон <span className="font-normal text-mute">· шаги, ключи, события, попытки</span></summary>
       <SectionTitle>Шаги</SectionTitle>
-      <StepsTable detail={detail} live={live} />
+      <StepsTable detail={detail} presets={p?.presets} live={live} />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_22rem]">
         <div>
-          <SectionTitle>Результаты</SectionTitle>
-          <ResultsGrid steps={detail.steps} />
           {canCompare && (
-            <ul className="mt-3 flex flex-col gap-1 text-[13px]" aria-label="Все результаты файла">
+            <ul className="flex flex-col gap-1 text-[13px]" aria-label="Все результаты файла">
               {[...new Set(detail.steps.filter((s) => s.result && s.item != null).map((s) => String(s.item)))].map((n) => (
-                <li key={n}><Link to={`/compare/file/${encodeURIComponent(n)}`} className="text-accent underline-offset-2 hover:underline">все результаты этого файла: {n}</Link></li>
+                <li key={n}><Link to={`/compare/file/${encodeURIComponent(n)}`} className="text-accent underline-offset-2 hover:underline">все результаты этого файла: {itemLabel(run.itemNames, n)}</Link></li>
               ))}
             </ul>
           )}
@@ -151,6 +157,8 @@ export function RunDetailPage() {
           <EventLog events={detail.events} />
         </div>
       </div>
+
+      </details>
 
       {!isFinished(run.status) && (
         <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-panel/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden">
