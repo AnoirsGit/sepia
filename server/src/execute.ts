@@ -39,7 +39,9 @@ export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Recor
   for (const p of lp.pipeline.params) {
     const v = values[p.name] ?? input.params[p.name] ?? p.default
     if (v === undefined) continue
-    byTitle.get(p.node)!.inputs[p.input] = v // узел есть: это проверено при загрузке пайплайна
+    const node = byTitle.get(p.node)! // узел есть: это проверено при загрузке пайплайна
+    // Списки выбора отдают строки, а граф ждёт число там, где в нём стояло число (сила LoRA, мегапиксели).
+    node.inputs[p.input] = typeof node.inputs[p.input] === 'number' && typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v
   }
   byTitle.get(lp.pipeline.output.node)!.inputs[lp.pipeline.output.input] = outputPrefix
   return wf

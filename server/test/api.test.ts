@@ -50,8 +50,8 @@ test('/quote: bad_params и not_found', async () => {
 
 test('/pipelines и /pipelines/:id', async () => {
   const { app } = await testApp()
-  assert.equal((await app.inject({ url: '/pipelines' })).json().length, 4)
-  assert.equal((await app.inject({ url: '/api/pipelines' })).json().length, 4)
+  assert.equal((await app.inject({ url: '/pipelines' })).json().length, 5)
+  assert.equal((await app.inject({ url: '/api/pipelines' })).json().length, 5)
   assert.equal((await app.inject({ url: '/pipelines/upscale' })).json().id, 'upscale')
   const miss = await app.inject({ url: '/pipelines/нет' })
   assert.equal(miss.statusCode, 404)

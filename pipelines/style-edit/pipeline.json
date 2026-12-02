@@ -1,0 +1,117 @@
+{
+  "id": "style-edit",
+  "title": "Смена стиля",
+  "description": "Перевести картинку в другой стиль по инструкции, сохранив композицию, позу, одежду и фон: фото → аниме, 3D, живопись, акварель, комикс; аниме или 3D → фото. Qwen-Image-Edit 2511, 4 шага; для фото и аниме — свои LoRA.",
+  "kind": "image",
+  "params": [
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Картинки",
+      "node": "Input image",
+      "input": "image",
+      "required": true,
+      "hint": "Одна картинка или zip"
+    },
+    {
+      "name": "prompt",
+      "type": "text",
+      "label": "Во что превратить",
+      "node": "Style instruction",
+      "input": "prompt",
+      "default": "Convert this image into a realistic photograph. Keep exactly the same composition, pose, body proportions, clothing, colors and background. Real human skin texture, natural lighting, photographic detail, shot on a full-frame camera.",
+      "hint": "По-английски. Для обратного: «Convert this photo into a 2D anime illustration, keep composition…»"
+    },
+    {
+      "name": "negative",
+      "type": "text",
+      "label": "Чего не надо",
+      "node": "Negative",
+      "input": "prompt",
+      "default": "anime, cartoon, illustration, 3d render, cgi, painting, plastic skin, blurry, deformed"
+    },
+    {
+      "name": "style_lora",
+      "type": "select",
+      "label": "Стилевая LoRA",
+      "node": "Style LoRA",
+      "input": "lora_name",
+      "default": "qwen/anything2real_2601_A_final_patched.safetensors",
+      "options": [
+        "qwen/anything2real_2601_A_final_patched.safetensors",
+        "qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors"
+      ],
+      "hint": "Anything2Real — в фото; 2511-Anime — в аниме. Силу ставь ниже"
+    },
+    {
+      "name": "style_lora_strength",
+      "type": "select",
+      "label": "Сила стилевой LoRA",
+      "node": "Style LoRA",
+      "input": "strength_model",
+      "default": "0",
+      "options": [
+        "0",
+        "0.6",
+        "0.8",
+        "1"
+      ],
+      "compare": true,
+      "hint": "0 — без LoRA: стиль только по инструкции"
+    },
+    {
+      "name": "skin",
+      "type": "select",
+      "label": "Реалистичная кожа (LoRA)",
+      "node": "Skin LoRA",
+      "input": "strength_model",
+      "default": "0",
+      "options": [
+        "0",
+        "0.4",
+        "0.7",
+        "1"
+      ],
+      "compare": true,
+      "hint": "0 — выключена; для перевода в фото попробуй 0,4–0,7"
+    },
+    {
+      "name": "megapixels",
+      "type": "select",
+      "label": "Размер работы",
+      "node": "Work size",
+      "input": "megapixels",
+      "default": "1",
+      "options": [
+        "0.6",
+        "1",
+        "1.4"
+      ],
+      "hint": "1 мегапиксель — родной размер модели; больше — дольше и не всегда лучше"
+    },
+    {
+      "name": "seed",
+      "type": "seed",
+      "label": "Сид",
+      "node": "KSampler",
+      "input": "seed",
+      "default": 42
+    }
+  ],
+  "each": {
+    "param": "image",
+    "max": 200
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 14,
+  "estSeconds": 45,
+  "models": [
+    "unet/qwen-image-edit-2511-Q5_K_M.gguf",
+    "loras/qwen/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+    "text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "vae/qwen_image_vae.safetensors"
+  ]
+}

@@ -6,10 +6,10 @@ import { join } from 'node:path'
 import { loadPipelines } from '../src/pipelines.ts'
 import { repoPipelines } from './helpers.ts'
 
-test('четыре пайплайна загружаются и сходятся с графами', async () => {
+test('все пайплайны загружаются и сходятся с графами', async () => {
   const c = await loadPipelines(repoPipelines)
   assert.deepEqual(c.problems, [])
-  assert.deepEqual([...c.items.keys()].sort(), ['brand-banner', 'product-scene', 'upscale', 'upscale-video'])
+  assert.deepEqual([...c.items.keys()].sort(), ['brand-banner', 'product-scene', 'style-edit', 'upscale', 'upscale-video'])
 })
 
 test('сломанные описания пропускаются с понятным сообщением, остальные живут', async () => {
