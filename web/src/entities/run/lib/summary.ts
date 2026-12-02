@@ -32,7 +32,7 @@ export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: st
 /** «Апскейл · cafe.png × 4 модели» одной строкой. */
 export function runTitle(run: Run, pipeline: Pipeline | undefined): string {
   const h = runHeading(run, pipeline)
-  return [h.what, h.who, h.extra].filter(Boolean).join(' · ')
+  return [h.what, h.extra.startsWith('×') ? [h.who, h.extra].filter(Boolean).join(' ') : [h.who, h.extra].filter(Boolean).join(' · ')].filter(Boolean).join(' · ')
 }
 
 export function stepsDone(d: RunDetail | undefined): number {

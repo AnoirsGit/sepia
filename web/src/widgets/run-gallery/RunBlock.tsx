@@ -9,6 +9,8 @@ import { formatClock, formatDuration } from '@/shared/lib/format'
 import { RunMenu } from './RunMenu'
 import { RunRows } from './RunRows'
 
+const joinHeading = (h: { who: string; extra: string }) => (h.extra.startsWith('×') ? [h.who, h.extra].filter(Boolean).join(' ') : [h.who, h.extra].filter(Boolean).join(' · '))
+
 /** Блок прогона в ленте: заголовок, при необходимости ход со временем «ещё ~6 мин», и ряды крупных превью. */
 export function RunBlock({ detail, pipeline, onChanged, starredOnly }: { detail: RunDetail; pipeline: Pipeline | undefined; onChanged: () => void; starredOnly?: boolean }) {
   const { run } = detail
@@ -21,7 +23,7 @@ export function RunBlock({ detail, pipeline, onChanged, starredOnly }: { detail:
     <article className="rounded-lg border border-line bg-panel p-3 md:p-4" aria-label={`${h.what} ${h.who}`}>
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Link to={`/runs/${run.id}`} className="min-w-0 basis-full truncate text-[15px] font-semibold hover:underline sm:basis-0 sm:flex-1">
-          {h.what}<span className="font-normal text-mute"> · {[h.who, h.extra].filter(Boolean).join(' · ')}</span>
+          {h.what}<span className="font-normal text-mute"> · {joinHeading(h)}</span>
         </Link>
         {run.status !== 'succeeded' && <RunStatusBadge status={run.status} />}
         {isPartial(run) && <span className="text-st-cancelling">готово частично: {run.doneSteps} из {run.steps}</span>}
