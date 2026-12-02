@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { loadRoots, type Root } from './roots.ts'
 
 // Корень репозитория: server/src/config.ts → на два уровня выше папки src.
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
@@ -20,7 +21,8 @@ export interface Config {
   dataDir: string
   pipelinesDir: string
   loraRoot: string // папка LoRA у ComfyUI; `~` раскрыт
-  outputRoot: string // куда кладём результаты; `~` в начале раскрыт
+  outputRoot: string // куда кладём результаты: путь корня `outputs`; `~` в начале раскрыт
+  roots: Root[] // корни из roots.json (шаг 1г); пути абсолютные, наружу по API не отдаются
   webDist: string // собранный интерфейс; если index.html там нет — сервер отдаёт только API
   leaseSeconds: number // сколько живёт аренда прогона без пульса воркера
   defaultBudget: number // секунд карты на прогон, если в запросе не сказано (проверяется с шага 5)
@@ -29,7 +31,10 @@ export interface Config {
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const host = env.HOST ?? '127.0.0.1' // только локально и тейлнет: в контракте нет ключей доступа
   const dataDir = env.DATA_DIR ?? join(repoRoot, 'data')
+  // Корень `outputs` — OUTPUT_ROOT, пока roots.json не назвал его иначе. Плохой корень (`~`, `/`) — ошибка старта.
+  const roots = loadRoots(env, expandHome(env.OUTPUT_ROOT ?? join(dataDir, 'outputs')))
   return {
+    roots,
     port: Number(env.PORT ?? 8801),
     host,
     hosts: host.split(',').map((h) => h.trim()).filter(Boolean),
@@ -37,7 +42,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     comfyUrl: env.COMFY_URL ?? 'http://127.0.0.1:8188',
     dataDir,
     loraRoot: expandHome(env.LORA_ROOT ?? '~/Desktop/ComfyUI/models/loras'),
-    outputRoot: expandHome(env.OUTPUT_ROOT ?? join(dataDir, 'outputs')),
+    outputRoot: roots.find((r) => r.id === 'outputs')!.path,
     pipelinesDir: env.PIPELINES_DIR ?? join(repoRoot, 'pipelines'),
     webDist: env.WEB_DIST ?? join(repoRoot, 'web', 'dist'),
     // 30 с: пульс раз в 10 с, один пропуск не теряет аренду, а умерший воркер замечен меньше чем за минуту.

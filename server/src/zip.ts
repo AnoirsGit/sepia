@@ -1,11 +1,11 @@
 // Zip с результатами прогона. Собирается потоком: файл читается кусками и сразу уходит клиенту,
 // весь архив в памяти не лежит. Картинки и видео уже сжаты, поэтому кладём без сжатия (ZipPassThrough).
 import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
 import { once } from 'node:events'
-import { basename, extname, join } from 'node:path'
+import { basename, extname } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { Zip, ZipPassThrough, strToU8 } from 'fflate'
+import { GuardError, readablePath } from './guard.ts'
 import type { RunDetail } from '../../shared/types.ts'
 
 export interface ZipPlan {
@@ -20,10 +20,11 @@ export async function planZip(detail: RunDetail, outputRoot: string, onlyStarred
   const used = new Set<string>()
   for (const s of detail.steps) {
     if (s.status !== 'succeeded' || !s.result || (onlyStarred && !s.starred)) continue
-    const abs = join(outputRoot, ...s.result.path.split('/'))
+    let abs: string
     try {
-      if (!(await stat(abs)).isFile()) throw new Error()
-    } catch {
+      abs = await readablePath(outputRoot, s.result.path) // не файл, нет на диске или ссылка наружу — пропуск
+    } catch (e) {
+      if (!(e instanceof GuardError)) throw e
       skipped.push(s.result.path)
       continue
     }

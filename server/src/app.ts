@@ -5,7 +5,7 @@ import { createRun, getRun, hideRun, listRuns, recentRuns, resultsFor, starStep 
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { join, relative } from 'node:path'
 import Fastify from 'fastify'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
@@ -13,6 +13,8 @@ import type { ApiError, NewRun, OutputPlan, Run } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog } from './pipelines.ts'
 import { sendFile } from './files.ts'
+import { GuardError, readablePath, resolveIn, takenIn } from './guard.ts'
+import { publicRoots } from './roots.ts'
 import { gpuStatus } from './comfy.ts'
 import { ping, schemaReady } from './db.ts'
 import { planOutputs } from './naming.ts'
@@ -45,9 +47,9 @@ const STUBS: Array<{ method: 'GET' | 'POST'; url: string; stage: number; note?: 
 async function listDirs(root: string, depth: number, prefix = ''): Promise<string[]> {
   let entries
   try {
-    entries = await readdir(join(root, prefix), { withFileTypes: true })
+    entries = await readdir((await resolveIn(root, prefix, 'read')).real, { withFileTypes: true })
   } catch {
-    return [] // корня ещё нет — папок тоже
+    return [] // корня ещё нет или путь не прошёл guard — папок тоже
   }
   const out: string[] = []
   for (const e of entries) {
@@ -74,8 +76,13 @@ export function buildApp(deps: Deps): FastifyInstance {
   /** Отдать файл из собранного интерфейса; путь не должен выйти из папки dist. */
   async function sendWeb(req: FastifyRequest, reply: FastifyReply): Promise<boolean> {
     const path = decodeURIComponent(req.url.split('?')[0]!)
-    const abs = resolve(config.webDist, '.' + path)
-    if (path !== '/' && abs.startsWith(resolve(config.webDist) + sep) && (await sendFile(req, reply, abs))) return true
+    if (path !== '/') {
+      try {
+        if (await sendFile(req, reply, await readablePath(config.webDist, path.slice(1)))) return true
+      } catch (e) {
+        if (!(e instanceof GuardError)) throw e // нет файла или путь не прошёл guard — отдаём страницу интерфейса
+      }
+    }
     return sendFile(req, reply, webIndex)
   }
   const isApiPath = (url: string) => url === '/api' || url.startsWith('/api/') || url.startsWith('/files/')
@@ -103,8 +110,8 @@ export function buildApp(deps: Deps): FastifyInstance {
 
   /** Корень результатов для показа: путь в домашней папке пишем через `~`. */
   const shownRoot = () => {
-    const home = homedir()
-    return config.outputRoot === home || config.outputRoot.startsWith(home + sep) ? '~' + config.outputRoot.slice(home.length) : config.outputRoot
+    const rel = relative(homedir(), config.outputRoot) // только для показа; границу доступа держит guard.ts
+    return rel === '' ? '~' : rel.startsWith('..') || rel.startsWith('/') ? config.outputRoot : `~/${rel}`
   }
 
   /** Общая проверка тела для /quote и /outputs/plan: пайплайн, params, items, vary, save. Ответ-ошибка уже отправлен, если вернулся null. */
@@ -169,16 +176,23 @@ export function buildApp(deps: Deps): FastifyInstance {
     // Отдача файлов: каждая часть пути — только из безопасных символов, поэтому выйти из папки нельзя.
     // Результаты лежат во вложенных папках (`клиент/баннеры/cat.png`), загрузки — плоско.
     async function serve(req: FastifyRequest, reply: FastifyReply, root: string, rel: string, safeChars: RegExp) {
-      const parts = rel.split('/')
-      const ok = parts.length > 0 && parts.every((p) => p !== '' && !p.startsWith('.') && safeChars.test(p))
-      const abs = resolve(root, ...parts)
-      if (ok && abs.startsWith(resolve(root) + sep) && (await sendFile(req, reply, abs))) return reply
+      // Любой отказ guard (нет файла, «..», симлинк наружу, скрытое) — один и тот же 404: не подсказываем, что снаружи что-то есть.
+      if (rel.split('/').every((p) => safeChars.test(p))) {
+        try {
+          if (await sendFile(req, reply, await readablePath(root, rel))) return reply
+        } catch (e) {
+          if (!(e instanceof GuardError)) throw e
+        }
+      }
       return fail(reply, 404, 'not_found', 'Файла нет.')
     }
     r.get<{ Params: { name: string } }>('/files/uploads/:name', (req, reply) =>
       serve(req, reply, join(config.dataDir, 'uploads'), req.params.name, /^[A-Za-z0-9._-]+$/))
     r.get<{ Params: { '*': string } }>('/files/outputs/*', (req, reply) =>
       serve(req, reply, config.outputRoot, req.params['*'], /^[^\\\u0000-\u001f\u007f]+$/u))
+
+    // Корни, о которых знает sepia: id, подпись, режим. Абсолютных путей по API нет.
+    r.get('/fs/roots', async () => publicRoots(config.roots))
 
     r.get('/outputs/dirs', async () => ({ root: shownRoot(), dirs: await listDirs(config.outputRoot, 3) }))
 
@@ -193,7 +207,7 @@ export function buildApp(deps: Deps): FastifyInstance {
         pipeline: found.pipeline,
         req: body,
         originalOf: (n) => originals.get(n),
-        taken: (path) => existsSync(join(config.outputRoot, ...path.split('/'))),
+        taken: (path) => takenIn(config.outputRoot, path),
         now: new Date(),
         root: shownRoot(),
       })
