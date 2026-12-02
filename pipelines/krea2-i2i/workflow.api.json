@@ -1,0 +1,171 @@
+{
+  "98": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "krea2_turbo_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    },
+    "_meta": {
+      "title": "Model Krea 2"
+    }
+  },
+  "84": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "model": [
+        "98",
+        0
+      ],
+      "lora_name": "krea2/krea2_softwatercolor.safetensors",
+      "strength_model": 0
+    },
+    "_meta": {
+      "title": "Style LoRA"
+    }
+  },
+  "99": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "type": "krea2",
+      "device": "default"
+    },
+    "_meta": {
+      "title": "Text encoder Qwen3-VL 4B"
+    }
+  },
+  "100": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    },
+    "_meta": {
+      "title": "VAE"
+    }
+  },
+  "147": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "input.png"
+    },
+    "_meta": {
+      "title": "Input image"
+    }
+  },
+  "160": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+      "image": [
+        "147",
+        0
+      ],
+      "upscale_method": "lanczos",
+      "megapixels": 1.5,
+      "resolution_steps": 16
+    },
+    "_meta": {
+      "title": "Work size"
+    }
+  },
+  "149": {
+    "class_type": "VAEEncode",
+    "inputs": {
+      "pixels": [
+        "160",
+        0
+      ],
+      "vae": [
+        "100",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Encode"
+    }
+  },
+  "90": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "99",
+        0
+      ],
+      "text": "Professional photograph, natural light, real skin texture, sharp focus, film grain, 8k, photographic detail."
+    },
+    "_meta": {
+      "title": "Positive"
+    }
+  },
+  "161": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "99",
+        0
+      ],
+      "text": "watermark, text, cartoon, illustration, 3d render, plastic skin, blurry"
+    },
+    "_meta": {
+      "title": "Negative"
+    }
+  },
+  "150": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "84",
+        0
+      ],
+      "positive": [
+        "90",
+        0
+      ],
+      "negative": [
+        "161",
+        0
+      ],
+      "latent_image": [
+        "149",
+        0
+      ],
+      "seed": 42,
+      "steps": 10,
+      "cfg": 1.5,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 0.4
+    },
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "30": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "150",
+        0
+      ],
+      "vae": [
+        "100",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Decode"
+    }
+  },
+  "106": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "30",
+        0
+      ],
+      "filename_prefix": "sepia/krea2"
+    },
+    "_meta": {
+      "title": "Save"
+    }
+  }
+}
