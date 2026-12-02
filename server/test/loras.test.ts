@@ -233,3 +233,13 @@ test('семейство по записи в файле важнее папки
   assert.match(validateLoras({ family: 'krea2' }, [{ name: 'krea/old.safetensors', strength: 0.8 }], lookup)[0]!, /не из семейства/)
   assert.match(validateLoras({ family: 'krea2' }, [{ name: 'krea2/нет.safetensors', strength: 1 }], lookup)[0]!, /не найдена/)
 })
+
+test('название-номер задания обучения не показывается: подписью будет имя файла', async () => {
+  const dir = await root()
+  await mkdir(join(dir, 'krea2'))
+  await writeFile(join(dir, 'krea2', 'g.safetensors'), st({ 'modelspec.title': 'dacdp9te878c73ae3340', ss_output_name: 'dacdp9te878c73ae3340' }))
+  await writeFile(join(dir, 'krea2', 'h.safetensors'), st({ 'modelspec.title': 'dacdp9te878c73ae3340', ss_output_name: 'Film grain' }))
+  const all = await listLoras(dir)
+  assert.equal(all.find((f) => f.name === 'krea2/g.safetensors')!.title, null)
+  assert.equal(all.find((f) => f.name === 'krea2/h.safetensors')!.title, 'Film grain')
+})

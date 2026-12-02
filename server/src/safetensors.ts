@@ -75,7 +75,10 @@ export function topTags(raw: unknown, n = 5): string[] {
 /** Название и триггеры из `__metadata__` заголовка. */
 export function metaFromHeader(header: Record<string, any>): LoraMeta {
   const m = (header.__metadata__ ?? {}) as Record<string, unknown>
-  const title = [m['modelspec.title'], m.ss_output_name].find((x) => typeof x === 'string' && x.trim() !== '')
+  // Сервисы обучения пишут в название номер задания («dacdp9te878c73ae3340»): человеку он ничего не говорит,
+  // и LoRA в списке не узнать (02.12). Такое название пропускаем — тогда подписью будет имя файла.
+  const machineId = (s: string) => /^[a-z0-9]{16,}$/i.test(s) && /\d/.test(s) && /[a-z]/i.test(s)
+  const title = [m['modelspec.title'], m.ss_output_name].find((x) => typeof x === 'string' && x.trim() !== '' && !machineId(x.trim()))
   return { triggers: m.ss_tag_frequency ? topTags(m.ss_tag_frequency) : [], title: (title as string | undefined) ?? null, base: baseFamily(m) }
 }
 
