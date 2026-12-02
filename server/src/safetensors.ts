@@ -9,6 +9,22 @@ export class BadSafetensors extends Error {}
 export interface LoraMeta {
   triggers: string[]
   title: string | null
+  /** Под какую модель обучена — по записи в самом файле; null — не сказано или модель нам неизвестна. */
+  base: string | null
+}
+
+/**
+ * Семейство по метаданным обучения. Папка — догадка человека, запись тренера — факт: LoRA Krea 2, положенная
+ * в `loras/krea`, всё равно Krea 2 (02.12: владелец положил так, и sepia её не видела).
+ * Знаем только семейства наших пайплайнов; остальное — null, тогда решает папка.
+ */
+export function baseFamily(m: Record<string, unknown>): string | null {
+  const raw = [m.ss_base_model_version, m['modelspec.architecture']].find((x) => typeof x === 'string' && x.trim() !== '') as string | undefined
+  if (!raw) return null
+  const s = raw.toLowerCase().split('/')[0]!.replace(/[^a-z0-9]/g, '')
+  if (s.startsWith('krea2')) return 'krea2'
+  if (s.startsWith('qwen')) return 'qwen'
+  return null
 }
 
 /** Читает и проверяет заголовок; возвращает JSON-объект. Бросает BadSafetensors с русским объяснением. */
@@ -60,7 +76,7 @@ export function topTags(raw: unknown, n = 5): string[] {
 export function metaFromHeader(header: Record<string, any>): LoraMeta {
   const m = (header.__metadata__ ?? {}) as Record<string, unknown>
   const title = [m['modelspec.title'], m.ss_output_name].find((x) => typeof x === 'string' && x.trim() !== '')
-  return { triggers: m.ss_tag_frequency ? topTags(m.ss_tag_frequency) : [], title: (title as string | undefined) ?? null }
+  return { triggers: m.ss_tag_frequency ? topTags(m.ss_tag_frequency) : [], title: (title as string | undefined) ?? null, base: baseFamily(m) }
 }
 
 /** Файл `<имя>.metadata.json` рядом (формат LoRA Manager): `model_name`, `trainedWords` — сверху или в `civitai`. */

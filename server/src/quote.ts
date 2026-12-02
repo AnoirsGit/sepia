@@ -70,7 +70,7 @@ function validateVary(p: Pipeline, vary: Vary): string[] {
 }
 
 /** Список ошибок проверки параметров по описанию пайплайна; пусто — параметры годны. */
-export function validateParams(p: Pipeline, req: NewRun, opts: { loraExists?: (name: string) => boolean } = {}): string[] {
+export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (name: string) => string | undefined } = {}): string[] {
   const errors: string[] = []
   const params = req.params ?? {}
   const items = req.items ?? []
@@ -81,7 +81,7 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraExists?: (n
   }
 
   errors.push(...validateSave(req.save))
-  errors.push(...validateLoras(p.lora, req.loras, opts.loraExists))
+  errors.push(...validateLoras(p.lora, req.loras, opts.loraFamily))
   const vary = req.vary
   if (vary) errors.push(...validateVary(p, vary))
 

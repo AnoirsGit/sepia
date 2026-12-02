@@ -1,5 +1,5 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
-import { listLoras, startFetch, storeLora, BadLora } from './loras.ts'
+import { familyOfSync, listLoras, startFetch, storeLora, BadLora } from './loras.ts'
 import { planZip, zipStream } from './zip.ts'
 import { createRun, getRun, hideRun, listRuns, recentRuns, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
@@ -131,7 +131,7 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (body.vary !== undefined && (typeof body.vary !== 'object' || body.vary === null || typeof body.vary.param !== 'string' || !Array.isArray(body.vary.values))) {
       return bad('vary должен быть вида { param, values: [...] }.')
     }
-    const errors = validateParams(found.pipeline, body, { loraExists: (n) => existsSync(join(config.loraRoot, ...n.split('/'))) })
+    const errors = validateParams(found.pipeline, body, { loraFamily: (n) => familyOfSync(config.loraRoot, n) })
     return errors.length ? bad(errors.join('; ') + '.') : found
   }
 

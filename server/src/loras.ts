@@ -1,5 +1,5 @@
 // Свои LoRA: список из папки ComfyUI, загрузка файлом, скачивание по ссылке, встраивание в граф.
-import { createWriteStream } from 'node:fs'
+import { closeSync, createWriteStream, openSync, readSync, statSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join, relative, sep } from 'node:path'
@@ -7,7 +7,7 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { LoraFile, LoraUse } from '../../shared/types.ts'
 import type { Workflow } from './pipelines.ts'
-import { BadSafetensors, metaFromHeader, metaFromSidecar, readHeader } from './safetensors.ts'
+import { BadSafetensors, MAX_HEADER, baseFamily, metaFromHeader, metaFromSidecar, readHeader } from './safetensors.ts'
 import type { LoraMeta } from './safetensors.ts'
 
 export const MAX_LORA_BYTES = 2 * 1024 * 1024 * 1024
@@ -24,23 +24,60 @@ const cache = new Map<string, { sig: string; meta: LoraMeta }>() // путь →
 async function metaOf(abs: string, sig: string): Promise<LoraMeta> {
   const hit = cache.get(abs)
   if (hit?.sig === sig) return hit.meta
-  let meta: LoraMeta = { triggers: [], title: null }
+  let meta: LoraMeta = { triggers: [], title: null, base: null }
   try {
     meta = metaFromHeader(await readHeader(abs))
   } catch { /* нет или битый заголовок — остаются пустые значения */ }
   try {
     const side = metaFromSidecar(JSON.parse(await readFile(abs.slice(0, -EXT.length) + '.metadata.json', 'utf8')))
-    meta = { triggers: side.triggers?.length ? side.triggers : meta.triggers, title: side.title ?? meta.title }
+    meta = { triggers: side.triggers?.length ? side.triggers : meta.triggers, title: side.title ?? meta.title, base: meta.base }
   } catch { /* парного файла нет */ }
   cache.set(abs, { sig, meta })
   return meta
 }
 
+const folderOf = (name: string) => (name.includes('/') ? name.split('/')[0]! : '')
+
 async function fileInfo(root: string, abs: string): Promise<LoraFile> {
   const s = await stat(abs)
   const name = relative(root, abs).split(sep).join('/')
-  const meta = await metaOf(abs, `${s.size}:${s.mtimeMs}`)
-  return { name, family: name.includes('/') ? name.split('/')[0]! : '', bytes: s.size, ...meta }
+  const { base, ...meta } = await metaOf(abs, `${s.size}:${s.mtimeMs}`)
+  return { name, family: base ?? folderOf(name), bytes: s.size, ...meta }
+}
+
+/**
+ * Семейство одной LoRA для проверки запроса, синхронно: undefined — файла нет. Заголовок читается только
+ * если список его ещё не прочитал (кэш по размеру и времени), и только сам заголовок.
+ */
+export function familyOfSync(root: string, name: string): string | undefined {
+  const abs = join(root, ...name.split('/'))
+  let s
+  try {
+    s = statSync(abs)
+  } catch {
+    return undefined
+  }
+  if (!s.isFile()) return undefined
+  const hit = cache.get(abs)
+  if (hit?.sig === `${s.size}:${s.mtimeMs}`) return hit.meta.base ?? folderOf(name)
+  let base: string | null = null
+  try {
+    const fd = openSync(abs, 'r')
+    try {
+      const lenBuf = Buffer.alloc(8)
+      readSync(fd, lenBuf, 0, 8, 0)
+      const len = Number(lenBuf.readBigUInt64LE())
+      if (len >= 2 && len <= MAX_HEADER && len <= s.size - 8) {
+        const buf = Buffer.alloc(len)
+        readSync(fd, buf, 0, len, 8)
+        const h = JSON.parse(buf.toString('utf8'))
+        base = baseFamily(h?.__metadata__ ?? {})
+      }
+    } finally {
+      closeSync(fd)
+    }
+  } catch { /* битый заголовок — решает папка */ }
+  return base ?? folderOf(name)
 }
 
 export async function listLoras(root: string, family?: string): Promise<LoraFile[]> {
@@ -219,8 +256,11 @@ export async function startFetch(root: string, family: string, rawUrl: string, o
 
 // ───── запрос ─────
 
-/** Ошибки поля `loras` запроса. `exists` — есть ли файл (его даёт слой с диском). */
-export function validateLoras(lora: { family: string } | undefined, loras: unknown, exists?: (name: string) => boolean): string[] {
+/**
+ * Ошибки поля `loras` запроса. `familyOf` — семейство файла или undefined, если файла нет (его даёт слой с диском,
+ * `familyOfSync`). Без него семейство — по папке в имени.
+ */
+export function validateLoras(lora: { family: string } | undefined, loras: unknown, familyOf?: (name: string) => string | undefined): string[] {
   if (loras === undefined) return []
   if (!Array.isArray(loras)) return ['loras должен быть списком { name, strength }']
   if (loras.length === 0) return []
@@ -233,8 +273,9 @@ export function validateLoras(lora: { family: string } | undefined, loras: unkno
       errors.push(`LoRA «${String(name)}»: нужен путь вида ${lora.family}/имя${EXT}`)
       continue
     }
-    if (!name.startsWith(`${lora.family}/`)) errors.push(`LoRA «${name}» не из семейства «${lora.family}» этого пайплайна`)
-    else if (exists && !exists(name)) errors.push(`LoRA «${name}» не найдена`)
+    const fam = familyOf ? familyOf(name) : folderOf(name)
+    if (fam === undefined) errors.push(`LoRA «${name}» не найдена`)
+    else if (fam !== lora.family) errors.push(`LoRA «${name}» не из семейства «${lora.family}» этого пайплайна`)
     if (typeof l.strength !== 'number' || !Number.isFinite(l.strength) || l.strength < -2 || l.strength > 2) errors.push(`LoRA «${name}»: сила должна быть числом от -2 до 2`)
   }
   return errors
