@@ -3,7 +3,11 @@
   "title": "Krea 2 — только лица",
   "description": "Картинка не перерисовывается: FaceDetailer находит лица и доводит только их. По графу PN KR2 i2i only FaceDetailer.",
   "kind": "image",
-  "group": { "id": "krea2", "label": "Krea 2", "order": 2 },
+  "group": {
+    "id": "krea2",
+    "label": "Krea 2",
+    "order": 2
+  },
   "variant": "только лица",
   "params": [
     {
@@ -20,7 +24,7 @@
       "label": "Модель",
       "node": "Model Krea 2",
       "input": "unet_name",
-      "default": "krea2_turbo_int8_convrot.safetensors",
+      "default": "krea2/krea2_pn_fp8.safetensors",
       "compare": true,
       "hint": "Файлы из models/diffusion_models и unet. Krea 2 Turbo — базовая; PN — дообученная на реализм (людях и коже), fp8",
       "kind": "diffusion",

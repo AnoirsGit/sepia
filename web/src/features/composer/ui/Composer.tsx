@@ -119,7 +119,10 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
 
   const options = useMemo(() => (kind ? pipelines.filter((p) => accepts(p, kind, uploads.length)) : []), [pipelines, kind, uploads.length])
   const primary = options.filter((p) => PRIMARY[p.id])
-  const others = collapseGroups(options.filter((p) => !PRIMARY[p.id])) // группа воркфлоу — одним пунктом
+  // Группа воркфлоу, у которой один вариант уже на главной кнопке (Krea 2 → «Стили»), в «Ещё» не повторяется:
+  // остальные её варианты — переключателем «Воркфлоу» внутри той же кнопки.
+  const primaryGroups = new Set(primary.map((p) => p.group?.id).filter(Boolean))
+  const others = collapseGroups(options.filter((p) => !PRIMARY[p.id] && !(p.group && primaryGroups.has(p.group.id)))) // группа — одним пунктом
   const variants = pipeline ? variantsOf(options, pipeline) : []
   const familyOf = useCallback((name: string) => loraList?.find((l) => l.name === name)?.family ?? pipeline?.lora?.family, [loraList, pipeline])
   const eachParam = pipeline ? mediaParam(pipeline) : undefined

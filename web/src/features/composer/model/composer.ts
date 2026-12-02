@@ -4,7 +4,8 @@ import { buildRequest, defaultValues, loadSave, selectPreset, setPresetVary, typ
 /** Главные кнопки полосы: известные пайплайны получают человеческое слово; остальные уходят в «Ещё». */
 export const PRIMARY: Record<string, { word: string; kind: 'image' | 'video' }> = {
   upscale: { word: 'Апскейл', kind: 'image' },
-  'style-edit': { word: 'Стили', kind: 'image' },
+  // Стили — на Krea 2 по графу владельца (PN); Qwen Edit остаётся в «Ещё» (решение 03.12).
+  'krea2-i2i': { word: 'Стили', kind: 'image' },
   'upscale-video': { word: 'Видео', kind: 'video' },
 }
 
