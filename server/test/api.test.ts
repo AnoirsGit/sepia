@@ -61,9 +61,6 @@ test('/pipelines и /pipelines/:id', async () => {
 test('заглушки отвечают 501 с номером этапа из контракта', async () => {
   const { app } = await testApp()
   const stubs: Array<[string, string, number]> = [
-    ['POST', '/runs', 1],
-    ['GET', '/runs', 1],
-    ['GET', '/runs/abc', 1],
     ['POST', '/runs/abc/cancel', 4],
     ['POST', '/runs/abc/approve', 5],
     ['GET', '/runs/abc/events', 4],

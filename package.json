@@ -18,6 +18,7 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
     "check:pipelines": "npm run check:pipelines -w server",
     "build": "npm run build -w web",
-    "start": "ops/start.sh"
+    "start": "ops/start.sh",
+    "worker": "npm run worker -w server"
   }
 }

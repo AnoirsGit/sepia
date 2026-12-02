@@ -21,6 +21,8 @@ export interface Config {
   pipelinesDir: string
   outputRoot: string // куда кладём результаты; `~` в начале раскрыт
   webDist: string // собранный интерфейс; если index.html там нет — сервер отдаёт только API
+  leaseSeconds: number // сколько живёт аренда прогона без пульса воркера
+  defaultBudget: number // секунд карты на прогон, если в запросе не сказано (проверяется с шага 5)
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -36,5 +38,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     outputRoot: expandHome(env.OUTPUT_ROOT ?? join(dataDir, 'outputs')),
     pipelinesDir: env.PIPELINES_DIR ?? join(repoRoot, 'pipelines'),
     webDist: env.WEB_DIST ?? join(repoRoot, 'web', 'dist'),
+    // 30 с: пульс раз в 10 с, один пропуск не теряет аренду, а умерший воркер замечен меньше чем за минуту.
+    leaseSeconds: Number(env.LEASE_SECONDS ?? 30),
+    defaultBudget: Number(env.BUDGET_DEFAULT ?? 600),
   }
 }

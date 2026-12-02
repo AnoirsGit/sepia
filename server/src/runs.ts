@@ -1,0 +1,136 @@
+// Прогоны в базе: создать (вместе со всеми шагами), прочитать список и один прогон.
+// Здесь нет ничего про аренду — это lease.ts. Здесь только «что лежит в таблицах и как это показать».
+import type pg from 'pg'
+import type { NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
+
+/** Учётных записей нет (docs/contract.md): все прогоны — владельца. Колонки tenant/user есть в схеме курса. */
+export const OWNER = '00000000-0000-0000-0000-000000000001'
+
+/** Что лежит в runs.input. Шаги считаются отсюда же, поэтому храним всё, из чего они получились. */
+export interface RunInput {
+  pipeline: string
+  params: Record<string, string | number>
+  items: Array<string | number>
+  vary: Vary | null
+  save: SaveOptions | null
+}
+
+/**
+ * Сколько шагов и какой файл и вариант у шага `seq`.
+ * Шаги идут «файл за файлом, внутри — все варианты»: seq = i × V + v + 1 (docs/architecture.md, «База»).
+ * Без файлов шаг один; без сравнения вариант один.
+ */
+export function stepCount(input: RunInput): number {
+  return Math.max(1, input.items.length) * (input.vary?.values.length ?? 1)
+}
+export function itemOf(input: RunInput, seq: number): { item: string | number | null; variant: string | number | null } {
+  const V = input.vary?.values.length ?? 1
+  const i = Math.floor((seq - 1) / V)
+  const v = (seq - 1) % V
+  return { item: input.items[i] ?? null, variant: input.vary ? input.vary.values[v]! : null }
+}
+
+/** Пишет событие. Вызывать только внутри транзакции, где перед этим обновлена строка прогона (урок 04). */
+export async function addEvent(c: pg.PoolClient | pg.Pool, runId: string, type: RunEvent['type'], payload: Record<string, unknown> = {}) {
+  await c.query('INSERT INTO events (run_id, type, payload) VALUES ($1, $2, $3)', [runId, type, payload])
+}
+
+/**
+ * Прогон и все его шаги — одной транзакцией. Если упадём посередине, не останется прогона без шагов:
+ * воркер взял бы его и не знал, что делать.
+ */
+export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number): Promise<Run> {
+  const input: RunInput = {
+    pipeline: pipeline.id,
+    params: req.params ?? {},
+    items: req.items ?? [],
+    vary: req.vary ?? null,
+    save: req.save ?? null,
+  }
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const { rows } = await c.query(
+      `INSERT INTO runs (tenant_id, user_id, input, budget_credits) VALUES ($1, $1, $2, $3) RETURNING id`,
+      [OWNER, input, req.budgetCredits ?? defaultBudget],
+    )
+    const runId: string = rows[0].id
+    const n = stepCount(input)
+    for (let seq = 1; seq <= n; seq++) {
+      // Ключ шага пишется сейчас, до любого вызова провайдера: он один и тот же при любом повторе (урок 02).
+      await c.query('INSERT INTO steps (run_id, seq, kind, idempotency_key) VALUES ($1, $2, $3, $4)', [runId, seq, 'generate' satisfies StepKind, `${runId}:${seq}`])
+    }
+    await addEvent(c, runId, 'run.queued', { steps: n })
+    await c.query('COMMIT')
+    return (await getRun(pool, runId))!.run
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+// Одна выборка на список и на один прогон: место в очереди и число готовых шагов считает база.
+const RUN_SELECT = `
+  SELECT r.*,
+    (SELECT count(*) FROM steps s WHERE s.run_id = r.id)::int AS steps_total,
+    (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.status IN ('succeeded', 'failed', 'cancelled'))::int AS steps_done,
+    CASE WHEN r.status = 'queued' THEN
+      (SELECT count(*) FROM runs q WHERE q.status = 'queued' AND (q.created_at, q.id) <= (r.created_at, r.id))::int
+    END AS position
+  FROM runs r`
+
+interface RunRow {
+  id: string; status: RunStatus; input: RunInput; budget_credits: number; spent_credits: number; attempt: number
+  cancel_requested: boolean; error: string | null; created_at: Date; updated_at: Date
+  steps_total: number; steps_done: number; position: number | null
+}
+
+function toRun(r: RunRow): Run {
+  return {
+    id: r.id,
+    pipelineId: r.input.pipeline,
+    status: r.status,
+    params: r.input.params,
+    items: r.input.items,
+    vary: r.input.vary,
+    save: r.input.save,
+    steps: r.steps_total,
+    doneSteps: r.steps_done,
+    budgetCredits: r.budget_credits,
+    spentCredits: r.spent_credits,
+    attempt: r.attempt,
+    cancelRequested: r.cancel_requested,
+    error: r.error,
+    position: r.position,
+    createdAt: r.created_at.toISOString(),
+    updatedAt: r.updated_at.toISOString(),
+  }
+}
+
+/** Свежие сверху; сто последних — на экране очереди больше не нужно. */
+export async function listRuns(pool: pg.Pool): Promise<Run[]> {
+  const { rows } = await pool.query<RunRow>(`${RUN_SELECT} ORDER BY r.created_at DESC LIMIT 100`)
+  return rows.map(toRun)
+}
+
+export async function getRun(pool: pg.Pool, id: string): Promise<RunDetail | null> {
+  if (!/^[0-9a-f-]{36}$/.test(id)) return null // не UUID — такого прогона точно нет, а базе кривой id не нравится
+  const { rows } = await pool.query<RunRow>(`${RUN_SELECT} WHERE r.id = $1`, [id])
+  if (!rows[0]) return null
+  const run = toRun(rows[0])
+  const input = rows[0].input
+  const steps = await pool.query<{ seq: number; kind: StepKind; status: StepStatus; idempotency_key: string; provider_job_id: string | null; result: Step['result']; error: string | null; updated_at: Date }>(
+    'SELECT * FROM steps WHERE run_id = $1 ORDER BY seq', [id])
+  const events = await pool.query<{ id: string; type: RunEvent['type']; payload: Record<string, unknown>; created_at: Date }>(
+    'SELECT * FROM events WHERE run_id = $1 ORDER BY id', [id])
+  return {
+    run,
+    steps: steps.rows.map((s) => ({
+      runId: id, seq: s.seq, kind: s.kind, status: s.status, idempotencyKey: s.idempotency_key,
+      providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, updatedAt: s.updated_at.toISOString(),
+    })),
+    events: events.rows.map((e) => ({ id: Number(e.id), runId: id, type: e.type, payload: e.payload, createdAt: e.created_at.toISOString() })),
+  }
+}

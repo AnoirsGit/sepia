@@ -1,4 +1,5 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
+import { createRun, getRun, listRuns } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -32,9 +33,6 @@ function fail(reply: FastifyReply, status: number, error: string, message: strin
 // Заглушки: адрес из контракта есть, настоящая работа — на этапе из таблицы контракта.
 const STUBS: Array<{ method: 'GET' | 'POST'; url: string; stage: number; note?: string }> = [
   { method: 'GET', url: '/results', stage: 1, note: ' (этап 1б)' }, // ApiError.stage — число, поэтому «1б» говорим словами
-  { method: 'POST', url: '/runs', stage: 1 },
-  { method: 'GET', url: '/runs', stage: 1 },
-  { method: 'GET', url: '/runs/:id', stage: 1 },
   { method: 'POST', url: '/runs/:id/cancel', stage: 4 },
   { method: 'POST', url: '/runs/:id/approve', stage: 5 },
   { method: 'GET', url: '/runs/:id/events', stage: 4 },
@@ -197,6 +195,24 @@ export function buildApp(deps: Deps): FastifyInstance {
         root: shownRoot(),
       })
       return plan
+    })
+
+    // Прогоны (шаг 1). Без базы их негде хранить — 503, а не падение.
+    const needDb = (reply: FastifyReply) => (pool ? null : fail(reply, 503, 'not_ready', 'База не подключена.'))
+
+    r.post<{ Body: NewRun }>('/runs', async (req, reply) => {
+      const found = checkRun(req.body, reply)
+      if (!found) return reply
+      if (needDb(reply)) return reply
+      return reply.code(201).send(await createRun(pool!, found.pipeline, req.body, config.defaultBudget))
+    })
+
+    r.get('/runs', async (_req, reply) => needDb(reply) ?? listRuns(pool!))
+
+    r.get<{ Params: { id: string } }>('/runs/:id', async (req, reply) => {
+      if (needDb(reply)) return reply
+      const detail = await getRun(pool!, req.params.id)
+      return detail ?? fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
     })
 
     r.post<{ Body: NewRun }>('/quote', async (req, reply) => {

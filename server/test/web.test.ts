@@ -42,7 +42,7 @@ test('нет web/dist: только API, неизвестный адрес — n
   const { app } = await testApp({ WEB_DIST: '/нет/такой/папки' })
   assert.equal((await app.inject({ url: '/' })).statusCode, 404)
   assert.equal((await app.inject({ url: '/api/health' })).json().ok, true)
-  assert.equal((await app.inject({ url: '/api/runs' })).json().stage, 1)
+  assert.equal((await app.inject({ url: '/api/runs/abc/cancel', method: 'POST' })).json().stage, 4) // /api/* — это API, даже без собранного интерфейса
 })
 
 test('HOST списком: рабочий адрес поднялся, недоступный пропущен с сообщением', async () => {
