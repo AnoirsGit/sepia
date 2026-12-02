@@ -1,6 +1,6 @@
 // Настройки из окружения. Значения по умолчанию — для запуска на этой машине без .env.
 import { fileURLToPath } from 'node:url'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { loadRoots, type Root } from './roots.ts'
 
@@ -12,7 +12,21 @@ export function expandHome(p: string): string {
   return p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p
 }
 
+/** Времена gate (шаг 3): лестница простоя, пульс, ожидание запуска. Всё в миллисекундах; в окружении — в минутах и секундах. */
+export interface GateConfig {
+  unit: string // служба пользователя, которая запускает ComfyUI
+  tickMs: number // как часто gate смотрит на мир и пишет пульс
+  staleMs: number // пульс старше этого — gate считается молчащим (offline)
+  freeAfterMs: number // простой, после которого выгружаем модели (/free)
+  stopAfterMs: number // простой, после которого гасим службу
+  recentMs: number // чужая или своя задача моложе этого не даёт погасить
+  startTimeoutMs: number // сколько ждать ответа ComfyUI после запуска
+  retryMs: number // через сколько повторять запуск после неудачи, если работа ещё ждёт
+}
+
 export interface Config {
+  executorName: string // имя строки в executors: машина, где стоит карта
+  gate: GateConfig
   port: number
   host: string // как задано: может быть списком через запятую
   hosts: string[] // адреса, на которых слушаем
@@ -36,7 +50,19 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const dataDir = env.DATA_DIR ?? join(repoRoot, 'data')
   // Корень `outputs` — OUTPUT_ROOT, пока roots.json не назвал его иначе. Плохой корень (`~`, `/`) — ошибка старта.
   const roots = loadRoots(env, expandHome(env.OUTPUT_ROOT ?? join(dataDir, 'outputs')))
+  const min = (v: string | undefined, d: number) => Number(v ?? d) * 60_000
   return {
+    executorName: env.EXECUTOR_NAME ?? hostname(),
+    gate: {
+      unit: env.COMFY_UNIT ?? 'sepia-comfy.service',
+      tickMs: Number(env.GATE_TICK_MS ?? 3000),
+      staleMs: Number(env.GATE_STALE_S ?? 15) * 1000,
+      freeAfterMs: min(env.GATE_FREE_AFTER_MIN, 2),
+      stopAfterMs: min(env.GATE_STOP_AFTER_MIN, 20),
+      recentMs: min(env.GATE_RECENT_MIN, 10),
+      startTimeoutMs: Number(env.GATE_START_TIMEOUT_S ?? 240) * 1000,
+      retryMs: min(env.GATE_RETRY_MIN, 5),
+    },
     roots,
     port: Number(env.PORT ?? 8801),
     host,

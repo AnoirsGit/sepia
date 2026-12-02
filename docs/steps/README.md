@@ -15,3 +15,4 @@
 | 1г | [01d-paths-guard.md](01d-paths-guard.md) | ✅ 02.12.2026 |
 | 1д | [01e-folders.md](01e-folders.md) | ✅ 02.12.2026 |
 | 2 | [02-no-duplicates.md](02-no-duplicates.md) | ✅ 02.12.2026 |
+| 3 из дизайна 02.12 | [03-gate-and-comfy-lifecycle.md](03-gate-and-comfy-lifecycle.md) — запуск ComfyUI по требованию, «Играю до …», «Карта» | ✅ 02.12.2026 (живой запуск службы ждёт слова владельца) |

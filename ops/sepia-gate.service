@@ -1,0 +1,20 @@
+# sepia-gate — привратник карты: поднимает ComfyUI, когда есть работа, гасит по лестнице простоя, держит один
+# websocket к нему и пишет строку состояния в базу. Путь к репозиторию подставляет ops/install.sh вместо @REPO@.
+#
+# Отдельный процесс и отдельная служба нарочно: воркера можно убить (kill -9), ComfyUI при этом живёт; gate можно
+# перезапустить — ComfyUI живёт в своей службе sepia-comfy, а не у gate под рукой. Один на машину: второй
+# экземпляр видит блокировку в базе и выходит с кодом 0 (его Restart=on-failure не перезапускает).
+# Порядок запуска не задан, как у воркера: базу gate ждёт сам (migrateUntilReady).
+[Unit]
+Description=sepia — привратник карты (gate)
+PartOf=sepia.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/env node @REPO@/server/src/gate-main.ts
+WorkingDirectory=@REPO@
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=sepia.target

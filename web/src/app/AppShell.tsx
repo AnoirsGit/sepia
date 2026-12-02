@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router'
 import { Lightbox } from '@/features/lightbox/ui/Lightbox'
-import { GpuLine } from '@/widgets/gpu-strip/GpuStrip'
+import { GpuBadge, GpuLine } from '@/widgets/gpu-strip/GpuStrip'
 import { DemoBanner } from '@/widgets/demo-banner/DemoBanner'
-import { IconChevronsLeft, IconChevronsRight, IconClose, IconCompare, IconExternal, IconJournal, IconMenu, IconPipeline, IconQueue } from '@/shared/ui/icons'
+import { IconChevronsLeft, IconChevronsRight, IconClose, IconCompare, IconExternal, IconJournal, IconMap, IconMenu, IconPipeline, IconQueue } from '@/shared/ui/icons'
 
 const NAV = [
   { to: '/', label: 'Лента', end: true, icon: <IconQueue /> },
+  { to: '/map', label: 'Карта', icon: <IconMap /> },
   { to: '/compare', label: 'Сравнение', icon: <IconCompare /> },
   { to: '/journal', label: 'Журнал', icon: <IconJournal /> },
   { to: '/actions', label: 'Все действия', icon: <IconPipeline /> },
@@ -101,7 +102,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="fixed inset-x-0 top-0 z-30 flex h-12 items-center gap-3 border-b border-line bg-panel px-3 md:hidden">
         <button type="button" onClick={() => setDrawer(true)} aria-label="Открыть меню" aria-expanded={drawer} className="grid size-9 cursor-pointer place-items-center rounded-md hover:bg-raise"><IconMenu /></button>
         <Logo /><span className="font-semibold tracking-wide">sepia</span>
-        <span className="ml-auto"><GpuLine compact /></span>
+        <span className="ml-auto min-w-0"><GpuBadge /></span>
       </header>
       {drawer && <div className="fixed inset-0 z-40 bg-black/50 md:hidden" onClick={() => setDrawer(false)} aria-hidden />}
       <aside aria-label="Меню" className={`fixed inset-y-0 left-0 z-50 w-64 max-w-[85vw] border-r border-line shadow-xl transition-transform duration-200 md:hidden ${drawer ? 'translate-x-0' : '-translate-x-full'}`} inert={!drawer}>

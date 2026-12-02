@@ -183,6 +183,47 @@ export interface GpuStatus {
   queuePending: number // сколько ждёт в его собственной очереди (в т.ч. чужих, не наших)
 }
 
+/**
+ * Состояние исполнителя (шаг 3): семь слов. `external` — ComfyUI запущен не нами: используем, не гасим и не выгружаем.
+ * `offline` — gate молчит (пульс старый): ПК не в сети или служба стоит.
+ */
+export type ExecutorState = 'ready' | 'starting' | 'sleeping' | 'held' | 'external' | 'failed' | 'offline'
+
+export interface Executor {
+  name: string
+  state: ExecutorState
+  reason: string // одной фразой, по-русски: «подниму, когда будет работа», «пауза до 03:00 · …»
+  since: string | null // с какого времени держится это состояние
+  comfyOwned: boolean // ComfyUI запущен нашей службой sepia-comfy
+  vramUsedMb: number | null
+  vramTotalMb: number | null
+  desired: 'up' | 'auto' | 'hold'
+  holdUntil: string | null // «Играю до …»; только пока desired = hold
+  heartbeatAt: string | null
+}
+
+/** Откуда задача в очереди ComfyUI: наш шаг (prompt_id посчитан из ключа шага) или чужая. */
+export type ComfySource = 'sepia' | 'чужая'
+
+export interface ComfyJob {
+  id: string
+  status: 'running' | 'pending'
+  source: ComfySource
+  createdAt: string | null
+  runId?: string // только у наших
+  seq?: number
+  /** Только у наших и только у идущей: ComfyUI шлёт проценты лишь тому, кто поставил задачу. */
+  progress?: { value: number; max: number; percent: number }
+}
+
+/** Снимок очереди ComfyUI, который сделал gate (сервер к ComfyUI не ходит). */
+export interface ComfyQueue {
+  state: ExecutorState
+  at: string | null // когда gate сделал снимок; null — снимка нет
+  running: ComfyJob[]
+  pending: ComfyJob[]
+}
+
 export interface NewRun {
   pipelineId: string
   params: Record<string, string | number> // общие для всех шагов
@@ -413,6 +454,14 @@ export interface ApiError {
 export interface Api {
   health(): Promise<{ ok: true; version: string; db: 'up' | 'down' }>
   gpu(): Promise<GpuStatus>
+  /** Состояние исполнителя: запущена ли карта и почему (читается из базы, пишет sepia-gate). */
+  executor(): Promise<Executor>
+  /** «Запустить» (up) — разово поднять ComfyUI; auto — вернуть автоматику и снять паузу. */
+  setDesired(desired: 'up' | 'auto'): Promise<Executor>
+  /** «Играю до …»: ISO-время конца паузы; null — снять паузу. */
+  setHold(until: string | null): Promise<Executor>
+  /** Очередь ComfyUI: идущая и ждущие задачи, наши и чужие. */
+  comfyQueue(): Promise<ComfyQueue>
   listPipelines(): Promise<Pipeline[]>
   getPipeline(id: string): Promise<Pipeline>
   /** Картинка, видео или zip с картинками. */

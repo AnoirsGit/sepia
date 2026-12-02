@@ -44,6 +44,10 @@ export function createHttpApi(): Api {
   return {
     health: () => call('/health'),
     gpu: () => call('/gpu'),
+    executor: () => call('/executor'),
+    setDesired: (desired) => call('/executor/desired', json({ desired })),
+    setHold: (until) => call('/executor/hold', json({ until })),
+    comfyQueue: () => call('/comfy/queue'),
     listPipelines: () => call('/pipelines'),
     getPipeline: (id) => call(`/pipelines/${encodeURIComponent(id)}`),
     async upload(file, name) {

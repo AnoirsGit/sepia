@@ -7,6 +7,7 @@ import { loadPipelines } from './pipelines.ts'
 import { executeRun } from './execute.ts'
 import { ComfyClient, ComfyUnreachable, comfyReady } from './providers/comfy.ts'
 import { workerLoop } from './worker.ts'
+import { RunPaused, gateHold, gateReadiness } from './executor.ts'
 
 const config = loadConfig()
 const pool = createPool(config.databaseUrl)
@@ -29,11 +30,15 @@ await workerLoop(pool, {
   idleMs: 1000,
   exclusive: process.env.EXCLUSIVE !== '0', // одна карта — один прогон; 0 — только для тестов очереди
   stop: stop.signal,
-  ...(stubMs === null ? { ready: () => comfyReady(config.comfyUrl), waiting: (e: unknown) => (e instanceof ComfyUnreachable ? e.message : null) } : {}),
+  // Готовность и «Играю» — из строки executors, пока gate жив; молчит — прежняя прямая проверка. ComfyUI воркер не трогает.
+  ...(stubMs === null ? {
+    ready: () => gateReadiness(pool, config.executorName, config.gate.staleMs, () => comfyReady(config.comfyUrl)),
+    waiting: (e: unknown) => (e instanceof ComfyUnreachable || e instanceof RunPaused ? e.message : null),
+  } : {}),
   log,
   work:
     stubMs === null
-      ? (lease, alive) => executeRun({ pool, config, catalog, comfy: new ComfyClient(config.comfyUrl), log }, lease, alive)
+      ? (lease, alive) => executeRun({ pool, config, catalog, comfy: new ComfyClient(config.comfyUrl), log, pause: () => gateHold(pool, config.executorName, config.gate.staleMs) }, lease, alive)
       : async () => { if (stubMs) await new Promise((r) => setTimeout(r, stubMs)) },
 })
 await pool.end()

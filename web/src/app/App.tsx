@@ -2,8 +2,10 @@ import { useEffect } from 'react'
 import { BrowserRouter, Outlet, Route, Routes } from 'react-router'
 import { feedInterval, useRuns } from '@/entities/run/model/store'
 import { usePipelines } from '@/entities/pipeline/model/store'
+import { useExecutor } from '@/entities/executor/model/store'
 import { AppShell } from './AppShell'
 import { ActionsPage } from '@/pages/actions/ActionsPage'
+import { MapPage } from '@/pages/map/MapPage'
 import { JournalPage } from '@/pages/journal/JournalPage'
 import { NewRunPage } from '@/pages/new-run/NewRunPage'
 import { PipelinesPage } from '@/pages/pipelines/PipelinesPage'
@@ -26,6 +28,13 @@ function Layout() {
     const t = setInterval(() => void refresh(), interval)
     return () => clearInterval(t)
   }, [refresh, interval])
+  // Состояние исполнителя — одна строка из базы: опрашиваем часто (3 с), чтобы «запускается… 0:23» не отставало.
+  const refreshExecutor = useExecutor((s) => s.refresh)
+  useEffect(() => {
+    void refreshExecutor()
+    const t = setInterval(() => void refreshExecutor(), 3000)
+    return () => clearInterval(t)
+  }, [refreshExecutor])
   return <AppShell><Outlet /></AppShell>
 }
 
@@ -42,6 +51,7 @@ export function App() {
           <Route path="runs/:id/compare" element={<RunComparePage />} />
           <Route path="actions" element={<ActionsPage />} />
           <Route path="pipelines" element={<PipelinesPage />} />
+          <Route path="map" element={<MapPage />} />
           <Route path="journal" element={<JournalPage />} />
           <Route path="*" element={<p className="text-mute">Такой страницы нет.</p>} />
         </Route>

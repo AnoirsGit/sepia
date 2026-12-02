@@ -38,6 +38,10 @@ function fsOriginalUrl(name: string): string {
 export const api: Api = {
   health: () => pick('health').health(),
   gpu: () => pick('gpu').gpu(),
+  executor: () => pick('executor').executor(),
+  setDesired: (d) => pick('setDesired').setDesired(d),
+  setHold: (u) => pick('setHold').setHold(u),
+  comfyQueue: () => pick('comfyQueue').comfyQueue(),
   listPipelines: () => pick('listPipelines').listPipelines(),
   getPipeline: (id) => pick('getPipeline').getPipeline(id),
   upload: (f, n) => pick('upload').upload(f, n),

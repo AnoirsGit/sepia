@@ -87,7 +87,7 @@ const RUN_SELECT = `
       (SELECT count(*) FROM runs q WHERE q.status = 'queued' AND (q.created_at, q.id) <= (r.created_at, r.id))::int
     END AS position,
     CASE WHEN r.status = 'queued' THEN
-      (SELECT e.type || '|' || COALESCE(e.payload->>'since', '') FROM events e WHERE e.run_id = r.id ORDER BY e.id DESC LIMIT 1)
+      (SELECT e.type || '|' || COALESCE(e.payload->>'since', '') || '|' || COALESCE(e.payload->>'reason', '') FROM events e WHERE e.run_id = r.id ORDER BY e.id DESC LIMIT 1)
     END AS last_event
   FROM runs r`
 
@@ -100,8 +100,11 @@ interface RunRow {
 /** Одна фраза «почему ждёт»: из последнего события, без отдельной таблицы. */
 export function reasonOf(r: Pick<RunRow, 'status' | 'position' | 'last_event'>): string | null {
   if (r.status !== 'queued') return null
-  const [type, since] = (r.last_event ?? '').split('|')
+  const [type, since, ...rest] = (r.last_event ?? '').split('|')
   if (type === 'run.waiting_comfy') {
+    // Причину от gate («пауза до 03:00», «жду ComfyUI: запускается…») показываем как есть; прежняя «не отвечает» — со временем.
+    const why = rest.join('|')
+    if (why && why !== 'не отвечает' && !why.startsWith('ComfyUI не отвечает')) return why
     const at = since ? new Date(since) : null
     const clock = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' }) : null
     return clock ? `жду ComfyUI: не отвечает с ${clock}` : 'жду ComfyUI: не отвечает'
@@ -224,7 +227,9 @@ export async function markWaitingComfy(pool: pg.Pool, since: Date, reason = 'н�
     `INSERT INTO events (run_id, type, payload)
      SELECT q.id, 'run.waiting_comfy', jsonb_build_object('since', $1::text, 'reason', $2::text)
      FROM runs q WHERE q.status = 'queued'
-       AND COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> 'run.waiting_comfy'`,
+       AND (COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> 'run.waiting_comfy'
+         -- причина сменилась (пауза → запуск): новая строка. Прежнее «не отвечает» не повторяется — одна запись на простой.
+         OR ($2::text <> 'не отвечает' AND COALESCE((SELECT e.payload->>'reason' FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> $2::text))`,
     [since.toISOString(), reason],
   )
   return r.rowCount ?? 0

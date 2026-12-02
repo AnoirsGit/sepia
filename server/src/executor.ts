@@ -1,0 +1,182 @@
+// Исполнитель (шаг 3): строка `executors` и всё, что её читает и пишет. Здесь нет ни ComfyUI, ни systemd —
+// только база, чтобы сервер, воркер и gate видели одно и то же одними и теми же словами.
+//
+// Правило: пишет состояние только gate; сервер пишет лишь `desired` и `hold_until` (кнопки); воркер только читает.
+import type pg from 'pg'
+import type { ComfyJob, Executor, ExecutorState } from '../../shared/types.ts'
+
+export type Desired = 'up' | 'auto' | 'hold'
+
+/** Время «14:05» по местным часам: так его видит человек и так оно попадает в причину ожидания. */
+export const clockOf = (ms: number): string => new Date(ms).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })
+
+/** Прогон отпущен на границе шагов: владелец играет. Воркер превращает это в `release` с этой фразой. */
+export class RunPaused extends Error {}
+
+interface Row {
+  name: string
+  state: ExecutorState
+  reason: string
+  since: Date
+  comfy_owned: boolean
+  vram_used_mb: number | null
+  vram_total_mb: number | null
+  desired: Desired
+  desired_at: Date | null
+  hold_until: Date | null
+  heartbeat: Date | null
+  queue: ComfyJob[]
+  queue_at: Date | null
+}
+
+export async function readRow(pool: pg.Pool, name: string): Promise<Row | null> {
+  const { rows } = await pool.query<Row>('SELECT * FROM executors WHERE name = $1', [name])
+  return rows[0] ?? null
+}
+
+export interface ExecutorView extends Executor {
+  gate: 'alive' | 'absent' // пульс свежий или нет: от этого зависит, верить ли строке
+  queue: ComfyJob[]
+  queueAt: string | null
+}
+
+/**
+ * Что видят все: строка + возраст пульса. Пульс старый или строки нет — `offline` и честная причина.
+ * Пауза, которая уже истекла, не показывается: `held` в строке мог пережить своё время на один тик gate.
+ */
+export function viewOf(row: Row | null, name: string, now: number, staleMs: number): ExecutorView {
+  const beat = row?.heartbeat?.getTime() ?? null
+  const alive = beat != null && now - beat <= staleMs
+  const holdMs = row?.hold_until?.getTime() ?? null
+  const holdOn = row?.desired === 'hold' && holdMs != null && holdMs > now
+  if (!row || !alive) {
+    return {
+      name, state: 'offline', since: row?.heartbeat?.toISOString() ?? null, comfyOwned: false,
+      reason: !row ? 'sepia-gate ещё ни разу не запускался' : 'sepia-gate молчит: ПК не в сети или служба стоит',
+      vramUsedMb: null, vramTotalMb: null, desired: row?.desired ?? 'auto', holdUntil: holdOn ? row!.hold_until!.toISOString() : null,
+      heartbeatAt: row?.heartbeat?.toISOString() ?? null, gate: 'absent', queue: [], queueAt: null,
+    }
+  }
+  let state = row.state
+  let reason = row.reason
+  // Строка говорит «пауза», а время вышло, и gate ещё не снял её: для читателя паузы уже нет.
+  if (state === 'held' && !holdOn) { state = 'sleeping'; reason = 'пауза закончилась' }
+  return {
+    name, state, reason, since: row.since.toISOString(), comfyOwned: row.comfy_owned,
+    vramUsedMb: row.vram_used_mb, vramTotalMb: row.vram_total_mb,
+    desired: holdOn ? 'hold' : row.desired === 'hold' ? 'auto' : row.desired,
+    holdUntil: holdOn ? row.hold_until!.toISOString() : null,
+    heartbeatAt: row.heartbeat!.toISOString(), gate: 'alive', queue: row.queue ?? [], queueAt: row.queue_at?.toISOString() ?? null,
+  }
+}
+
+export async function executorView(pool: pg.Pool, name: string, now: number, staleMs: number): Promise<ExecutorView> {
+  return viewOf(await readRow(pool, name), name, now, staleMs)
+}
+
+/** Кнопка «Запустить» (up) или «снять паузу / вернуть автоматику» (auto). Строки ещё нет — создаём пустую, gate её дополнит. */
+export async function setDesired(pool: pg.Pool, name: string, desired: 'up' | 'auto'): Promise<void> {
+  await pool.query(
+    `INSERT INTO executors (name, desired, desired_at) VALUES ($1, $2, now())
+     ON CONFLICT (name) DO UPDATE SET desired = $2, desired_at = now(), hold_until = NULL`,
+    [name, desired],
+  )
+}
+
+/** «Играю до …»; `until` = null снимает паузу. */
+export async function setHold(pool: pg.Pool, name: string, until: Date | null): Promise<void> {
+  if (!until) {
+    await pool.query(
+      `INSERT INTO executors (name) VALUES ($1)
+       ON CONFLICT (name) DO UPDATE SET hold_until = NULL, desired = CASE WHEN executors.desired = 'hold' THEN 'auto' ELSE executors.desired END`,
+      [name],
+    )
+    return
+  }
+  await pool.query(
+    `INSERT INTO executors (name, desired, desired_at, hold_until) VALUES ($1, 'hold', now(), $2)
+     ON CONFLICT (name) DO UPDATE SET desired = 'hold', desired_at = now(), hold_until = $2`,
+    [name, until],
+  )
+}
+
+/**
+ * Готова ли карта принять работу — с точки зрения воркера. Пока gate жив, верим строке; молчит — прежняя прямая
+ * проверка ComfyUI (`direct`), чтобы без gate ничего не ломалось. Воркер ComfyUI не запускает и не гасит никогда.
+ * Причина — готовая фраза для очереди: её прочтёт человек у ждущего прогона.
+ */
+export async function gateReadiness(
+  pool: pg.Pool, name: string, staleMs: number, direct: () => Promise<boolean>, now = Date.now(),
+): Promise<{ ok: boolean; reason: string }> {
+  let v: ExecutorView | null = null
+  try { v = await executorView(pool, name, now, staleMs) } catch { /* база моргнула — как будто gate нет */ }
+  if (!v || v.gate === 'absent') return { ok: await direct(), reason: 'не отвечает' }
+  if (v.state === 'ready' || v.state === 'external') return { ok: true, reason: '' }
+  if (v.state === 'held') return { ok: false, reason: v.holdUntil ? `пауза до ${clockOf(new Date(v.holdUntil).getTime())}` : 'пауза' }
+  return { ok: false, reason: `жду ComfyUI: ${v.reason}` }
+}
+
+/** Пауза «играю» для границы между шагами: фраза, если сейчас пауза, иначе null. Gate молчит — паузы нет. */
+export async function gateHold(pool: pg.Pool, name: string, staleMs: number, now = Date.now()): Promise<string | null> {
+  let v: ExecutorView
+  try { v = await executorView(pool, name, now, staleMs) } catch { return null } // база моргнула — не повод бросать прогон
+  if (v.gate === 'absent' || v.state !== 'held' || !v.holdUntil) return null
+  return `пауза до ${clockOf(new Date(v.holdUntil).getTime())}`
+}
+
+// ——— запись со стороны gate ———
+
+export interface Control { desired: Desired; desiredAtMs: number | null; holdUntilMs: number | null }
+
+export async function readControl(pool: pg.Pool, name: string): Promise<Control> {
+  const r = await readRow(pool, name)
+  return { desired: r?.desired ?? 'auto', desiredAtMs: r?.desired_at?.getTime() ?? null, holdUntilMs: r?.hold_until?.getTime() ?? null }
+}
+
+/** Сколько прогонов ждёт или идёт (спрос на карту) и сколько из них держат живую аренду (идут прямо сейчас). */
+export async function readLoad(pool: pg.Pool): Promise<{ demand: number; busy: number }> {
+  const { rows } = await pool.query<{ demand: number; busy: number }>(
+    `SELECT count(*)::int AS demand,
+            count(*) FILTER (WHERE status IN ('running', 'cancelling') AND lease_until >= now())::int AS busy
+     FROM runs WHERE status IN ('queued', 'running', 'cancelling')`)
+  return rows[0]!
+}
+
+/** Какие из этих номеров задач — наши шаги: номер лежит в steps.provider_job_id. */
+export async function ourJobs(pool: pg.Pool, ids: string[]): Promise<Map<string, { runId: string; seq: number }>> {
+  if (!ids.length) return new Map()
+  const { rows } = await pool.query<{ provider_job_id: string; run_id: string; seq: number }>(
+    'SELECT provider_job_id, run_id, seq FROM steps WHERE provider_job_id = ANY($1::text[])', [ids])
+  return new Map(rows.map((r) => [r.provider_job_id, { runId: r.run_id, seq: r.seq }]))
+}
+
+export interface Publish {
+  state: ExecutorState; reason: string; since: number; owned: boolean
+  vramUsedMb: number | null; vramTotalMb: number | null; queue: ComfyJob[]
+}
+
+/** Пульс и состояние. Не трогает desired / desired_at / hold_until: их пишет сервер, а не gate. */
+export async function publish(pool: pg.Pool, name: string, p: Publish): Promise<void> {
+  await pool.query(
+    `INSERT INTO executors (name, state, reason, since, comfy_owned, vram_used_mb, vram_total_mb, heartbeat, queue, queue_at)
+     VALUES ($1, $2, $3, to_timestamp($4 / 1000.0), $5, $6, $7, now(), $8::jsonb, now())
+     ON CONFLICT (name) DO UPDATE SET state = $2, reason = $3, since = to_timestamp($4 / 1000.0), comfy_owned = $5,
+       vram_used_mb = $6, vram_total_mb = $7, heartbeat = now(), queue = $8::jsonb, queue_at = now()`,
+    [name, p.state, p.reason, p.since, p.owned, p.vramUsedMb, p.vramTotalMb, JSON.stringify(p.queue)],
+  )
+}
+
+/** Разовый «Запустить» исполнен: снимаем, дальше автоматика. Только если его не успели нажать заново. */
+export async function clearUp(pool: pg.Pool, name: string): Promise<void> {
+  await pool.query(`UPDATE executors SET desired = 'auto' WHERE name = $1 AND desired = 'up'`, [name])
+}
+
+/** Время паузы вышло. Условие по времени — чтобы не снять новую паузу, поставленную между чтением и записью. */
+export async function clearExpiredHold(pool: pg.Pool, name: string): Promise<void> {
+  await pool.query(`UPDATE executors SET desired = 'auto', hold_until = NULL WHERE name = $1 AND desired = 'hold' AND (hold_until IS NULL OR hold_until <= now())`, [name])
+}
+
+/** Gate уходит: пульс обнуляем, чтобы читатели сразу увидели offline, а не ждали, пока он устареет. */
+export async function publishOffline(pool: pg.Pool, name: string): Promise<void> {
+  await pool.query(`UPDATE executors SET state = 'offline', reason = 'sepia-gate остановлен', heartbeat = NULL, comfy_owned = false WHERE name = $1`, [name])
+}

@@ -1,0 +1,34 @@
+# ComfyUI как служба пользователя, которую поднимает и гасит sepia-gate (шаг 3). Путь к репозиторию — @REPO@,
+# папка ComfyUI — @COMFY@ (подставляет ops/install.sh).
+#
+# Нарочно без [Install]: службу никто не включает в автозапуск, её запускает только gate командой
+# `systemctl --user start sepia-comfy.service`, когда есть работа, и гасит, когда её нет. Руками её тоже можно
+# стартовать — тогда ComfyUI «наш», и gate умеет выгружать из него модели.
+# Не дочерний процесс gate: gate можно перезапустить, ComfyUI от этого не упадёт (и не потеряет очередь).
+#
+# Флаги — как в алиасе `comfy` (~/.zshrc), плюс --preview-method auto: проценты и превью для «Карты».
+# Свои флаги — ~/.config/sepia/comfy.env, строка COMFY_FLAGS="…" (файла нет — берутся умолчания ниже).
+[Unit]
+Description=sepia — ComfyUI по требованию
+# Не больше трёх запусков за десять минут: сломанная служба не должна бесконечно крутить карту.
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=simple
+WorkingDirectory=@COMFY@
+Environment="COMFY_FLAGS=--preview-method auto --enable-manager"
+Environment=COMFY_PORT=8188
+EnvironmentFile=-%h/.config/sepia/comfy.env
+# Нет видеокарты (драйвер не загружен, карта отвалилась) — отказываемся сразу и с понятной причиной, а не после минуты загрузки.
+ExecStartPre=/usr/bin/nvidia-smi -L
+ExecStart=@COMFY@/venv/bin/python main.py $COMFY_FLAGS
+# Служба считается запущенной, когда ComfyUI ответил на /system_stats: после этого gate и воркер ему верят.
+ExecStartPost=@REPO@/ops/comfy-wait.sh
+TimeoutStartSec=330
+Restart=on-failure
+RestartSec=10
+# Остановка — как Ctrl+C: ComfyUI выгружает модели и закрывается сам.
+KillSignal=SIGINT
+SuccessExitStatus=130 SIGINT
+TimeoutStopSec=60
