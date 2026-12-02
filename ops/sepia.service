@@ -5,6 +5,7 @@ PartOf=sepia.target
 After=network-online.target
 
 [Service]
+Environment=COMFY_INPUT_DIR=%h/Desktop/ComfyUI/input
 ExecStart=@REPO@/ops/start.sh
 WorkingDirectory=@REPO@
 Restart=on-failure

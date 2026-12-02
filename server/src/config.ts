@@ -38,6 +38,7 @@ export interface Config {
   minePipelinesDir: string // свои пайплайны (ops/import-workflow.mjs), вне git; побеждают встроенные с тем же id
   familiesFile: string // ручной выбор семейства LoRA и моделей (свой файл sepia, не папка ComfyUI)
   modelsRoot: string // models/ у ComfyUI (только чтение): diffusion_models, unet, text_encoders, clip, vae
+  comfyInputDir: string | null // input/ ComfyUI на этом же ПК: входы кладутся туда ссылкой (localinput.ts); null — загрузка по HTTP
   loraRoot: string // папка LoRA у ComfyUI; `~` раскрыт
   outputRoot: string // куда кладём результаты: путь корня `outputs`; `~` в начале раскрыт
   roots: Root[] // корни из roots.json (шаг 1г); пути абсолютные, наружу по API не отдаются
@@ -74,6 +75,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     dataDir,
     familiesFile: expandHome(env.LORA_FAMILIES_FILE ?? join(dataDir, 'lora-families.json')),
     modelsRoot: expandHome(env.MODELS_ROOT ?? '~/Desktop/ComfyUI/models'),
+    // Только явно: тесты ходят в подделку ComfyUI и не должны писать в настоящую папку input.
+    comfyInputDir: env.COMFY_INPUT_DIR ? expandHome(env.COMFY_INPUT_DIR) : null,
     loraRoot: expandHome(env.LORA_ROOT ?? '~/Desktop/ComfyUI/models/loras'),
     outputRoot: roots.find((r) => r.id === 'outputs')!.path,
     pipelinesDir: env.PIPELINES_DIR ?? join(repoRoot, 'pipelines'),

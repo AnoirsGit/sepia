@@ -11,6 +11,7 @@ PartOf=sepia.target
 After=network-online.target
 
 [Service]
+Environment=COMFY_INPUT_DIR=%h/Desktop/ComfyUI/input
 ExecStart=/usr/bin/env node @REPO@/server/src/worker-main.ts
 WorkingDirectory=@REPO@
 Restart=always

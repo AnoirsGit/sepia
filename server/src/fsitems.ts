@@ -96,7 +96,7 @@ export async function stampParams(roots: Root[], values: string[], meta: FsMeta)
 }
 
 /** Сверка перед шагом: файл на месте и такой же, каким его видели при постановке. Нет штампа (старый прогон) — не сверяем. */
-export async function openFsInput(roots: Root[], item: string, stamp: FsStamp | undefined): Promise<{ blob: Blob; size: number }> {
+export async function openFsInput(roots: Root[], item: string, stamp: FsStamp | undefined): Promise<{ blob: Blob; size: number; real: string }> {
   const { root, path } = parseFsItem(item)
   const r = rootOf(roots, root)
   let real: string
@@ -110,5 +110,5 @@ export async function openFsInput(roots: Root[], item: string, stamp: FsStamp | 
   if (stamp && (s.size !== stamp.size || Math.floor(s.mtimeMs) !== stamp.mtime)) {
     throw new Error(`Файл «${fsBase(item)}» изменился с момента постановки (был ${stamp.size} байт, стал ${s.size}). Поставь прогон заново.`)
   }
-  return { blob: await openAsBlob(real), size: s.size } // Blob поверх файла: байты идут с диска потоком, в память не читаются
+  return { blob: await openAsBlob(real), size: s.size, real } // Blob поверх файла: байты идут с диска потоком, в память не читаются
 }

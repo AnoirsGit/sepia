@@ -18,6 +18,7 @@ import { applyNodes } from './nodes.ts'
 import { mergeValues } from './effective.ts'
 import { openUnique, readablePath, takenIn } from './guard.ts'
 import { fsBase, isFsItem, openFsInput } from './fsitems.ts'
+import { placeLocal } from './localinput.ts'
 import type { Root } from './roots.ts'
 import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
@@ -244,12 +245,16 @@ async function doStep(
     if (!alive()) throw new LeaseLost()
     const ours = fp.name === p.each?.param ? item : input.params[fp.name]
     if (typeof ours !== 'string') continue
-    // Файл с этого ПК (fs:) — сверяем с тем, что видели при постановке, и отдаём потоком; загрузка — тоже потоком с диска.
-    const source = isFsItem(ours)
-      ? (await openFsInput(d.config.roots, ours, input.fsMeta?.[ours])).blob
-      : await openAsBlob(await readablePath(join(d.config.dataDir, 'uploads'), ours))
+    // Файл с этого ПК (fs:) — сверяем с тем, что видели при постановке; загруженный — берём из uploads через guard.
+    const real = isFsItem(ours)
+      ? (await openFsInput(d.config.roots, ours, input.fsMeta?.[ours])).real
+      : await readablePath(join(d.config.dataDir, 'uploads'), ours)
     // Имя во входе ComfyUI — из номера прогона и шага: повтор шага перезапишет тот же файл, а не наплодит новых.
-    values[fp.name] = await d.comfy.upload(source, `${lease.runId}-${seq}-${fp.name}${extname(ours)}`)
+    const name = `${lease.runId}-${seq}-${fp.name}${extname(ours)}`
+    // ComfyUI на этом же компьютере — файл ложится в его input ссылкой (без предела размера и без сети); иначе — загрузка потоком.
+    values[fp.name] = d.config.comfyInputDir
+      ? await placeLocal(d.config.comfyInputDir, real, name)
+      : await d.comfy.upload(await openAsBlob(real), name)
   }
   if (p.each && typeof item === 'number') values[p.each.param] = item // сиды
 
