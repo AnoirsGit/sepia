@@ -83,6 +83,8 @@ export interface Run {
   params: Record<string, string | number>
   items: Array<string | number> // значения параметра `each`
   vary: Vary | null // сравнение вариантов, если прогон его просил
+  /** Имя на диске → как файл назывался у человека. Чтобы показывать «cafe.png», а не uuid. */
+  itemNames: Record<string, string>
   save: SaveOptions | null
   steps: number // сколько шагов в прогоне
   doneSteps: number // сколько из них закончено — чтобы список очереди не запрашивал каждый прогон отдельно
@@ -240,6 +242,8 @@ export interface Api {
   planOutputs(req: NewRun): Promise<OutputPlan>
   /** Все готовые результаты одного исходного файла — из любых прогонов и пайплайнов. Для сравнения «по файлу». */
   resultsFor(item: string): Promise<Array<{ run: Run; step: Step }>>
+  /** Лента главного экрана: последние прогоны вместе с шагами (свежие сверху), идущие и в очереди — тоже. */
+  recentRuns(limit?: number): Promise<RunDetail[]>
   quote(req: NewRun): Promise<Quote>
   createRun(req: NewRun): Promise<Run>
   listRuns(): Promise<Run[]>
