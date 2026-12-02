@@ -13,6 +13,7 @@ import type { Config } from './config.ts'
 import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
 import { writeStep, type Lease } from './lease.ts'
 import { itemOf, type RunInput } from './runs.ts'
+import { insertLoras } from './loras.ts'
 import { mergeValues } from './effective.ts'
 import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
@@ -46,6 +47,8 @@ export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Recor
     node.inputs[p.input] = typeof node.inputs[p.input] === 'number' && typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v
   }
   byTitle.get(lp.pipeline.output.node)!.inputs[lp.pipeline.output.input] = outputPrefix
+  // Свои LoRA — цепочкой после ноды из описания пайплайна (проверено при загрузке и в запросе).
+  if (lp.pipeline.lora && input.loras?.length) insertLoras(wf, lp.pipeline.lora.after, input.loras)
   return wf
 }
 

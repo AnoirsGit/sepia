@@ -1,5 +1,6 @@
 // Оценка до запуска — вид нулевого шага: секунды берём из описания пайплайна (basis 'manifest').
 import { createHash } from 'node:crypto'
+import { validateLoras } from './loras.ts'
 import { validateSave } from './naming.ts'
 import type { NewRun, Pipeline, PipelineParam, Quote, Vary } from '../../shared/types.ts'
 
@@ -69,7 +70,7 @@ function validateVary(p: Pipeline, vary: Vary): string[] {
 }
 
 /** Список ошибок проверки параметров по описанию пайплайна; пусто — параметры годны. */
-export function validateParams(p: Pipeline, req: NewRun): string[] {
+export function validateParams(p: Pipeline, req: NewRun, opts: { loraExists?: (name: string) => boolean } = {}): string[] {
   const errors: string[] = []
   const params = req.params ?? {}
   const items = req.items ?? []
@@ -80,6 +81,7 @@ export function validateParams(p: Pipeline, req: NewRun): string[] {
   }
 
   errors.push(...validateSave(req.save))
+  errors.push(...validateLoras(p.lora, req.loras, opts.loraExists))
   const vary = req.vary
   if (vary) errors.push(...validateVary(p, vary))
 
@@ -103,7 +105,7 @@ export function makeQuote(p: Pipeline, req: NewRun): Quote {
   const steps = Math.max(1, req.items?.length ?? 0) * (req.vary?.values.length ?? 1)
   const seconds = p.estSeconds * steps
   const paramsHash = createHash('sha256')
-    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}) }))
+    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}), ...(req.loras?.length ? { loras: req.loras } : {}) }))
     .digest('hex')
   return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash }
 }
