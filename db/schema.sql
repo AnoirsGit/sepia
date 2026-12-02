@@ -14,6 +14,7 @@ CREATE TABLE runs (
   lease_until      timestamptz,                    -- до какого времени его аренда жива
   cancel_requested boolean NOT NULL DEFAULT false, -- человек нажал «стоп»
   error            text,
+  hidden           boolean NOT NULL DEFAULT false, -- убран из ленты и списков (миграция 001); файлы на диске остаются
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now()
 );
@@ -30,6 +31,7 @@ CREATE TABLE steps (
   provider_job_id  text,                           -- номер задачи у провайдера, когда он известен
   result           jsonb,
   error            text,
+  starred          boolean NOT NULL DEFAULT false, -- владелец отметил результат как лучший (миграция 001)
   updated_at       timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (run_id, seq)
 );

@@ -1,20 +1,27 @@
 // База: пул соединений pg, разовое применение схемы и проверка «жива ли».
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import pg from 'pg'
 
 const schemaPath = new URL('../../db/schema.sql', import.meta.url)
+const migrationsDir = new URL('../../db/migrations/', import.meta.url)
 
 export function createPool(url: string): pg.Pool {
   // Короткий таймаут: недоступная база должна давать быстрый отказ, а не зависание /health.
   return new pg.Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 2000 })
 }
 
-/** Применяет db/schema.sql один раз: если таблица runs уже есть — ничего не делает. */
+/**
+ * Применяет db/schema.sql один раз (если таблицы runs нет), потом ВСЕ файлы db/migrations/*.sql по порядку имён —
+ * при каждом старте. Миграции написаны повторяемыми (ADD COLUMN IF NOT EXISTS), поэтому живая база, созданная
+ * до них, догоняет, а свежая не ломается. Возвращает true, если применялась базовая схема.
+ */
 export async function migrate(pool: pg.Pool): Promise<boolean> {
   const { rows } = await pool.query("SELECT to_regclass('public.runs') AS t")
-  if (rows[0].t) return false
-  await pool.query(await readFile(schemaPath, 'utf8'))
-  return true
+  const fresh = !rows[0].t
+  if (fresh) await pool.query(await readFile(schemaPath, 'utf8'))
+  const files = (await readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort()
+  for (const f of files) await pool.query(await readFile(new URL(f, migrationsDir), 'utf8'))
+  return fresh
 }
 
 /** Схема на месте: база отвечает и таблица runs есть. На этом стоит готовность (`/ready`). */
