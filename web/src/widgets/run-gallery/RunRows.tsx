@@ -6,6 +6,8 @@ import { toggleStar } from '@/entities/run/model/store'
 import { rowsToLightbox } from '@/features/lightbox/lib/fromRows'
 import { openAt } from '@/features/lightbox/model/store'
 import { countWord } from '@/shared/lib/format'
+import { tableLayout } from '@/entities/run/lib/table'
+import { ResultTable } from './ResultTable'
 import { Preview, rowAspect, type PreviewSize } from './Preview'
 
 /**
@@ -20,9 +22,11 @@ export function RunRows({ detail, pipeline, size, collapseAfter, starredOnly }: 
   const limit = collapseAfter && !open ? collapseAfter : rows.length
   const shown = rows.slice(0, limit)
   const hidden = rows.length - shown.length
+  const table = tableLayout(rows)
   return (
     <div className="flex flex-col gap-3">
-      {shown.map((row) => {
+      {table && <ResultTable layout={table} limit={limit} onOpen={(file, cid) => openAt(files, file, cid)} onStar={(t) => void toggleStar(t.runId, t.seq!)} />}
+      {!table && shown.map((row) => {
         const aspect = rowAspect(row.tiles)
         return (
           <div key={row.name}>

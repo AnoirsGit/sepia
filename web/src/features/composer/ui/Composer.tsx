@@ -3,13 +3,18 @@ import { Link, useSearchParams } from 'react-router'
 import type { Pipeline, Upload } from '@contract'
 import { api, DEFAULT_BUDGET, errorText, originalUrl } from '@/shared/api'
 import { usePipelines } from '@/entities/pipeline/model/store'
+import { collapseGroups, entryTitle, sameGroup, variantsOf } from '@/entities/pipeline/lib/groups'
 import { formatDuration } from '@/shared/lib/format'
 import { IconUpload } from '@/shared/ui/icons'
 import { Notice } from '@/shared/ui/Panel'
 import { selectPreset, setPresetVary, stepsFormula, missingFields, rememberSave, type Draft } from '@/features/new-run/model/request'
 import { useQuote } from '@/features/new-run/model/useQuote'
+import { carryVariant } from '@/features/new-run/model/variants'
+import { ALL, useLoras } from '@/features/new-run/model/useLoras'
+import { VariantSwitch } from '@/features/new-run/ui/VariantSwitch'
 import { ParamFieldList } from '@/features/new-run/ui/ParamFieldList'
 import { SaveBlock } from '@/features/new-run/ui/SaveBlock'
+import { compareRequests } from '../model/compare'
 import { PRIMARY, accepts, draftFromRun, loadLast, mediaParam, needsStyle, pickedStyles, rememberLast, requestOf, withUploads } from '../model/composer'
 
 const big = 'min-h-11 cursor-pointer rounded-lg border px-4 py-2 text-[15px] font-medium transition'
@@ -32,6 +37,7 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
   const [fine, setFine] = useState(false)
   const [more, setMore] = useState(false)
   const [sending, setSending] = useState(false)
+  const loraList = useLoras(ALL).list
   const input = useRef<HTMLInputElement>(null)
 
   const kind = uploads[0]?.kind ?? null
@@ -85,7 +91,9 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
 
   const options = useMemo(() => (kind ? pipelines.filter((p) => accepts(p, kind, uploads.length)) : []), [pipelines, kind, uploads.length])
   const primary = options.filter((p) => PRIMARY[p.id])
-  const others = options.filter((p) => !PRIMARY[p.id])
+  const others = collapseGroups(options.filter((p) => !PRIMARY[p.id])) // группа воркфлоу — одним пунктом
+  const variants = pipeline ? variantsOf(options, pipeline) : []
+  const familyOf = useCallback((name: string) => loraList?.find((l) => l.name === name)?.family ?? pipeline?.lora?.family, [loraList, pipeline])
   const eachParam = pipeline ? mediaParam(pipeline) : undefined
 
   const missing = pipeline && draft ? missingFields(pipeline, draft) : []
@@ -99,6 +107,36 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
     try {
       // Подтверждение цены пока не нужно: «дорого» — предупреждение, не запрет. Лимит прогона = оценка.
       await api.createRun({ ...req, budgetCredits: Math.max(DEFAULT_BUDGET, quote.credits) })
+      setUploads([]); setPid(null); setFine(false)
+      onCreated()
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  /** Переключить воркфлоу группы: файлы, подсказка и одноимённые параметры переезжают в черновик нового варианта. */
+  function pickVariant(to: Pipeline) {
+    if (!pipeline || !draft) return
+    const next = carryVariant(pipeline, to, draft, familyOf)
+    rememberLast(to, next)
+    setDrafts((all) => ({ ...all, [to.id]: next }))
+    setPid(to.id)
+  }
+
+  const compare = pipeline && draft ? compareRequests(options, pipeline, draft, uploads, familyOf) : null
+
+  /** «Сравнить варианты»: N обычных прогонов подряд, по одному на вариант; название варианта видно в заголовке ленты. */
+  async function launchAll() {
+    if (!compare?.runs.length) return
+    setSending(true); setError(null);
+    try {
+      for (const r of compare.runs) {
+        const q = await api.quote(r.req)
+        await api.createRun({ ...r.req, budgetCredits: Math.max(DEFAULT_BUDGET, q.credits) })
+      }
       setUploads([]); setPid(null); setFine(false)
       onCreated()
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -159,11 +197,11 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
             ))}
             {others.length > 0 && (
               <div className="relative">
-                <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)} className={`${big} ${others.some((o) => o.id === pid) ? on : idle}`}>Ещё ▾</button>
+                <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)} className={`${big} ${others.some((o) => sameGroup(pipeline, o)) ? on : idle}`}>Ещё ▾</button>
                 {more && (
                   <ul className="absolute left-0 top-full z-20 mt-1 min-w-52 rounded-md border border-line bg-panel p-1 shadow-lg">
                     {others.map((p) => (
-                      <li key={p.id}><button type="button" onClick={() => { setPid(p.id); setMore(false) }} className="block min-h-9 w-full cursor-pointer rounded px-3 py-1.5 text-left hover:bg-raise">{p.title}</button></li>
+                      <li key={p.id}><button type="button" onClick={() => { setPid(p.id); setMore(false) }} className="block min-h-9 w-full cursor-pointer rounded px-3 py-1.5 text-left hover:bg-raise">{entryTitle(options, p)}</button></li>
                     ))}
                   </ul>
                 )}
@@ -174,6 +212,15 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
 
           {pipeline && draft && (
             <>
+              {variants.length > 1 && (
+                <VariantSwitch variants={variants} current={pipeline} onPick={pickVariant}
+                  extra={compare && compare.runs.length > 1 ? (
+                    <button type="button" disabled={sending} onClick={() => void launchAll()} title={`Те же файлы через каждый воркфлоу: по прогону на вариант, один за другим${compare.skipped.length ? `. Пропущено (не подходит или не хватает стиля): ${compare.skipped.map((x) => x.variant ?? x.title).join(', ')}` : ''}`}
+                      className="min-h-9 cursor-pointer rounded-md border border-line px-3 text-[13px] text-mute hover:bg-raise hover:text-ink disabled:cursor-not-allowed disabled:opacity-50">
+                      сравнить варианты ({compare.runs.length})
+                    </button>
+                  ) : null} />
+              )}
               {pipeline.presets?.length ? (
                 <div role="group" aria-label="Стили" className="flex flex-wrap items-center gap-1.5">
                   {pipeline.presets.map((p) => (

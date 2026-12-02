@@ -1,4 +1,5 @@
 import type { Pipeline, Run, RunDetail } from '@contract'
+import { withVariant } from '@/entities/pipeline/lib/groups'
 import { eachWord, varyWord } from '@/shared/lib/units'
 import { itemLabel, modelName, ruNumber, variantLabel } from '@/shared/lib/labels'
 
@@ -28,7 +29,7 @@ export function nodesText(run: Pick<Run, 'nodes'>): string {
 }
 
 export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: string; who: string; extra: string; loras: string } {
-  const what = pipeline?.title ?? run.pipelineId
+  const what = pipeline ? withVariant(pipeline.title, pipeline) : run.pipelineId
   const eachParam = pipeline?.each ? pipeline.params.find((x) => x.name === pipeline.each!.param) : undefined
   const n = run.items.length || run.steps
   // Один файл — его имя («cafe.png»), несколько — число файлов; сиды — «3 сида».

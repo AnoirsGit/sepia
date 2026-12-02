@@ -35,6 +35,8 @@ const pipelineSchema = z.object({
   title: z.string(),
   description: z.string(),
   kind: z.enum(['image', 'video', 'tool']),
+  group: z.object({ id: z.string().regex(/^[a-z0-9_-]{1,40}$/), label: z.string().optional(), order: z.number().int().optional() }).optional(),
+  variant: z.string().min(1).max(40).optional(),
   params: z.array(paramSchema),
   each: z.object({ param: z.string(), max: z.number().int().positive() }).optional(),
   presets: z.array(presetSchema).optional(),
@@ -87,6 +89,8 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
       }
     }
   }
+  if (p.group && !p.variant) errors.push('group: у пайплайна из группы нужна подпись варианта (variant)')
+  if (p.variant && !p.group) errors.push('variant: подпись варианта без группы (group)')
   if (p.each && !p.params.some((x) => x.name === p.each!.param)) {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }

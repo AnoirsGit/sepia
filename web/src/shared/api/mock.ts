@@ -11,6 +11,8 @@ import brandBanner from '@pipelines/brand-banner/pipeline.json'
 import upscaleVideo from '@pipelines/upscale-video/pipeline.json'
 import styleEdit from '@pipelines/style-edit/pipeline.json'
 import krea2 from '@pipelines/krea2-i2i/pipeline.json'
+import krea2Face from '@pipelines/krea2-face/pipeline.json'
+import krea2FaceOnly from '@pipelines/krea2-face-only/pipeline.json'
 import { mockNodes } from './mock-nodes'
 import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
@@ -44,7 +46,7 @@ export interface MockApi extends Api {
 }
 
 // Апскейл идёт первым: он главный сценарий (docs/ui.md), остальные — как лежат в pipelines/.
-const pipelines = [upscale, upscaleVideo, styleEdit, krea2, productScene, brandBanner] as unknown as Pipeline[]
+const pipelines = [upscale, upscaleVideo, styleEdit, krea2, krea2Face, krea2FaceOnly, productScene, brandBanner] as unknown as Pipeline[]
 
 // Что показывает страница «Пайплайны» в отметке проверки: одна на месте, одна не проверена, у одной нет модели.
 const CHECKS: Record<string, Pipeline['check']> = {
