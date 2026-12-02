@@ -51,6 +51,7 @@ def main() -> int:
     ap.add_argument("--width", type=int, default=2560)
     ap.add_argument("--height", type=int, default=1440)
     ap.add_argument("--batch", type=int, default=2)
+    ap.add_argument("--model", help="файл модели из ComfyUI/models/upscale_models; без него — RealESRGAN x2 или x4 по нужному увеличению")
     ap.add_argument("--no-compile", dest="compile", action="store_false", help="не компилировать граф (быстрее старт, медленнее работа)")
     ap.add_argument("--crf", type=int, default=18, help="качество libx265: меньше — лучше и крупнее")
     a = ap.parse_args()
@@ -62,7 +63,7 @@ def main() -> int:
         print(f"пропуск: {w}×{h} уже не меньше цели {a.width}×{a.height}")
         return 0
     scale = max(tw / w, th / h)
-    model_name = "RealESRGAN_x2plus.pth" if scale <= 2 else "RealESRGAN_x4plus.pth"
+    model_name = a.model or ("RealESRGAN_x2plus.pth" if scale <= 2 else "RealESRGAN_x4plus.pth")
     print(f"{os.path.basename(a.src)}: {w}×{h} → {tw}×{th}, {info['frames']} кадров, {info['fps']} к/с, модель {model_name}", flush=True)
 
     torch.backends.cudnn.benchmark = True  # размер кадра один на весь ролик — подбор свёрток окупается
