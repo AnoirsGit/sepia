@@ -21,6 +21,8 @@ export interface MockFs {
   mkdir(root: string, path: string): void
   thumbUrl(root: string, path: string): string
   /** Есть ли такая папка или файл (для проверки `fs:`-входов подделкой). */
+  /** Все файлы корня рекурсивно с путём и временем (для ленты результатов ComfyUI). */
+  walk(root: string): Array<{ path: string; folder: string; name: string; kind: 'image' | 'video'; size: number; mtime: number }>
   stat(root: string, path: string): { kind: 'dir' | 'image' | 'video'; size: number; mtime: number } | null
   /** Файлы папки по имени (для раскрытия папки в items). */
   files(root: string, path: string): string[]
@@ -74,7 +76,16 @@ export function createMockFs(now: () => number): MockFs {
   add('photos', 'Лето 2026/Море', seq('DSC_', 9, 'jpg', 5_100_000), 12_500)
   add('photos', 'Видео', [['VID_0001.mp4', 220_000_000, 'video'], ['VID_0002.mp4', 80_000_000, 'video']], 14_000)
   add('photos', '', seq('screen-', 4, 'png', 400_000), 60)
-  add('comfy', '', seq('ComfyUI_', 12, 'png', 2_600_000), 20)
+  // ComfyUI сам: пачка из четырёх с разрывом в секунды, одиночный файл, пачка в подпапке вчера и свои папки sepia (их лента прячет).
+  const burst = (root: string, path: string, names: string[], ageMin: number, gapSec: number, size: number) => {
+    const d = dirAt(root, path, true)!
+    names.forEach((name, i) => d.files.push({ name, kind: name.endsWith('.mp4') ? 'video' : 'image', size: size + i * 9_000, mtime: t0 - ageMin * MIN - i * gapSec * 1000, demo: demoAt(d.files.length + i + name.length) }))
+  }
+  burst('comfy', '', ['ComfyUI_00012_.png', 'ComfyUI_00011_.png', 'ComfyUI_00010_.png', 'ComfyUI_00009_.png'], 20, 9, 2_600_000)
+  burst('comfy', '', ['ComfyUI_00008_.png'], 95, 0, 2_700_000)
+  burst('comfy', 'портреты', ['portrait_00031_.png', 'portrait_00030_.png', 'portrait_00029_.png'], 26 * 60, 14, 3_100_000)
+  burst('comfy', 'анимация', ['AnimateDiff_00004.mp4'], 27 * 60, 0, 9_000_000)
+  burst('comfy', 'sepia', ['cat__upscale.png', 'hero__upscale.png'], 15, 5, 4_000_000)
 
   const favourites: Place[] = []
   let favId = 0
@@ -127,6 +138,17 @@ export function createMockFs(now: () => number): MockFs {
       const name = path.slice(path.lastIndexOf('/') + 1)
       const f = dirAt(root, dir)?.files.find((x) => x.name === name)
       return f?.demo ?? demoAt(name.length)
+    },
+
+    walk(root) {
+      const out: ReturnType<MockFs['walk']> = []
+      const go = (d: MDir, folder: string) => {
+        for (const f of d.files) out.push({ path: folder ? `${folder}/${f.name}` : f.name, folder, name: f.name, kind: f.kind, size: f.size, mtime: f.mtime })
+        for (const [n, x] of d.dirs) go(x, folder ? `${folder}/${n}` : n)
+      }
+      const t = trees.get(root)
+      if (t) go(t, '')
+      return out
     },
 
     stat(root, path) {

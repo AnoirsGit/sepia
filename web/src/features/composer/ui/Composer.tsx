@@ -16,7 +16,8 @@ import { ParamFieldList } from '@/features/new-run/ui/ParamFieldList'
 import { SaveBlock } from '@/features/new-run/ui/SaveBlock'
 import { compareRequests } from '../model/compare'
 import { PcFilesPicker } from '@/features/pc-files/ui/PcFilesPicker'
-import { mergePicked } from '@/features/fs-browser/model/paths'
+import { mergePicked, uploadOfFile } from '@/features/fs-browser/model/paths'
+import { parsePc } from '@/entities/comfy/lib/feed'
 import { PRIMARY, accepts, draftFromRun, loadLast, mediaParam, needsStyle, pickedStyles, rememberLast, requestOf, withUploads } from '../model/composer'
 
 const big = 'min-h-11 cursor-pointer rounded-lg border px-4 py-2 text-[15px] font-medium transition'
@@ -73,6 +74,22 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
     // params меняем сами, повторный запуск не нужен
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repeat, pipelines])
+
+  // «Увеличить это» и «В sepia…» из ленты ComfyUI: ?pc=comfy/<путь>&kind=image[&pipeline=upscale] кладёт файл входом `fs:` в полосу.
+  const pc = params.get('pc')
+  const pcPipeline = params.get('pipeline')
+  useEffect(() => {
+    const f = parsePc(pc)
+    if (!pc || !f || !pipelines.length) return
+    const kind = params.get('kind') === 'video' ? 'video' : 'image'
+    const up = uploadOfFile(f.root, f.dir, { name: f.name, kind, size: 0 }, api.fsThumbUrl)
+    const all = [up]
+    setUploads(all); setError(null)
+    const want = pcPipeline ? pipelines.find((p) => p.id === pcPipeline) : undefined
+    setPid(want && accepts(want, kind, 1) ? want.id : null)
+    const next = new URLSearchParams(params); next.delete('pc'); next.delete('kind'); next.delete('pipeline'); setParams(next, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pc, pipelines])
 
   async function take(files: File[]) {
     if (!files.length) return

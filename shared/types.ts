@@ -301,6 +301,43 @@ export interface FsListing {
   freeBytes: number | null // свободно на диске этого корня; null — узнать не вышло
 }
 
+/** Файл, который ComfyUI сделал сам (корень `comfy`, только чтение). */
+export interface ComfyResult {
+  fsItem: string // `fs:comfy/<путь>` — готовый вход для пайплайна
+  name: string
+  folder: string // папка внутри корня; '' — прямо в корне
+  mtime: string // ISO
+  size: number
+  kind: 'image' | 'video'
+  width?: number // если узнали по заголовку файла дёшево
+  height?: number
+  thumb: string // адрес превью (/fs/thumb)
+  file: string // адрес самого файла (/fs/file)
+}
+
+/** Пачка: файлы одной папки, записанные с разрывом не больше 30 секунд, — один пакетный запуск ComfyUI. */
+export interface ComfyBatch {
+  id: string
+  folder: string
+  at: string // ISO: время самого свежего файла
+  items: ComfyResult[] // от новых к старым
+}
+
+export interface ComfyResultsPage {
+  available: boolean // false: корня `comfy` нет (или папка ещё не создана)
+  batches: ComfyBatch[]
+  next: string | null // значение `before` для следующей страницы; null — конец
+}
+
+/** Что видно в графе, зашитом в файл. Всё остальное (extra_data, ключи, токены) нарочно отбрасывается. */
+export interface ComfyMeta {
+  hasGraph: boolean
+  model?: string
+  loras?: Array<{ name: string; strength?: number }>
+  seed?: number
+  steps?: number
+}
+
 /** Избранная папка (таблица `places`). */
 export interface Place {
   id: string
@@ -390,6 +427,10 @@ export interface Api {
   fsMkdir(root: string, path: string): Promise<void>
   /** Адрес маленького превью файла (JPEG). Не запрос: ничего не ждёт. */
   fsThumbUrl(root: string, path: string): string
+  /** Результаты ComfyUI из корня `comfy`, пачками, от новых к старым. `before` — курсор из прошлой страницы. */
+  comfyResults(limit?: number, before?: string): Promise<ComfyResultsPage>
+  /** Модель, LoRA, сид и шаги из графа в файле ComfyUI (`fs:comfy/…`). */
+  comfyMeta(item: string): Promise<ComfyMeta>
   /** Корни, избранное, недавние папки. */
   listPlaces(): Promise<Places>
   addPlace(root: string, path: string, label?: string): Promise<Place>

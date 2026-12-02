@@ -3,7 +3,7 @@
 // воркер «умирает», ответ «теряется» и сверяется — чтобы экраны видели всё, чему учит курс.
 import { unzipSync } from 'fflate'
 import type {
-  Api, GpuStatus, LoraFile, LoraUse, Media, ModelFile, ModelKind, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
+  Api, ComfyBatch, GpuStatus, LoraFile, LoraUse, Media, ModelFile, ModelKind, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
 } from '@contract'
 import upscale from '@pipelines/upscale/pipeline.json'
 import productScene from '@pipelines/product-scene/pipeline.json'
@@ -656,6 +656,29 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
     async quote(req) { return quoteOf(req) },
 
+    async comfyResults(limit = 60, before) {
+      // Как у сервера: корень comfy, без папок sepia*, пачки по 30 секунд в одной папке.
+      if (!fsm.has('comfy')) return { available: false, batches: [], next: null }
+      const all = fsm.walk('comfy').filter((f) => !f.folder.split('/').some((p) => p.toLowerCase().startsWith('sepia'))).sort((a, b) => b.mtime - a.mtime)
+      const older = before === undefined ? all : all.filter((f) => f.mtime < Number(before))
+      const take = older.slice(0, limit)
+      const byFolder = new Map<string, typeof take>()
+      for (const f of take) byFolder.set(f.folder, [...(byFolder.get(f.folder) ?? []), f])
+      const batches: ComfyBatch[] = []
+      for (const [folder, list] of byFolder) {
+        let cur: typeof take = []
+        const flush = () => { if (cur.length) batches.push({ id: `comfy:${folder}:${cur[cur.length - 1]!.mtime}`, folder, at: new Date(cur[0]!.mtime).toISOString(), items: cur.map((f) => ({ fsItem: `fs:comfy/${f.path}`, name: f.name, folder, mtime: new Date(f.mtime).toISOString(), size: f.size, kind: f.kind, width: 1024, height: 1024, thumb: fsm.thumbUrl('comfy', f.path), file: fsm.thumbUrl('comfy', f.path) })) }); cur = [] }
+        for (const f of list) { if (cur.length && cur[cur.length - 1]!.mtime - f.mtime > 30_000) flush(); cur.push(f) }
+        flush()
+      }
+      batches.sort((a, b) => b.at.localeCompare(a.at))
+      return { available: true, batches, next: older.length > take.length ? String(take[take.length - 1]!.mtime) : null }
+    },
+    async comfyMeta(item) {
+      // Подделка: у файла с чётным номером граф есть, у остальных нет — видны оба вида ответа.
+      const n = Number(/(\d+)\D*$/.exec(item.replace(/\.[a-z0-9]+$/i, ''))?.[1] ?? 0)
+      return n % 2 === 0 ? { hasGraph: true, model: 'juggernautXL_v9.safetensors', loras: [{ name: 'detail-tweaker-xl.safetensors', strength: 0.7 }], seed: 48_021_977 + n, steps: 28 } : { hasGraph: false }
+    },
     async fsRoots() { return fsm.roots() },
     async fsList(root, path, sort) { return fsm.list(root, path, sort) },
     async fsMkdir(root, path) { fsm.mkdir(root, path) },

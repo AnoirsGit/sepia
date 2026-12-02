@@ -6,12 +6,13 @@ import type { ModelKind } from '../../shared/types.ts'
 import { familyLabel, openFamilyStore, type FamilyStore } from './families.ts'
 import { familyOfSync, listLoras, startFetch, storeLora, BadLora } from './loras.ts'
 import { planZip, zipStream } from './zip.ts'
-import { expandFsItems, fsBase, FsItemError, isFsItem, stampParams, type FsMeta } from './fsitems.ts'
+import { expandFsItems, fsBase, FsItemError, isFsItem, parseFsItem, stampParams, type FsMeta } from './fsitems.ts'
 import { listDir, makeDir, thumbFor, THUMB_SIZES } from './browse.ts'
 import { addFavourite, deleteFavourite, listPlaces } from './places.ts'
 import { createRun, getRun, hideRun, listRuns, recentRuns, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
+import { COMFY_ROOT, comfyMeta, comfyPage } from './comfyfeed.ts'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 import Fastify from 'fastify'
@@ -328,6 +329,30 @@ export function buildApp(deps: Deps): FastifyInstance {
 
     // Места: корни, избранное (таблица places), недавние папки (из прошлых прогонов).
     r.get('/fs/places', async () => listPlaces(pool, config.roots))
+
+    // Результаты ComfyUI (дизайн 02.12, п. 7): файлы корня `comfy` пачками; свои папки sepia* не показываются.
+    r.get<{ Querystring: { limit?: string; before?: string } }>('/comfy/results', async (req, reply) => {
+      const root = rootById(COMFY_ROOT)
+      if (!root) return { available: false, batches: [], next: null }
+      const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit ?? 60)) || 60))
+      const before = req.query.before === undefined ? null : Number(req.query.before)
+      if (before !== null && !Number.isFinite(before)) return fail(reply, 400, 'bad_params', 'before — число (мс) из прошлой страницы.')
+      return comfyPage(root, limit, before)
+    })
+
+    // «Что внутри»: только модель, LoRA, сид и шаги. Остальное из графа наружу не идёт (в нём бывают токены).
+    r.get<{ Querystring: { item?: string } }>('/comfy/results/meta', async (req, reply) => {
+      const root = rootById(COMFY_ROOT)
+      if (!root || !req.query.item || !isFsItem(req.query.item)) return fail(reply, 404, 'not_found', 'Файла нет.')
+      try {
+        const { root: rid, path } = parseFsItem(req.query.item)
+        if (rid !== COMFY_ROOT) return fail(reply, 400, 'bad_params', 'Это не файл из ComfyUI.')
+        return await comfyMeta(root, path)
+      } catch (e) {
+        if (e instanceof FsItemError) return fail(reply, 400, 'bad_params', e.message)
+        return guardFail(reply, e)
+      }
+    })
 
     r.post<{ Body: { root?: unknown; path?: unknown; label?: unknown } }>('/fs/places', async (req, reply) => {
       if (!pool) return fail(reply, 503, 'not_ready', 'База не подключена.')

@@ -1,4 +1,4 @@
-import type { Api, ApiError, LoraFile, NewRun, RunEvent, Upload } from '@contract'
+import type { Api, ApiError, ComfyResultsPage, LoraFile, NewRun, RunEvent, Upload } from '@contract'
 import { ApiFail } from './errors'
 import { useUploadProgress } from './uploadProgress'
 
@@ -59,6 +59,13 @@ export function createHttpApi(): Api {
     quote: (req: NewRun) => call('/quote', json(req)),
     listOutputDirs: () => call('/outputs/dirs'),
     planOutputs: (req) => call('/outputs/plan', json(req)),
+    comfyResults: async (limit, before) => {
+      const q = new URLSearchParams({ ...(limit ? { limit: String(limit) } : {}), ...(before ? { before } : {}) })
+      const page = await call<ComfyResultsPage>(`/comfy/results${q.size ? `?${q}` : ''}`)
+      // Адреса превью и файла сервер отдаёт от корня; из браузера они живут под /api.
+      return { ...page, batches: page.batches.map((b) => ({ ...b, items: b.items.map((i) => ({ ...i, thumb: BASE + i.thumb, file: BASE + i.file })) })) }
+    },
+    comfyMeta: (item) => call(`/comfy/results/meta?${new URLSearchParams({ item })}`),
     fsRoots: () => call('/fs/roots'),
     fsList: (root, path, sort) => call(`/fs/list?${new URLSearchParams({ root, path, ...(sort ? { sort } : {}) })}`),
     fsMkdir: async (root, path) => { await call('/fs/mkdir', json({ root, path })) },
