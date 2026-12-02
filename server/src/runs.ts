@@ -96,6 +96,7 @@ function toRun(r: RunRow): Run {
     items: r.input.items,
     vary: r.input.vary,
     save: r.input.save,
+    itemNames: {}, // имена заполняет слой API: диск и базу тут не мешаем (app.ts, withNames)
     steps: r.steps_total,
     doneSteps: r.steps_done,
     budgetCredits: r.budget_credits,
@@ -130,22 +131,45 @@ export async function listRuns(pool: pg.Pool): Promise<Run[]> {
   return rows.map(toRun)
 }
 
+interface StepRow {
+  run_id: string; seq: number; kind: StepKind; status: StepStatus; idempotency_key: string
+  provider_job_id: string | null; result: Step['result']; error: string | null; updated_at: Date
+}
+
+function toStep(runId: string, input: RunInput, s: StepRow): Step {
+  return {
+    runId, seq: s.seq, kind: s.kind, status: s.status, idempotencyKey: s.idempotency_key,
+    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, updatedAt: s.updated_at.toISOString(),
+  }
+}
+
+/**
+ * Лента главного экрана: последние прогоны (идущие и в очереди тоже) с шагами, без событий.
+ * Два запроса на всё: прогоны, потом шаги всех этих прогонов разом — без запроса на каждый прогон.
+ */
+export async function recentRuns(pool: pg.Pool, limit: number): Promise<RunDetail[]> {
+  const { rows } = await pool.query<RunRow>(`${RUN_SELECT} ORDER BY r.created_at DESC, r.id DESC LIMIT $1`, [limit])
+  if (rows.length === 0) return []
+  const steps = await pool.query<StepRow>('SELECT * FROM steps WHERE run_id = ANY($1::uuid[]) ORDER BY run_id, seq', [rows.map((r) => r.id)])
+  return rows.map((r) => ({
+    run: toRun(r),
+    steps: steps.rows.filter((s) => s.run_id === r.id).map((s) => toStep(r.id, r.input, s)),
+    events: [],
+  }))
+}
+
 export async function getRun(pool: pg.Pool, id: string): Promise<RunDetail | null> {
   if (!/^[0-9a-f-]{36}$/.test(id)) return null // не UUID — такого прогона точно нет, а базе кривой id не нравится
   const { rows } = await pool.query<RunRow>(`${RUN_SELECT} WHERE r.id = $1`, [id])
   if (!rows[0]) return null
   const run = toRun(rows[0])
   const input = rows[0].input
-  const steps = await pool.query<{ seq: number; kind: StepKind; status: StepStatus; idempotency_key: string; provider_job_id: string | null; result: Step['result']; error: string | null; updated_at: Date }>(
-    'SELECT * FROM steps WHERE run_id = $1 ORDER BY seq', [id])
+  const steps = await pool.query<StepRow>('SELECT * FROM steps WHERE run_id = $1 ORDER BY seq', [id])
   const events = await pool.query<{ id: string; type: RunEvent['type']; payload: Record<string, unknown>; created_at: Date }>(
     'SELECT * FROM events WHERE run_id = $1 ORDER BY id', [id])
   return {
     run,
-    steps: steps.rows.map((s) => ({
-      runId: id, seq: s.seq, kind: s.kind, status: s.status, idempotencyKey: s.idempotency_key,
-      providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, updatedAt: s.updated_at.toISOString(),
-    })),
+    steps: steps.rows.map((s) => toStep(id, input, s)),
     events: events.rows.map((e) => ({ id: Number(e.id), runId: id, type: e.type, payload: e.payload, createdAt: e.created_at.toISOString() })),
   }
 }

@@ -53,9 +53,17 @@ async function writeSidecar(dataDir: string, u: Upload): Promise<void> {
   await writeFile(join(dir, `${u.name}.json`), JSON.stringify(u))
 }
 
+// Записи рядом с загрузками не меняются, поэтому прочитанное помним до конца процесса (находки; «нет записи» не помним).
+const originals = new Map<string, string>()
+
 export async function readOriginal(dataDir: string, name: string): Promise<string | undefined> {
+  const key = `${dataDir}\0${name}`
+  const known = originals.get(key)
+  if (known !== undefined) return known
   try {
-    return (JSON.parse(await readFile(join(dataDir, 'uploads-meta', `${name}.json`), 'utf8')) as Upload).original
+    const original = (JSON.parse(await readFile(join(dataDir, 'uploads-meta', `${name}.json`), 'utf8')) as Upload).original
+    originals.set(key, original)
+    return original
   } catch {
     return undefined // нет записи — берём имя на диске
   }
