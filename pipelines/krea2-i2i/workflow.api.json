@@ -10,14 +10,19 @@
     }
   },
   "84": {
-    "class_type": "LoraLoaderModelOnly",
+    "class_type": "LoraLoader",
     "inputs": {
       "model": [
         "98",
         0
       ],
+      "clip": [
+        "99",
+        0
+      ],
       "lora_name": "krea2/krea2_softwatercolor.safetensors",
-      "strength_model": 0
+      "strength_model": 0,
+      "strength_clip": 0
     },
     "_meta": {
       "title": "Style LoRA"
@@ -59,9 +64,9 @@
         "147",
         0
       ],
-      "upscale_method": "lanczos",
+      "upscale_method": "nearest-exact",
       "megapixels": 1.5,
-      "resolution_steps": 16
+      "resolution_steps": 1
     },
     "_meta": {
       "title": "Work size"
@@ -87,8 +92,8 @@
     "class_type": "CLIPTextEncode",
     "inputs": {
       "clip": [
-        "99",
-        0
+        "84",
+        1
       ],
       "text": "Professional photograph, natural light, real skin texture, sharp focus, film grain, 8k, photographic detail."
     },
@@ -100,10 +105,10 @@
     "class_type": "CLIPTextEncode",
     "inputs": {
       "clip": [
-        "99",
-        0
+        "84",
+        1
       ],
-      "text": "watermark, text, cartoon, illustration, 3d render, plastic skin, blurry"
+      "text": "censored, mosaic censoring, bar censor, pixelated, blurred, watermark, text, logo, signature, cartoon, illustration, 3d render, plastic skin"
     },
     "_meta": {
       "title": "Negative"

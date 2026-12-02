@@ -41,8 +41,8 @@
       "label": "Чего не надо",
       "node": "Negative",
       "input": "text",
-      "default": "watermark, text, cartoon, illustration, 3d render, plastic skin, blurry",
-      "hint": "Работает только при CFG выше 1 — у нас 1,5"
+      "default": "censored, mosaic censoring, bar censor, pixelated, blurred, watermark, text, logo, signature, cartoon, illustration, 3d render, plastic skin",
+      "hint": "Работает только при CFG выше 1 — у нас 1,5. Слова про цензуру убирают мозаику и плашки, которые модель выучила на подцензурных картинках"
     },
     {
       "name": "denoise",
@@ -98,6 +98,21 @@
       "hint": "0 — без LoRA"
     },
     {
+      "name": "style_lora_clip",
+      "type": "select",
+      "label": "Сила LoRA в тексте",
+      "node": "Style LoRA",
+      "input": "strength_clip",
+      "default": "0",
+      "options": [
+        "0",
+        "0.5",
+        "0.8",
+        "1"
+      ],
+      "hint": "Как в LoRA Manager: LoRA действует и на понимание промпта. Обычно равна силе LoRA"
+    },
+    {
       "name": "steps",
       "type": "int",
       "label": "Шаги",
@@ -137,7 +152,8 @@
         "prompt": "Professional photograph, natural light, real skin texture, sharp focus, film grain, 8k, photographic detail.",
         "style_lora": "krea2/krea2_softwatercolor.safetensors",
         "style_lora_strength": "0",
-        "denoise": "0.4"
+        "denoise": "0.4",
+        "style_lora_clip": "0"
       }
     },
     {
@@ -147,7 +163,8 @@
         "prompt": "Soft watercolor painting, delicate washes, paper texture.",
         "style_lora": "krea2/krea2_softwatercolor.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.6"
+        "denoise": "0.6",
+        "style_lora_clip": "1"
       }
     },
     {
@@ -157,7 +174,8 @@
         "prompt": "Retro 1990s anime cel, hand-painted background, film grain.",
         "style_lora": "krea2/krea2_retroanime.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.6"
+        "denoise": "0.6",
+        "style_lora_clip": "1"
       }
     },
     {
@@ -167,7 +185,8 @@
         "prompt": "Dark expressive brush painting, heavy strokes, dramatic shadows.",
         "style_lora": "krea2/krea2_darkbrush.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.6"
+        "denoise": "0.6",
+        "style_lora_clip": "1"
       }
     },
     {
@@ -177,7 +196,8 @@
         "prompt": "Neon drip art, glowing colors, dripping paint, night.",
         "style_lora": "krea2/krea2_neondrip.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.6"
+        "denoise": "0.6",
+        "style_lora_clip": "1"
       }
     },
     {
@@ -187,7 +207,8 @@
         "prompt": "Vintage tarot card illustration, ornate border, aged paper.",
         "style_lora": "krea2/krea2_vintagetarot.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.65"
+        "denoise": "0.65",
+        "style_lora_clip": "1"
       }
     },
     {
@@ -197,7 +218,8 @@
         "prompt": "Child's crayon drawing, simple shapes, bright colors.",
         "style_lora": "krea2/krea2_kidsdrawing.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.7"
+        "denoise": "0.7",
+        "style_lora_clip": "1"
       }
     },
     {
@@ -207,7 +229,8 @@
         "prompt": "Dot matrix print, halftone dots, limited palette.",
         "style_lora": "krea2/krea2_dotmatrix.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.6"
+        "denoise": "0.6",
+        "style_lora_clip": "1"
       }
     },
     {
@@ -217,7 +240,8 @@
         "prompt": "Seen through a rainy window, droplets, soft bokeh.",
         "style_lora": "krea2/krea2_rainywindow.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.5"
+        "denoise": "0.5",
+        "style_lora_clip": "1"
       }
     },
     {
@@ -227,7 +251,8 @@
         "prompt": "Dreamy sunset glow, soft motion blur, warm haze.",
         "style_lora": "krea2/krea2_sunsetblur.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.5"
+        "denoise": "0.5",
+        "style_lora_clip": "1"
       }
     }
   ],
