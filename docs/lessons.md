@@ -1,0 +1,81 @@
+# Чему учит sepia — урок → где в коде → что смотреть
+
+Карта для чтения кода с уроками атласа под рукой. Уроки — в `~/Desktop/Projects/atlas/learn/`, путь ниже от этой
+папки. «Готово» — уже есть в коде и проверено; «впереди» — шаг пути, который ещё не сделан.
+
+Как читать: открыл урок → прочитал «Как это устроено» → открыл файл из таблицы → нашёл названную строку →
+объяснил себе вслух, зачем она. Не объясняется — спроси Claude, это и есть вопрос с собеседования.
+
+## 1. Долгие задачи: ядро курса agent-execution
+
+| Урок | Где в sepia | Что смотреть | Статус |
+|---|---|---|---|
+| `agent-execution/01-run-state-machine` | `server/src/lease.ts` | `claim`: `FOR UPDATE SKIP LOCKED LIMIT 1`; `finish`: условие `lease_owner = $2 AND attempt = $3` — защита от опоздавшего воркера | готово, [разбор](steps/01-queue-and-lease.md) |
+| то же | `server/src/runs.ts` → `createRun` | прогон и все шаги одной транзакцией; ключ шага `<прогон>:<шаг>` пишется заранее | готово |
+| то же | `server/src/worker.ts` → `runOne` | пульс каждую треть аренды; `alive()` — работа бросается, если аренду забрали | готово |
+| `agent-execution/02-no-duplicates` | `server/src/execute.ts` → `doStep`, строка `submit(wf) // ← наивно` | где именно рождается дубль; тест «НАИВНОСТЬ ШАГА 1б» ждёт 3 задачи на 2 шага | наивно сейчас, лечится шагом 2 |
+| то же | `docs/notes.md` | живые цифры: 21 отправка на 20 картинок, дубль не виден по файлам | готово |
+| `agent-execution/03-checkpoints-resume` | `server/src/execute.ts` | «что не готово — делай заново»: почему этого мало; ComfyUI забывает историю при перезапуске | впереди, шаг 3 |
+| `agent-execution/04-cancel-progress` | `server/src/providers/comfy.ts`, `events` в `db/schema.sql` | события пишутся в той же транзакции после строки прогона; отмены ещё нет | впереди, шаги 4 и 4б |
+| `agent-execution/05-execution-boundaries` | `lease.ts` → `writeStep` | `spent_credits` растёт по времени карты; бюджета и согласия ещё нет | впереди, шаг 5 |
+| `agent-execution/06-failed-runs` | `execute.ts` | шаг `failed` с причиной из ошибки ComfyUI; закрытого списка причин нет | впереди, шаг 6 |
+
+## 2. База и очередь
+
+| Урок | Где | Что смотреть | Статус |
+|---|---|---|---|
+| `roadmap-data/05-job-queues` | `lease.ts` | очередь на таблице вместо брокера; почему брокер тут не нужен | готово |
+| `roadmap-foundations/06-sql-postgres` | `lease.ts`, `runs.ts` | транзакции, `CTE ... UPDATE ... RETURNING`, `pg_advisory_xact_lock` — замок «одна карта — один прогон» | готово |
+| то же | `runs.ts` → `RUN_SELECT` | место в очереди и число готовых шагов считает база одним запросом | готово |
+| то же | `server/src/db.ts` → `migrateUntilReady` | сервер стартует раньше базы: повтор с растущей паузой 1 → 30 с; `/ready` отвечает 503 | готово |
+
+## 3. Сервер и API
+
+| Урок | Где | Что смотреть | Статус |
+|---|---|---|---|
+| `roadmap-foundations/05-http-apis` | `server/src/app.ts` | один формат ошибки на все отказы; 201/404/409/501/503 по смыслу; адреса и на корне, и под `/api` | готово |
+| то же | `server/src/files.ts` → `parseRange` | заголовок `Range`, ответ 206: так браузер перематывает видео | готово |
+| `roadmap-foundations/08-typescript` | `shared/types.ts` | один контракт данных на сервер и фронт; Node 24 запускает `.ts` без сборки | готово |
+| то же | `server/src/pipelines.ts` | проверка описаний через zod: сломанный пайплайн — сообщение, а не падение сервера | готово |
+| `roadmap-foundations/04-testing` | `server/test/` | тесты на настоящем PostgreSQL во временной базе; подставной ComfyUI вместо настоящего; `kill -9` настоящего процесса в тесте | готово, 70 тестов |
+
+## 4. Безопасность
+
+| Урок | Где | Что смотреть | Статус |
+|---|---|---|---|
+| `roadmap-security/01-appsec` | `server/src/uploads.ts` | zip: запись с `..` или абсолютным путём пропускается — выйти из папки нельзя; лимиты размера и числа файлов; видео пишется потоком | готово |
+| то же | `server/src/naming.ts` → `validateDir` | папка результата: без `..`, без `/` в начале, без управляющих символов | готово |
+| `roadmap-security/06-model-supply-chain` | `docs/style.md`, разговор 02.12 | модели только `.safetensors` или проверенные `torch.load(weights_only=True)`; хэш сверяется с Hugging Face; чужие ноды ComfyUI читаются до установки | практика, не код |
+| `roadmap-security/04-agent-permissions` | — | будет в шаге 5 (согласие) и в проекте sluice | впереди |
+
+## 5. Видеокарта и модели
+
+| Урок | Где | Что смотреть | Статус |
+|---|---|---|---|
+| `roadmap-ml/09-gpu-basics` | `lease.ts` (`exclusive`), `docs/steps/01b-first-real-upscale.md` | почему одна карта — один прогон; кто сколько памяти ест | готово |
+| то же | `ops/upscale-stream.py` | `channels_last` и `torch.compile`: 0,73 → 1,39 кадра/с на той же модели; fp16 | готово |
+| `roadmap-ml/07-local-models` | `server/src/providers/comfy.ts` | ComfyUI как провайдер: загрузить файл, поставить граф, ждать историю, забрать файл | готово |
+| `roadmap-ml/08-inference-serving` | `ops/upscale-stream.py` | потоковая обработка: ffmpeg → карта пачками → ffmpeg, память не растёт с длиной ролика | готово |
+| `roadmap-ai-native/30-multimodal` | `pipelines/style-edit`, `server/src/effective.ts` | правка картинки по инструкции; пресеты: «по умолчанию ← параметры ← стиль ← файл шага» | готово |
+
+## 6. Интерфейс
+
+| Урок | Где | Что смотреть | Статус |
+|---|---|---|---|
+| `roadmap-foundations/08-typescript` | `web/src/shared/api/` | один интерфейс `Api`, две реализации: подделка и настоящий сервер; `stages.ts` — что уже живое | готово |
+| `roadmap-ai-native/29-streaming-ui` | `web/src/shared/api/http.ts` → `subscribe` | поток событий через `EventSource`, переподключение; сервер потока ещё не отдаёт | впереди, шаг 4б |
+| — (архитектура фронта) | `web/src/{app,pages,widgets,features,entities,shared}` | слои Feature-Sliced Design; тест следит, чтобы слой не импортировал верхний | готово |
+
+## 7. Эксплуатация
+
+| Урок | Где | Что смотреть | Статус |
+|---|---|---|---|
+| `roadmap-devops/02-compose` | `docker-compose.yml` | PostgreSQL 18 только на `127.0.0.1`, том, проверка здоровья | готово |
+| `linux-for-agents/02-strict-bash`, `03-env-secrets` | `ops/start.sh`, `ops/install.sh` | `--print` и `--dry-run`; отказ запускаться от root; адреса из `tailscale ip`, а не из файла | готово |
+| `roadmap-devops/01-docker`, `03-cicd`, `04-kubernetes` | — | проект reef разворачивает sepia | впереди, reef |
+
+## С чего начать
+
+1. `steps/01-queue-and-lease.md` + урок 01 + `lease.ts` целиком (143 строки).
+2. `steps/01b-first-real-upscale.md` + `notes.md` — опыт с убитым воркером.
+3. Урок 02 и строка `submit(wf) // ← наивно` в `execute.ts` — это и есть следующий шаг.

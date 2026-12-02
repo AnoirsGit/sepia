@@ -57,6 +57,7 @@ npm test
 - [docs/architecture.md](docs/architecture.md) — как устроено и почему так.
 - [docs/ui.md](docs/ui.md) — экраны.
 - [docs/roadmap.md](docs/roadmap.md) — путь: урок → просьба → проверка.
+- [docs/lessons.md](docs/lessons.md) — урок атласа → где это в коде → что смотреть.
 - [docs/style.md](docs/style.md) — смена стиля и пакет «одна картинка → восемь стилей».
 - [docs/remote.md](docs/remote.md) — как открыть с телефона и включить автозапуск.
 - [docs/prior-art.md](docs/prior-art.md) — что уже есть в открытом коде и чем sepia отличается.
