@@ -11,9 +11,9 @@ const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x
 const post = (app: Awaited<ReturnType<typeof testApp>>['app'], url: string, payload: object) => app.inject({ method: 'POST', url, payload })
 
 test('OUTPUT_ROOT: по умолчанию внутри DATA_DIR, ~ раскрывается', () => {
-  assert.equal(loadConfig({ DATA_DIR: '/d' }).outputRoot, '/d/outputs')
-  assert.equal(loadConfig({ OUTPUT_ROOT: '~/sepia' }).outputRoot, join(homedir(), 'sepia'))
-  assert.equal(loadConfig({ OUTPUT_ROOT: '/abs' }).outputRoot, '/abs')
+  assert.equal(loadConfig({ SEPIA_ROOTS: '/нет/roots.json', DATA_DIR: '/d' }).outputRoot, '/d/outputs')
+  assert.equal(loadConfig({ SEPIA_ROOTS: '/нет/roots.json', OUTPUT_ROOT: '~/sepia' }).outputRoot, join(homedir(), 'sepia'))
+  assert.equal(loadConfig({ SEPIA_ROOTS: '/нет/roots.json', OUTPUT_ROOT: '/abs' }).outputRoot, '/abs')
 })
 
 async function appWithRoot() {

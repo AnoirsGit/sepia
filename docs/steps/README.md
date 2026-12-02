@@ -11,3 +11,4 @@
 |---|---|---|
 | 1 | [01-queue-and-lease.md](01-queue-and-lease.md) | ✅ 02.12.2026 |
 | 1б | [01b-first-real-upscale.md](01b-first-real-upscale.md) | ✅ 02.12.2026 |
+| 1г | [01d-paths-guard.md](01d-paths-guard.md) | ✅ 02.12.2026 |

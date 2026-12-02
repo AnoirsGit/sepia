@@ -3,9 +3,8 @@
 // Наивно нарочно. Воркер берёт шаги, которые ещё не «готово», и делает их с нуля. Шаг, который умер в
 // состоянии «отправлен», будет отправлен снова — и карта посчитает его второй раз. На шаге 2 это лечится
 // ключом шага и сверкой, на шаге 3 — продолжением с правильного места. Сейчас — только увидеть.
-import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, extname, join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type pg from 'pg'
 import type { Media, NewRun } from '../../shared/types.ts'
@@ -15,6 +14,7 @@ import { writeStep, type Lease } from './lease.ts'
 import { itemOf, type RunInput } from './runs.ts'
 import { insertLoras } from './loras.ts'
 import { mergeValues } from './effective.ts'
+import { openUnique, readablePath, takenIn } from './guard.ts'
 import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
@@ -67,7 +67,7 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
   const plan = planOutputs({
     pipeline: lp.pipeline, req, runId: lease.runId, now: new Date(), root: '',
     originalOf: (n) => originals.get(n),
-    taken: (p) => existsSync(join(d.config.outputRoot, ...p.split('/'))),
+    taken: (p) => takenIn(d.config.outputRoot, p),
   })
 
   const steps = await d.pool.query<{ seq: number; status: string }>('SELECT seq, status FROM steps WHERE run_id = $1 ORDER BY seq', [lease.runId])
@@ -102,7 +102,7 @@ async function doStep(
   for (const fp of fileParams) {
     const ours = fp.name === p.each?.param ? item : input.params[fp.name]
     if (typeof ours !== 'string') continue
-    const bytes = await readFile(join(d.config.dataDir, 'uploads', ours))
+    const bytes = await readFile(await readablePath(join(d.config.dataDir, 'uploads'), ours))
     // Имя во входе ComfyUI — из номера прогона и шага: повтор шага перезапишет тот же файл, а не наплодит новых.
     values[fp.name] = await d.comfy.upload(bytes, `${lease.runId}-${seq}-${fp.name}${extname(ours)}`)
   }
@@ -116,9 +116,15 @@ async function doStep(
   const file = done.files[0]
   if (!file) throw new Error('ComfyUI закончил, но файла результата нет')
   const bytes = await d.comfy.download(file)
-  const abs = join(d.config.outputRoot, ...outPath.split('/'))
-  await mkdir(dirname(abs), { recursive: true })
-  await writeFile(abs, bytes)
+  // Через guard: wx — готовое не затирается (имя заняли между планом и записью — станет -2), симлинк наружу не пройдёт.
+  const created = await openUnique(d.config.outputRoot, outPath)
+  try {
+    await created.handle.writeFile(bytes)
+  } finally {
+    await created.handle.close()
+  }
+  const abs = created.real
+  outPath = created.rel
 
   const media = await mediaOf(p.kind, abs, bytes)
   const result = { url: `/api/files/outputs/${outPath.split('/').map(encodeURIComponent).join('/')}`, path: outPath, gpuSeconds: Math.round(done.gpuSeconds * 10) / 10, ...media }

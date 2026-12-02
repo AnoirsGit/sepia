@@ -1,14 +1,14 @@
 // Приём загрузок: картинка, видео или zip с картинками. Каждая картинка и каждое видео — отдельный Upload.
 // Видео не помещаем в память целиком: оно течёт из запроса прямо в файл.
 import { randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Transform } from 'node:stream'
 import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { unzipSync } from 'fflate'
 import type { Upload } from '../../shared/types.ts'
+import { openNew, readablePath } from './guard.ts'
 import { imageSize } from './imagesize.ts'
 import { probeVideo } from './probe.ts'
 
@@ -48,9 +48,12 @@ const storedName = (ext: string) => `${randomUUID()}.${ext}`
 /** Рядом с загрузкой кладём её запись: по ней имя у нас превращается обратно в исходное (для имён результатов).
  * Лежит в отдельной папке, чтобы не мешать самим файлам. Без базы: она нужна только прогонам. */
 async function writeSidecar(dataDir: string, u: Upload): Promise<void> {
-  const dir = join(dataDir, 'uploads-meta')
-  await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, `${u.name}.json`), JSON.stringify(u))
+  const { handle } = await openNew(join(dataDir, 'uploads-meta'), `${u.name}.json`)
+  try {
+    await handle.writeFile(JSON.stringify(u))
+  } finally {
+    await handle.close()
+  }
 }
 
 // Записи рядом с загрузками не меняются, поэтому прочитанное помним до конца процесса (находки; «нет записи» не помним).
@@ -61,7 +64,7 @@ export async function readOriginal(dataDir: string, name: string): Promise<strin
   const known = originals.get(key)
   if (known !== undefined) return known
   try {
-    const original = (JSON.parse(await readFile(join(dataDir, 'uploads-meta', `${name}.json`), 'utf8')) as Upload).original
+    const original = (JSON.parse(await readFile(await readablePath(join(dataDir, 'uploads-meta'), `${name}.json`), 'utf8')) as Upload).original
     originals.set(key, original)
     return original
   } catch {
@@ -71,7 +74,12 @@ export async function readOriginal(dataDir: string, name: string): Promise<strin
 
 async function saveImage(dir: string, original: string, bytes: Uint8Array): Promise<Upload> {
   const name = storedName(extOf(original))
-  await writeFile(join(dir, name), bytes)
+  const { handle } = await openNew(dir, name) // wx: чужое имя не затрётся, симлинк на месте имени не пройдёт
+  try {
+    await handle.writeFile(bytes)
+  } finally {
+    await handle.close()
+  }
   const size = imageSize(bytes)
   return { name, original, url: `/files/uploads/${name}`, kind: 'image', width: size?.width ?? null, height: size?.height ?? null, seconds: null, bytes: bytes.length }
 }
@@ -90,11 +98,11 @@ function limiter(limit: number, message: string): Transform {
 
 async function saveVideo(dir: string, original: string, source: Readable): Promise<Upload> {
   const name = storedName(extOf(original))
-  const path = join(dir, name)
+  const { handle, real: path } = await openNew(dir, name)
   try {
-    await pipeline(source, limiter(MAX_VIDEO_BYTES, 'Видео слишком большое: больше 4 ГБ.'), createWriteStream(path, { flags: 'wx' }))
+    await pipeline(source, limiter(MAX_VIDEO_BYTES, 'Видео слишком большое: больше 4 ГБ.'), handle.createWriteStream()) // закроет дескриптор сам
   } catch (e) {
-    await rm(path, { force: true }) // оборванная загрузка или лимит: недописанный файл не оставляем
+    await rm(path, { force: true }) // только что созданный нами недописанный файл // оборванная загрузка или лимит: недописанный файл не оставляем
     if (e instanceof BadUpload) throw e
     throw new BadUpload('Загрузка оборвалась.')
   }
@@ -120,7 +128,6 @@ async function readLimited(source: Readable, limit: number): Promise<Buffer> {
 
 async function storeUploadFiles(dataDir: string, originalName: string, source: Readable): Promise<Upload[]> {
   const dir = join(dataDir, 'uploads')
-  await mkdir(dir, { recursive: true })
   const original = cleanOriginal(originalName)
   const ext = extOf(original)
 

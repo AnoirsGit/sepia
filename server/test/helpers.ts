@@ -32,7 +32,7 @@ export async function fakeComfy(objectInfo: Record<string, unknown> = {}) {
 export async function testApp(overrides: Record<string, string> = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'sepia-test-'))
   // WEB_DIST по умолчанию — пустая папка теста: иначе итог зависел бы от того, собран ли интерфейс в репозитории.
-  const config = loadConfig({ DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9', WEB_DIST: join(dataDir, 'web-dist'), ...overrides })
+  const config = loadConfig({ SEPIA_ROOTS: join(dataDir, 'нет-roots.json'), DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9', WEB_DIST: join(dataDir, 'web-dist'), ...overrides })
   const catalog = await loadPipelines(config.pipelinesDir)
   return { app: buildApp({ config, catalog, pool: null }), config, dataDir }
 }
