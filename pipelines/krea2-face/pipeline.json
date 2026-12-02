@@ -3,6 +3,8 @@
   "title": "Krea 2 — с лицами",
   "description": "То же, что «Krea 2 — реализм и стили», и сразу после — FaceDetailer: находит лица и перерисовывает каждое отдельно в большем размере. По графу PN KR2 i2i FaceDetailer.",
   "kind": "image",
+  "group": { "id": "krea2", "label": "Krea 2", "order": 1 },
+  "variant": "с лицами",
   "params": [
     {
       "name": "image",

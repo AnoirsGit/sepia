@@ -36,3 +36,17 @@ test('сломанные описания пропускаются с понят
   assert.match(text, /each: параметра «нет-такого»/)
   assert.match(text, /«garbage» пропущен.*не подходит под тип Pipeline/)
 })
+
+test('группа воркфлоу: три варианта Krea 2 в одной группе, группа без подписи варианта отвергается', async () => {
+  const c = await loadPipelines(repoPipelines)
+  const krea = [...c.items.values()].map((x) => x.pipeline).filter((p) => p.group?.id === 'krea2')
+  assert.deepEqual(krea.sort((a, b) => a.group!.order! - b.group!.order!).map((p) => p.variant), ['простой', 'с лицами', 'только лица'])
+  const dir = await mkdtemp(join(tmpdir(), 'sepia-grp-'))
+  await cp(join(repoPipelines, 'upscale'), join(dir, 'upscale'), { recursive: true })
+  const { readFile } = await import('node:fs/promises')
+  const d = JSON.parse(await readFile(join(repoPipelines, 'upscale', 'pipeline.json'), 'utf8'))
+  d.group = { id: 'g' }
+  await writeFile(join(dir, 'upscale', 'pipeline.json'), JSON.stringify(d))
+  const bad = await loadPipelines(dir)
+  assert.match(bad.problems.join('\n'), /нужна подпись варианта/)
+})

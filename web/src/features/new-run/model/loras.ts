@@ -56,7 +56,8 @@ export const pipelinesForFamily = (pipelines: Pipeline[], family: string): Pipel
  * и загруженные файлы остаются, в том числе подсказка; стиль и сравнение не переносятся — у другого пайплайна свои.
  * LoRA: выбранная и те из прежних, что подходят и новому семейству (`familyOf` — их семейство по списку).
  */
-export function carryDraft(from: Pipeline, to: Pipeline, d: Draft, lora: string, familyOf: (name: string) => string | undefined): Draft {
+/** Общие поля двух пайплайнов: то же имя и тип; select — только если такое значение есть в вариантах нового. Файлы идут вместе. */
+export function carryFields(from: Pipeline, to: Pipeline, d: Draft): Pick<Draft, 'values' | 'uploads'> {
   const values: Draft['values'] = {}
   const uploads: Draft['uploads'] = {}
   for (const prm of to.params) {
@@ -66,7 +67,12 @@ export function carryDraft(from: Pipeline, to: Pipeline, d: Draft, lora: string,
     if (v !== undefined && !(prm.type === 'select' && !prm.options?.includes(String(v)))) values[prm.name] = v
     if (d.uploads[prm.name]) uploads[prm.name] = d.uploads[prm.name]!
   }
+  return { values: { ...defaultValues(to), ...values }, uploads }
+}
+
+export function carryDraft(from: Pipeline, to: Pipeline, d: Draft, lora: string, familyOf: (name: string) => string | undefined): Draft {
+  const { values, uploads } = carryFields(from, to, d)
   let loras: LoraUse[] = d.loras.filter((l) => l.name !== lora && familyOf(l.name) === to.lora?.family)
   loras = addLora(loras, lora)
-  return { ...d, values: { ...defaultValues(to), ...values }, uploads, vary: null, preset: null, loras, nodes: {} }
+  return { ...d, values, uploads, vary: null, preset: null, loras, nodes: {} }
 }
