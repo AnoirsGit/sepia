@@ -30,7 +30,10 @@ export function QueuedRow({ detail, pipeline }: { detail: RunDetail; pipeline: P
         ))}
         {isFile && names.length > 4 && <span className="num grid size-10 place-items-center rounded border-2 border-panel bg-raise text-[11px] text-mute">+{names.length - 4}</span>}
       </span>
-      <span className="min-w-0 flex-1 truncate font-medium">{runTitle(run, pipeline)}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{runTitle(run, pipeline)}</span>
+        {run.reason && <span className="block truncate text-[12px] text-mute">{run.reason}</span>}
+      </span>
       <span className="shrink-0 text-[12px] text-mute">
         {run.error ? <span className="text-st-cancelling">{run.error}</span> : run.status === 'waiting_approval' ? <span className="text-st-approval">дорого — подтверди</span> : <>~{formatDuration(est)} · ждёт {formatDuration(secondsBetween(run.createdAt, now))}</>}
       </span>

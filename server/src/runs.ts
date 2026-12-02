@@ -80,13 +80,28 @@ const RUN_SELECT = `
     (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.status IN ('succeeded', 'failed', 'cancelled'))::int AS steps_done,
     CASE WHEN r.status = 'queued' THEN
       (SELECT count(*) FROM runs q WHERE q.status = 'queued' AND (q.created_at, q.id) <= (r.created_at, r.id))::int
-    END AS position
+    END AS position,
+    CASE WHEN r.status = 'queued' THEN
+      (SELECT e.type || '|' || COALESCE(e.payload->>'since', '') FROM events e WHERE e.run_id = r.id ORDER BY e.id DESC LIMIT 1)
+    END AS last_event
   FROM runs r`
 
 interface RunRow {
   id: string; status: RunStatus; input: RunInput; budget_credits: number; spent_credits: number; attempt: number
   cancel_requested: boolean; error: string | null; created_at: Date; updated_at: Date
-  steps_total: number; steps_done: number; position: number | null
+  steps_total: number; steps_done: number; position: number | null; last_event: string | null
+}
+
+/** Одна фраза «почему ждёт»: из последнего события, без отдельной таблицы. */
+export function reasonOf(r: Pick<RunRow, 'status' | 'position' | 'last_event'>): string | null {
+  if (r.status !== 'queued') return null
+  const [type, since] = (r.last_event ?? '').split('|')
+  if (type === 'run.waiting_comfy') {
+    const at = since ? new Date(since) : null
+    const clock = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' }) : null
+    return clock ? `жду ComfyUI: не отвечает с ${clock}` : 'жду ComfyUI: не отвечает'
+  }
+  return (r.position ?? 1) > 1 ? `жду очереди: впереди ${r.position! - 1}` : 'жду свободную карту'
 }
 
 function toRun(r: RunRow): Run {
@@ -108,6 +123,7 @@ function toRun(r: RunRow): Run {
     cancelRequested: r.cancel_requested,
     error: r.error,
     position: r.position,
+    reason: reasonOf(r),
     createdAt: r.created_at.toISOString(),
     updatedAt: r.updated_at.toISOString(),
   }
@@ -191,4 +207,30 @@ export async function hideRun(pool: pg.Pool, runId: string): Promise<boolean> {
   if (!isUuid(runId)) return false
   const r = await pool.query('UPDATE runs SET hidden = true WHERE id = $1', [runId])
   return r.rowCount === 1
+}
+
+/**
+ * Воркер увидел, что ComfyUI не отвечает: всем, кто стоит в очереди, ставится причина (событие). Тем, у кого она
+ * уже последняя, — не повторяется. Одна запись на прогон за простой, не одна на каждый тик.
+ */
+export async function markWaitingComfy(pool: pg.Pool, since: Date, reason = 'не отвечает'): Promise<number> {
+  const r = await pool.query(
+    `INSERT INTO events (run_id, type, payload)
+     SELECT q.id, 'run.waiting_comfy', jsonb_build_object('since', $1::text, 'reason', $2::text)
+     FROM runs q WHERE q.status = 'queued'
+       AND COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> 'run.waiting_comfy'`,
+    [since.toISOString(), reason],
+  )
+  return r.rowCount ?? 0
+}
+
+/** ComfyUI вернулся: у тех, кто ждал «из-за него», причина снимается (последнее событие перестаёт быть waiting_comfy). */
+export async function markComfyBack(pool: pg.Pool): Promise<number> {
+  const r = await pool.query(
+    `INSERT INTO events (run_id, type, payload)
+     SELECT q.id, 'run.comfy_back', '{}'::jsonb
+     FROM runs q WHERE q.status = 'queued'
+       AND (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) = 'run.waiting_comfy'`,
+  )
+  return r.rowCount ?? 0
 }

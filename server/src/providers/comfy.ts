@@ -20,6 +20,33 @@ export interface ComfyOutcome {
 
 export class ComfyError extends Error {}
 
+/**
+ * Связи с ComfyUI нет: отказ соединения, обрыв, сам HTTP-вызов не уложился во время. Это НЕ ошибка ComfyUI:
+ * он не сказал «граф плохой», он просто не ответил. Воркер за такое отпускает аренду (release), а не ставит failed.
+ */
+export class ComfyUnreachable extends ComfyError {}
+
+const CALL_MS = 10_000 // обычный вызов: ответ на «поставить» и «спросить историю» приходит за миллисекунды
+const FILE_MS = 120_000 // файлы большие (ролик на сотни мегабайт): им — дольше
+
+/** fetch, у которого сетевые сбои и таймаут — это ComfyUnreachable, а не случайный TypeError. */
+async function call(url: string, init: RequestInit = {}, ms = CALL_MS): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
+  } catch (e) {
+    throw new ComfyUnreachable(`ComfyUI не отвечает: ${e instanceof Error ? (e.cause instanceof Error ? e.cause.message : e.message) : e}`)
+  }
+}
+
+/** Готов ли ComfyUI принять работу: отвечает ли /system_stats. Короткий таймаут — это проверка, не работа. */
+export async function comfyReady(base: string, ms = 2000): Promise<boolean> {
+  try {
+    return (await call(`${base}/system_stats`, {}, ms)).ok
+  } catch {
+    return false
+  }
+}
+
 export class ComfyClient {
   private readonly base: string
   private readonly pollMs: number
@@ -34,7 +61,7 @@ export class ComfyClient {
     form.append('image', new Blob([bytes as Uint8Array<ArrayBuffer>]), name)
     form.append('subfolder', 'sepia') // наши входы — в своей подпапке, не вперемешку с файлами владельца
     form.append('overwrite', 'true') // без него ComfyUI переименует занятое имя в «имя (1).png»
-    const res = await fetch(`${this.base}/upload/image`, { method: 'POST', body: form })
+    const res = await call(`${this.base}/upload/image`, { method: 'POST', body: form }, FILE_MS)
     if (!res.ok) throw new ComfyError(`загрузка файла: ответ ${res.status}`)
     const j = (await res.json()) as { name: string; subfolder?: string }
     return j.subfolder ? `${j.subfolder}/${j.name}` : j.name
@@ -42,7 +69,7 @@ export class ComfyClient {
 
   /** Поставить граф в очередь ComfyUI. Возвращает номер задачи, который выдал сам ComfyUI. */
   async submit(workflow: unknown): Promise<string> {
-    const res = await fetch(`${this.base}/prompt`, {
+    const res = await call(`${this.base}/prompt`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ prompt: workflow, client_id: 'sepia' }),
@@ -61,7 +88,7 @@ export class ComfyClient {
   async wait(promptId: string, alive: () => boolean): Promise<ComfyOutcome> {
     for (;;) {
       if (!alive()) throw new ComfyError('аренду забрали, пока ждали ComfyUI')
-      const res = await fetch(`${this.base}/history/${promptId}`)
+      const res = await call(`${this.base}/history/${promptId}`)
       if (res.ok) {
         const all = (await res.json()) as Record<string, HistoryEntry>
         const entry = all[promptId]
@@ -74,7 +101,7 @@ export class ComfyClient {
   /** Скачать готовый файл. */
   async download(f: ComfyFile): Promise<Uint8Array> {
     const q = new URLSearchParams({ filename: f.filename, subfolder: f.subfolder, type: f.type })
-    const res = await fetch(`${this.base}/view?${q}`)
+    const res = await call(`${this.base}/view?${q}`, {}, FILE_MS)
     if (!res.ok) throw new ComfyError(`скачать ${f.filename}: ответ ${res.status}`)
     return new Uint8Array(await res.arrayBuffer())
   }

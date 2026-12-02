@@ -24,14 +24,21 @@ cd "$REPO"
 step npm ci
 step npm run build -w web
 
-echo "+ sed 's|@REPO@|$REPO|g' ops/sepia.service > $UNIT_DIR/sepia.service"
+for unit in sepia.service sepia-worker.service; do
+  echo "+ sed 's|@REPO@|$REPO|g' ops/$unit > $UNIT_DIR/$unit"
+  if [ "$DRY" -eq 0 ]; then
+    mkdir -p "$UNIT_DIR"
+    sed "s|@REPO@|$REPO|g" "ops/$unit" > "$UNIT_DIR/$unit"
+  fi
+done
+echo "+ cp ops/sepia.target $UNIT_DIR/sepia.target"
 if [ "$DRY" -eq 0 ]; then
   mkdir -p "$UNIT_DIR"
-  sed "s|@REPO@|$REPO|g" ops/sepia.service > "$UNIT_DIR/sepia.service"
+  cp ops/sepia.target "$UNIT_DIR/sepia.target"
 fi
 
 step systemctl --user daemon-reload
-step systemctl --user enable --now sepia
+step systemctl --user enable --now sepia.target
 
 echo "Готово. Открыть: http://127.0.0.1:$PORT (с телефона — http://$(hostname):$PORT через тейлнет)"
 [ "$DRY" -eq 1 ] && echo "(это был --dry-run: ничего не сделано)"

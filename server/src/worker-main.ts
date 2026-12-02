@@ -5,7 +5,7 @@ import { createPool, migrateUntilReady } from './db.ts'
 import { loadConfig } from './config.ts'
 import { loadPipelines } from './pipelines.ts'
 import { executeRun } from './execute.ts'
-import { ComfyClient } from './providers/comfy.ts'
+import { ComfyClient, ComfyUnreachable, comfyReady } from './providers/comfy.ts'
 import { workerLoop } from './worker.ts'
 
 const config = loadConfig()
@@ -29,6 +29,7 @@ await workerLoop(pool, {
   idleMs: 1000,
   exclusive: process.env.EXCLUSIVE !== '0', // одна карта — один прогон; 0 — только для тестов очереди
   stop: stop.signal,
+  ...(stubMs === null ? { ready: () => comfyReady(config.comfyUrl), waiting: (e: unknown) => (e instanceof ComfyUnreachable ? e.message : null) } : {}),
   log,
   work:
     stubMs === null

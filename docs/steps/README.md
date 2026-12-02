@@ -11,3 +11,4 @@
 |---|---|---|
 | 1 | [01-queue-and-lease.md](01-queue-and-lease.md) | ✅ 02.12.2026 |
 | 1б | [01b-first-real-upscale.md](01b-first-real-upscale.md) | ✅ 02.12.2026 |
+| 1в | [01c-wait-not-fail.md](01c-wait-not-fail.md) | ✅ 02.12.2026 |

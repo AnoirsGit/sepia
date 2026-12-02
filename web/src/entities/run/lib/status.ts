@@ -49,6 +49,8 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
   switch (type) {
     case 'run.queued': return 'прогон поставлен в очередь'
     case 'run.claimed': return 'прогон взят в работу'
+    case 'run.waiting_comfy': return `жду ComfyUI: ${payload.reason ?? 'не отвечает'}`
+    case 'run.comfy_back': return 'ComfyUI снова отвечает'
     case 'run.reclaimed': return 'воркер упал, прогон подобрал другой'
     case 'step.submitted': return `шаг ${seq} отправлен`
     case 'step.progress': return `шаг ${seq}: ${payload.progress}%`

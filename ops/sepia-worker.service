@@ -1,0 +1,20 @@
+# Воркер sepia — отдельная служба пользователя: берёт прогоны и ведёт их в ComfyUI.
+# Путь к репозиторию подставляет ops/install.sh вместо @REPO@.
+#
+# Отдельно от сервера нарочно: воркер можно убить (kill -9), сервер при этом отвечает, а ComfyUI не падает.
+# Порядок запуска не задан: в unit пользователя `After=docker.service` ничего не делает (системная служба
+# в пользовательском менеджере не видна). Если база ещё не поднялась, воркер сам ждёт её (migrateUntilReady),
+# а если не отвечает ComfyUI — не берёт прогоны (worker.ts), так что гонки при старте нет.
+[Unit]
+Description=sepia — воркер очереди
+PartOf=sepia.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/env node @REPO@/server/src/worker-main.ts
+WorkingDirectory=@REPO@
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=sepia.target

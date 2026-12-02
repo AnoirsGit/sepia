@@ -19,7 +19,7 @@ import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
 import { probeVideo } from './probe.ts'
-import type { ComfyClient } from './providers/comfy.ts'
+import { ComfyUnreachable, type ComfyClient } from './providers/comfy.ts'
 
 export interface ExecDeps {
   pool: pg.Pool
@@ -79,6 +79,8 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
     try {
       await doStep(d, lp, input, lease, s.seq, item, variant, plan.files[s.seq - 1]!.path, alive)
     } catch (e) {
+      // Связи нет — это не провал шага: шаг остаётся как был, прогон отпускает воркер (worker.ts → release).
+      if (e instanceof ComfyUnreachable) throw e
       failed++
       const msg = e instanceof Error ? e.message : String(e)
       log(`шаг ${s.seq} упал: ${msg}`)
