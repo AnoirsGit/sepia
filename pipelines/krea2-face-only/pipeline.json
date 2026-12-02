@@ -1,0 +1,165 @@
+{
+  "id": "krea2-face-only",
+  "title": "Krea 2 — только лица",
+  "description": "Картинка не перерисовывается: FaceDetailer находит лица и доводит только их. По графу PN KR2 i2i only FaceDetailer.",
+  "kind": "image",
+  "params": [
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Картинки",
+      "node": "Input image",
+      "input": "image",
+      "required": true
+    },
+    {
+      "name": "model",
+      "type": "select",
+      "label": "Модель",
+      "node": "Model Krea 2",
+      "input": "unet_name",
+      "default": "krea2_turbo_int8_convrot.safetensors",
+      "options": [
+        "krea2_turbo_int8_convrot.safetensors",
+        "krea2/krea2_pn_fp8.safetensors"
+      ],
+      "compare": true,
+      "hint": "Krea 2 Turbo — базовая; PN — дообученная на реализм (людях и коже), fp8"
+    },
+    {
+      "name": "negative",
+      "type": "text",
+      "label": "Чего не надо",
+      "node": "Negative",
+      "input": "text",
+      "default": "censored, mosaic censoring, bar censor, pixelated, blurred, watermark, text, logo, signature, cartoon, illustration, 3d render, plastic skin",
+      "hint": "Работает только при CFG выше 1 — у нас 1,5. Слова про цензуру убирают мозаику и плашки, которые модель выучила на подцензурных картинках"
+    },
+    {
+      "name": "style_lora",
+      "type": "select",
+      "label": "Стилевая LoRA",
+      "node": "Style LoRA",
+      "input": "lora_name",
+      "default": "krea2/krea2_softwatercolor.safetensors",
+      "options": [
+        "krea2/krea2_darkbrush.safetensors",
+        "krea2/krea2_dotmatrix.safetensors",
+        "krea2/krea2_kidsdrawing.safetensors",
+        "krea2/krea2_neondrip.safetensors",
+        "krea2/krea2_rainywindow.safetensors",
+        "krea2/krea2_retroanime.safetensors",
+        "krea2/krea2_softwatercolor.safetensors",
+        "krea2/krea2_sunsetblur.safetensors",
+        "krea2/krea2_vintagetarot.safetensors"
+      ]
+    },
+    {
+      "name": "style_lora_strength",
+      "type": "select",
+      "label": "Сила стилевой LoRA",
+      "node": "Style LoRA",
+      "input": "strength_model",
+      "default": "0",
+      "options": [
+        "0",
+        "0.5",
+        "0.8",
+        "1"
+      ],
+      "hint": "0 — без LoRA"
+    },
+    {
+      "name": "style_lora_clip",
+      "type": "select",
+      "label": "Сила LoRA в тексте",
+      "node": "Style LoRA",
+      "input": "strength_clip",
+      "default": "0",
+      "options": [
+        "0",
+        "0.5",
+        "0.8",
+        "1"
+      ],
+      "hint": "Как в LoRA Manager: LoRA действует и на понимание промпта. Обычно равна силе LoRA"
+    },
+    {
+      "name": "seed",
+      "type": "seed",
+      "label": "Сид",
+      "node": "FaceDetailer",
+      "input": "seed",
+      "default": 42
+    },
+    {
+      "name": "face_prompt",
+      "type": "text",
+      "label": "Каким сделать лицо",
+      "node": "Face prompt",
+      "input": "text",
+      "default": "Detailed natural face, sharp eyes, real skin texture, natural light, photographic detail.",
+      "hint": "Промпт только для перерисовки лиц, по-английски"
+    },
+    {
+      "name": "face_denoise",
+      "type": "select",
+      "label": "Насколько менять лицо",
+      "node": "FaceDetailer",
+      "input": "denoise",
+      "default": "0.35",
+      "options": [
+        "0.2",
+        "0.3",
+        "0.35",
+        "0.45",
+        "0.55"
+      ],
+      "compare": true,
+      "hint": "0,2–0,35 — бережно, черты сохраняются; выше — лицо рисуется заново"
+    },
+    {
+      "name": "face_detector",
+      "type": "select",
+      "label": "Чем искать лица",
+      "node": "Face detector",
+      "input": "model_name",
+      "default": "bbox/face_yolov9c.pt",
+      "options": [
+        "bbox/face_yolov9c.pt",
+        "bbox/face_yolov8m.pt"
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "id": "face",
+      "label": "Лица",
+      "values": {
+        "style_lora_strength": "0",
+        "style_lora_clip": "0"
+      }
+    }
+  ],
+  "each": {
+    "param": "image",
+    "max": 200
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 14,
+  "estSeconds": 20,
+  "models": [
+    "diffusion_models/krea2_turbo_int8_convrot.safetensors",
+    "text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+    "vae/qwen_image_vae.safetensors",
+    "ultralytics/bbox/face_yolov9c.pt",
+    "sams/sam_vit_b_01ec64.pth"
+  ],
+  "lora": {
+    "family": "krea2",
+    "after": "Style LoRA"
+  }
+}
