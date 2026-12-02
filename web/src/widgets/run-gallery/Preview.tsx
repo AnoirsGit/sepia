@@ -25,7 +25,7 @@ export function Preview({ tile, aspect, size, count, onOpen, onStar }: { tile: T
   const own = tile.media?.width && tile.media.height ? tile.media.width / tile.media.height : aspect
   const wrap = `relative ${heightClass(size, count)} overflow-hidden rounded-md border border-line bg-raise`
   const style = { aspectRatio: String(clampAspect(own)) }
-  const dead = tile.state === 'failed' || tile.state === 'noresult' || tile.state === 'unknown'
+  const dead = tile.state === 'failed' || tile.state === 'skipped' || tile.state === 'noresult' || tile.state === 'unknown'
   return (
     <figure className="group m-0 shrink-0">
       {ready ? (

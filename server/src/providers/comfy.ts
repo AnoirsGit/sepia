@@ -56,9 +56,10 @@ export class ComfyClient {
   }
 
   /** Положить файл в папку input/sepia ComfyUI. Возвращает имя, которое подставляется в ноду загрузки. */
-  async upload(bytes: Uint8Array, name: string): Promise<string> {
+  async upload(source: Uint8Array | Blob, name: string): Promise<string> {
     const form = new FormData()
-    form.append('image', new Blob([bytes as Uint8Array<ArrayBuffer>]), name)
+    // Blob поверх файла (fs.openAsBlob) fetch отправляет потоком с диска; Uint8Array — уже в памяти.
+    form.append('image', source instanceof Blob ? source : new Blob([source as Uint8Array<ArrayBuffer>]), name)
     form.append('subfolder', 'sepia') // наши входы — в своей подпапке, не вперемешку с файлами владельца
     form.append('overwrite', 'true') // без него ComfyUI переименует занятое имя в «имя (1).png»
     const res = await call(`${this.base}/upload/image`, { method: 'POST', body: form }, FILE_MS)

@@ -1,6 +1,8 @@
 // Куда и под каким именем класть результаты. Чистый модуль: ни диска, ни часов, ни базы — всё приходит
 // параметрами (занято ли имя, который час, номер прогона), поэтому тесты детерминированы.
 import type { NewRun, OutputPlan, Pipeline, SaveOptions } from '../../shared/types.ts'
+import { fsBase, isFsItem } from './fsitems.ts'
+import type { Root } from './roots.ts'
 
 const PLACEHOLDERS = ['name', 'variant', 'pipeline', 'seq', 'date', 'time', 'run'] as const
 const MAX_DEPTH = 6
@@ -46,10 +48,23 @@ export function validatePattern(pattern: string | undefined): string[] {
   return errors
 }
 
-export function validateSave(save: SaveOptions | undefined): string[] {
+/** Корень для записи: нет в списке или `ro` — отказ. Без списка (чистые тесты имён) корень не проверяется. */
+export function validateRoot(root: unknown, roots?: Root[]): string[] {
+  if (root === undefined) return []
+  if (typeof root !== 'string') return ['save.root должен быть строкой']
+  if (!roots) return []
+  const r = roots.find((x) => x.id === root)
+  if (!r) return [`save.root: нет корня «${root}» (есть: ${roots.map((x) => x.id).join(', ')})`]
+  if (r.mode !== 'rw') return [`save.root: корень «${root}» только для чтения — писать туда нельзя`]
+  return []
+}
+
+export function validateSave(save: SaveOptions | undefined, roots?: Root[]): string[] {
   if (save === undefined) return []
-  if (typeof save !== 'object' || save === null || Array.isArray(save)) return ['save должен быть объектом { dir, pattern }']
-  return [...validateDir(save.dir), ...validatePattern(save.pattern)]
+  if (typeof save !== 'object' || save === null || Array.isArray(save)) return ['save должен быть объектом { root, dir, pattern, onTaken }']
+  const errors = [...validateRoot(save.root, roots), ...validateDir(save.dir), ...validatePattern(save.pattern)]
+  if (save.onTaken !== undefined && save.onTaken !== 'suffix' && save.onTaken !== 'skip') errors.push('save.onTaken: «suffix» или «skip»')
+  return errors
 }
 
 /** Папка в нормальном виде: без пробелов по краям, пустая — корень. */
@@ -73,6 +88,7 @@ export interface PlanInput {
   now: Date
   runId?: string // прогона ещё нет — {run} станет «новый»
   root: string // как показать корень в ответе
+  rootId?: string
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -81,6 +97,7 @@ const pad = (n: number) => String(n).padStart(2, '0')
 function itemName(p: Pipeline, item: string | number, originalOf: PlanInput['originalOf']): string {
   const isSeed = p.params.find((x) => x.name === p.each?.param)?.type === 'seed'
   if (typeof item === 'number' || isSeed) return `seed-${item}`
+  if (isFsItem(item)) return stripExt(fsBase(item)) // вход с этого ПК: имя самого файла, не «fs:корень/…»
   return stripExt(originalOf(item) ?? item)
 }
 
@@ -114,6 +131,14 @@ export function planOutputs(inp: PlanInput): OutputPlan {
       const base = safeName(pattern.replace(/\{(\w+)\}/g, (_m, k: string) => (subst[k] ?? '').replace(UNSAFE, '_')))
       const join = (n: string) => (dir ? `${dir}/${n}.${ext}` : `${n}.${ext}`)
       let path = join(base)
+      // skip: занятое на диске не обходим суффиксом, шаг пропускается; повтор внутри одного прогона всё равно получает -2.
+      const onDisk = !used.has(path) && inp.taken(path)
+      if (onDisk && req.save?.onTaken === 'skip') {
+        used.add(path)
+        warnings.push(`Имя «${path.split('/').pop()}» уже есть на диске: шаг будет пропущен (save.onTaken = skip).`)
+        files.push({ item, variant: value, path, skip: true })
+        return
+      }
       if (used.has(path) || inp.taken(path)) {
         let n = 2
         while (used.has(join(`${base}-${n}`)) || inp.taken(join(`${base}-${n}`))) n++
@@ -125,5 +150,5 @@ export function planOutputs(inp: PlanInput): OutputPlan {
       files.push({ item, variant: value, path })
     })
   })
-  return { root: inp.root, files, warnings }
+  return { root: inp.root, ...(inp.rootId ? { rootId: inp.rootId } : {}), files, warnings }
 }

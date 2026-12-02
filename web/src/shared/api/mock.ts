@@ -15,7 +15,8 @@ import { mockNodes } from './mock-nodes'
 import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
 import { useUploadProgress } from './uploadProgress'
-import { NamingError, planNames } from '../lib/naming'
+import { NamingError, isFsItem, itemBase, planNames } from '../lib/naming'
+import { createMockFs } from './mock-fs'
 
 /** Бюджет прогона по умолчанию, кредитов (1 кредит = 1 с карты): 5 минут, как в примере docs/ui.md. */
 export const DEFAULT_BUDGET = 300
@@ -34,6 +35,7 @@ export interface MockOptions {
 }
 
 export interface MockApi extends Api {
+  /** Картинка файла из проводника (на сервере — GET /fs/thumb). Нужна окну сравнения для входов `fs:`. */
   /** Откуда взять оригинал по имени загруженного файла (на сервере это /files/uploads/:name). */
   originalUrl(name: string): string
   /** Один шаг симуляции (примерно «одна секунда жизни»). */
@@ -135,6 +137,7 @@ interface Rec {
   chaosRolled: Set<number>
   unknownTicks: number
   paths: string[] // куда лягут результаты шагов (по seq − 1): считается при постановке
+  skips: Set<number> // шаги, чьё имя занято при save.onTaken = skip: они пропустятся без карты
 }
 
 export function createMockApi(opts: MockOptions = {}): MockApi {
@@ -167,6 +170,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     { name: 'qwen_image_vae.safetensors', kind: 'vae', family: null, familySource: null, bytes: 254_000_000 },
     { name: 'wan_2.1_vae.safetensors', kind: 'vae', family: null, familySource: null, bytes: 254_000_000 },
   ]
+  const fsm = createMockFs(now)
   const hidden = new Set<string>() // убранные из ленты прогоны: файлы остаются, из списков пропадают
   const takenPaths = new Set<string>(['cat__4x-UltraSharp.png', 'cat__upscale.png', 'клиент/баннеры/cat__4x-UltraSharp.png'])
   const ROOT = '~/Pictures/sepia'
@@ -199,7 +203,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
   const touch = (rec: Rec) => { rec.run.updatedAt = iso() }
   /** Копия прогона для клиента: `doneSteps` считается из шагов, чтобы список не ходил за каждым прогоном отдельно. */
-  const view = (rec: Rec): Run => ({ ...structuredClone(rec.run), doneSteps: rec.steps.filter((s) => s.status === 'succeeded').length })
+  const view = (rec: Rec): Run => ({ ...structuredClone(rec.run), doneSteps: rec.steps.filter((s) => s.status === 'succeeded' || s.status === 'skipped').length })
 
   /** Шаги прогона. С `vary` их «файлы × значения»: seq = i × values.length + v + 1 (контракт, NewRun.vary). */
   function stepsFor(runId: string, items: Array<string | number>, at: number, vary: Vary | null): Step[] {
@@ -257,8 +261,39 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     return req.vary
   }
 
+  /** Как сервер: `fs:`-вход — файл из белого списка или папка, которая раскрывается в свои файлы (не больше 500). */
+  function expandFs(items: Array<string | number>): Array<string | number> {
+    const out: Array<string | number> = []
+    for (const it of items) {
+      if (!isFsItem(it)) { out.push(it); continue }
+      const body = it.slice(3)
+      const i = body.indexOf('/')
+      if (i <= 0) throw new ApiFail({ error: 'bad_params', message: `«${it}»: нужен вид fs:<корень>/<путь>.` })
+      const root = body.slice(0, i)
+      const path = body.slice(i + 1)
+      if (!fsm.has(root)) throw new ApiFail({ error: 'bad_params', message: `Нет корня «${root}».` })
+      fsm.list(root, path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '') // те же отказы, что у списка: «..», скрытое
+      const st = fsm.stat(root, path)
+      if (!st) throw new ApiFail({ error: 'bad_params', message: `«${it}»: файла или папки нет.` })
+      if (st.kind !== 'dir') { out.push(it); continue }
+      const names = fsm.files(root, path)
+      if (!names.length) throw new ApiFail({ error: 'bad_params', message: `В папке «${it}» нет картинок и видео.` })
+      if (names.length > 500) throw new ApiFail({ error: 'bad_params', message: `В папке «${it}» больше 500 файлов. Выбери часть.` })
+      for (const n of names) out.push(`fs:${root}/${path ? `${path}/` : ''}${n}`)
+    }
+    return out
+  }
+
+  /** save.root: только существующий корень с записью (docs/contract.md, «Папки и файлы»). */
+  function checkSaveRoot(req: NewRun) {
+    const root = req.save?.root
+    if (root === undefined) return
+    if (!fsm.has(root)) throw new ApiFail({ error: 'bad_params', message: `save.root: нет корня «${root}».` })
+    if (!fsm.writable(root)) throw new ApiFail({ error: 'bad_params', message: `save.root: корень «${root}» только для чтения — писать туда нельзя.` })
+  }
+
   function itemsOf(req: NewRun, p: Pipeline): Array<string | number> {
-    if (req.items && req.items.length) return req.items
+    if (req.items && req.items.length) return expandFs(req.items)
     if (p.each?.param === 'seed') return [Number(req.params.seed ?? 42)]
     return [0]
   }
@@ -274,6 +309,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     }
     checkLoras(req, p)
     checkNodes(req, p)
+    checkSaveRoot(req)
     const steps = items.length * (varyOf(req, p)?.values.length ?? 1)
     const seconds = steps * p.estSeconds
     return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash: paramsHash({ ...req, items }) }
@@ -292,14 +328,14 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const id = `run_${hex(8)}`
     const p = pipelineOf(pipelineId)
     const run: Run = {
-      id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, i])), loras: [], nodes: {}, steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
+      id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, itemBase(i)])), loras: [], nodes: {}, steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
       attempt: 0, cancelRequested: false, error: null, position: null, reason: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
     // Имена считаем сразу, при постановке: так «Получится» и итог совпадают, а занятые имена видны следующему прогону.
     const plan = planNames({ req: { pipelineId, params, items, vary: vary ?? undefined, save: save ?? undefined }, pipeline: p, taken: takenPaths, now: at, run: id.slice(4, 10), items })
     plan.files.forEach((f) => takenPaths.add(f.path))
-    const rec: Rec = { run, steps: stepsFor(id, items, createdAt, vary), events: [], progress: 0, ticksLeft: total, ticksTotal: total, chaosRolled: new Set(), unknownTicks: 0, paths: plan.files.map((f) => f.path) }
+    const rec: Rec = { run, steps: stepsFor(id, items, createdAt, vary), events: [], progress: 0, ticksLeft: total, ticksTotal: total, chaosRolled: new Set(), unknownTicks: 0, paths: plan.files.map((f) => f.path), skips: new Set(plan.files.flatMap((f, i) => (f.skip ? [i + 1] : []))) }
     recs.set(id, rec)
     return rec
   }
@@ -475,22 +511,29 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   function resultFor(rec: Rec, step: Step): NonNullable<Step['result']> {
     const p = pipelineOf(rec.run.pipelineId)
     const model = String(step.variant ?? rec.run.params.preset ?? rec.run.params.model ?? '').replace(/\.pth$/, '')
-    const base = String(step.item).replace(/\.[a-z0-9]+$/i, '')
+    const base = itemBase(step.item ?? '').replace(/\.[a-z0-9]+$/i, '')
     const ext = p.kind === 'video' ? 'mp4' : 'jpg'
     const file = `${base}-${model}.${ext}`
     const m = demoMedia(file)
     if (m) return { ...m, url: `/demo/${file}`, path: rec.paths[step.seq - 1] ?? '', gpuSeconds: (ext === 'mp4' ? DEMO_GPU_SECONDS_VIDEO : DEMO_GPU_SECONDS)[model] ?? p.estSeconds }
-    const label = typeof step.item === 'number' && p.each?.param === 'seed' ? `сид ${step.item}` : String(step.item)
+    const label = typeof step.item === 'number' && p.each?.param === 'seed' ? `сид ${step.item}` : itemBase(step.item ?? '')
     return { ...placeholderMedia(placeholder(step.variant != null ? `${label} · ${model}` : label), p.estSeconds), path: rec.paths[step.seq - 1] ?? '' }
   }
 
   function advance(rec: Rec) {
-    const step = rec.steps.find((s) => s.status !== 'succeeded')
+    const step = rec.steps.find((s) => s.status !== 'succeeded' && s.status !== 'skipped')
     if (!step) {
       rec.run.status = 'succeeded'; touch(rec); emit(rec, 'run.succeeded'); return
     }
     const p = pipelineOf(rec.run.pipelineId)
     step.updatedAt = iso(); touch(rec)
+    if (step.status === 'pending' && rec.skips.has(step.seq)) {
+      const reason = `имя «${(rec.paths[step.seq - 1] ?? '').split('/').pop()}» уже занято, а в запросе save.onTaken = skip`
+      step.status = 'skipped'; step.error = reason
+      emit(rec, 'step.skipped', { seq: step.seq, reason })
+      if (rec.steps.every((s) => s.status === 'succeeded' || s.status === 'skipped')) { rec.run.status = 'succeeded'; emit(rec, 'run.succeeded') }
+      return
+    }
     if (step.status === 'pending') {
       step.status = 'submitted'; step.providerJobId = `cf-${hex(6)}`
       rec.progress = 0; rec.ticksLeft = rec.ticksTotal
@@ -524,7 +567,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     step.status = 'succeeded'
     step.result = resultFor(rec, step)
     emit(rec, 'step.succeeded', { seq: step.seq, seconds: p.estSeconds })
-    if (rec.steps.every((s) => s.status === 'succeeded')) {
+    if (rec.steps.every((s) => s.status === 'succeeded' || s.status === 'skipped')) {
       rec.run.status = 'succeeded'; emit(rec, 'run.succeeded')
     }
   }
@@ -558,7 +601,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   return {
     tick,
     setStreamUp,
-    originalUrl: (name) => uploads.get(name)?.url ?? placeholder(name),
+    originalUrl: (name) => uploads.get(name)?.url ?? (isFsItem(name) ? fsm.thumbUrl(name.slice(3).split('/')[0]!, name.slice(3).split('/').slice(1).join('/')) : placeholder(name)),
+    fsThumbUrl: (root, path) => fsm.thumbUrl(root, path),
     stop() { if (timer) clearInterval(timer); if (dropper) clearInterval(dropper) },
 
     async health() { return { ok: true as const, version: 'mock', db: 'up' as const } },
@@ -610,15 +654,37 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
     async quote(req) { return quoteOf(req) },
 
+    async fsRoots() { return fsm.roots() },
+    async fsList(root, path, sort) { return fsm.list(root, path, sort) },
+    async fsMkdir(root, path) { fsm.mkdir(root, path) },
+    async listPlaces() {
+      // Недавние — из save прошлых прогонов, как у сервера: свежие сверху, без самого корня и без корней только для чтения.
+      const seen = new Set<string>()
+      const recent = [...recs.values()]
+        .filter((r) => r.run.save?.dir && fsm.writable(r.run.save.root ?? 'outputs'))
+        .sort((a, b) => b.run.createdAt.localeCompare(a.run.createdAt))
+        .flatMap((r) => {
+          const key = `${r.run.save!.root ?? 'outputs'}:${r.run.save!.dir}`
+          if (seen.has(key)) return []
+          seen.add(key)
+          return [{ root: r.run.save!.root ?? 'outputs', path: r.run.save!.dir!, usedAt: r.run.createdAt }]
+        })
+        .slice(0, 8)
+      return fsm.places(recent)
+    },
+    async addPlace(root, path, label) { return fsm.addPlace(root, path, label) },
+    async deletePlace(id) { fsm.deletePlace(id) },
+
     async listOutputDirs() { return { root: ROOT, dirs: OUTPUT_DIRS.slice() } },
 
     async planOutputs(req): Promise<OutputPlan> {
       const p = pipelineOf(req.pipelineId)
       const items = itemsOf(req, p)
+      checkSaveRoot(req)
       varyOf(req, p)
       try {
         const r = planNames({ req, pipeline: p, taken: takenPaths, now: new Date(now()), run: paramsHash({ ...req, items }).slice(0, 6), items })
-        return { root: ROOT, files: r.files, warnings: r.warnings }
+        return { root: req.save?.root && req.save.root !== 'outputs' ? `${fsm.roots().find((x) => x.id === req.save!.root)?.label ?? req.save.root}` : ROOT, rootId: req.save?.root ?? 'outputs', files: r.files, warnings: r.warnings }
       } catch (e) { throw toApiFail(e) }
     },
 

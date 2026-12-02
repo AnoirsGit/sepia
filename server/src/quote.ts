@@ -2,6 +2,8 @@
 import { createHash } from 'node:crypto'
 import { validateLoras } from './loras.ts'
 import { validateSave } from './naming.ts'
+import type { FsMeta } from './fsitems.ts'
+import type { Root } from './roots.ts'
 import type { NewRun, Pipeline, PipelineParam, Quote, Vary } from '../../shared/types.ts'
 
 /** JSON с отсортированными ключами: одинаковые параметры дают одинаковую строку, а значит и хэш. */
@@ -74,7 +76,7 @@ function validateVary(p: Pipeline, vary: Vary, models?: ModelCheck): string[] {
 }
 
 /** Список ошибок проверки параметров по описанию пайплайна; пусто — параметры годны. */
-export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (name: string) => string | undefined; models?: ModelCheck } = {}): string[] {
+export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (name: string) => string | undefined; models?: ModelCheck; roots?: Root[] } = {}): string[] {
   const errors: string[] = []
   const params = req.params ?? {}
   const items = req.items ?? []
@@ -84,7 +86,7 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (n
     errors.push(`набор «${params.preset}» не найден (есть: ${p.presets.map((x) => x.id).join(', ')})`)
   }
 
-  errors.push(...validateSave(req.save))
+  errors.push(...validateSave(req.save, opts.roots))
   errors.push(...validateLoras(p.lora, req.loras, opts.loraFamily))
   const vary = req.vary
   if (vary) errors.push(...validateVary(p, vary, opts.models))
@@ -104,12 +106,13 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (n
   return errors
 }
 
-export function makeQuote(p: Pipeline, req: NewRun): Quote {
+/** `fsMeta` — размер и время правки входов с этого ПК: заменили файл — хеш другой, и согласие на цену не подойдёт. */
+export function makeQuote(p: Pipeline, req: NewRun, fsMeta?: FsMeta): Quote {
   // Шагов «файлы × варианты»: шаг seq = i × V + v + 1 (docs/architecture.md, «База»).
   const steps = Math.max(1, req.items?.length ?? 0) * (req.vary?.values.length ?? 1)
   const seconds = p.estSeconds * steps
   const paramsHash = createHash('sha256')
-    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}), ...(req.loras?.length ? { loras: req.loras } : {}), ...(req.nodes && Object.keys(req.nodes).length ? { nodes: req.nodes } : {}) }))
+    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}), ...(req.loras?.length ? { loras: req.loras } : {}), ...(req.nodes && Object.keys(req.nodes).length ? { nodes: req.nodes } : {}), ...(fsMeta && Object.keys(fsMeta).length ? { fs: fsMeta } : {}) }))
     .digest('hex')
   return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash }
 }

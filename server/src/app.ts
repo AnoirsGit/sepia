@@ -6,6 +6,9 @@ import type { ModelKind } from '../../shared/types.ts'
 import { familyLabel, openFamilyStore, type FamilyStore } from './families.ts'
 import { familyOfSync, listLoras, startFetch, storeLora, BadLora } from './loras.ts'
 import { planZip, zipStream } from './zip.ts'
+import { expandFsItems, fsBase, FsItemError, isFsItem, stampParams, type FsMeta } from './fsitems.ts'
+import { listDir, makeDir, thumbFor, THUMB_SIZES } from './browse.ts'
+import { addFavourite, deleteFavourite, listPlaces } from './places.ts'
 import { createRun, getRun, hideRun, listRuns, recentRuns, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
@@ -19,12 +22,12 @@ import type { Config } from './config.ts'
 import type { Catalog } from './pipelines.ts'
 import { sendFile } from './files.ts'
 import { GuardError, readablePath, resolveIn, takenIn } from './guard.ts'
-import { publicRoots } from './roots.ts'
+import { publicRoots, type Root } from './roots.ts'
 import { gpuStatus } from './comfy.ts'
 import { ping, schemaReady } from './db.ts'
 import { planOutputs } from './naming.ts'
 import { makeQuote, validateParams } from './quote.ts'
-import { BadUpload, readOriginal, storeUpload } from './uploads.ts'
+import { BadUpload, mediaKindOf, readOriginal, storeUpload } from './uploads.ts'
 
 export const VERSION = '0.0.0'
 
@@ -120,10 +123,12 @@ export function buildApp(deps: Deps): FastifyInstance {
   })
 
   /** Корень результатов для показа: путь в домашней папке пишем через `~`. */
-  const shownRoot = () => {
-    const rel = relative(homedir(), config.outputRoot) // только для показа; границу доступа держит guard.ts
-    return rel === '' ? '~' : rel.startsWith('..') || rel.startsWith('/') ? config.outputRoot : `~/${rel}`
+  const shownRoot = (path = config.outputRoot) => {
+    const rel = relative(homedir(), path) // только для показа; границу доступа держит guard.ts
+    return rel === '' ? '~' : rel.startsWith('..') || rel.startsWith('/') ? path : `~/${rel}`
   }
+  /** Корень записи из save.root (по умолчанию outputs); проверен в checkRun, поэтому здесь он есть и он rw. */
+  const saveRoot = (req: NewRun): Root => config.roots.find((r) => r.id === (req.save?.root ?? 'outputs'))!
 
   /** Общая проверка тела для /quote и /outputs/plan: пайплайн, params, items, vary, save. Ответ-ошибка уже отправлен, если вернулся null. */
   function checkRun(body: NewRun, reply: FastifyReply) {
@@ -142,10 +147,43 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (body.vary !== undefined && (typeof body.vary !== 'object' || body.vary === null || typeof body.vary.param !== 'string' || !Array.isArray(body.vary.values))) {
       return bad('vary должен быть вида { param, values: [...] }.')
     }
-    const errors = validateParams(found.pipeline, body, { loraFamily: (n) => familyOfSync(config.loraRoot, n, families), models: (spec, v, label) => checkModelValue(config.modelsRoot, families, spec, v, label) })
+    const errors = validateParams(found.pipeline, body, { roots: config.roots, loraFamily: (n) => familyOfSync(config.loraRoot, n, families), models: (spec, v, label) => checkModelValue(config.modelsRoot, families, spec, v, label) })
     errors.push(...validateNodes(found, body.nodes, info))
     return errors.length ? bad(errors.join('; ') + '.') : found
   }
+
+  /**
+   * checkRun + входы с этого ПК: папки в items разворачиваются в файлы (до проверки числа шагов), у каждого файла
+   * записывается размер и время правки. Ответ-ошибка уже отправлен, если вернулся null.
+   */
+  async function prep(body: NewRun, reply: FastifyReply): Promise<{ found: NonNullable<ReturnType<typeof checkRun>>; req: NewRun; meta: FsMeta } | null> {
+    let req = body
+    let meta: FsMeta = {}
+    try {
+      if (body && typeof body === 'object' && Array.isArray(body.items) && body.items.some(isFsItem)) {
+        const x = await expandFsItems(config.roots, body.items)
+        req = { ...body, items: x.items }
+        meta = x.meta
+      }
+      const found = checkRun(req, reply)
+      if (!found) return null
+      const files = found.pipeline.params.filter((p) => p.type === 'image' || p.type === 'video').map((p) => req.params?.[p.name]).filter(isFsItem)
+      if (files.length) await stampParams(config.roots, files, meta)
+      return { found, req, meta }
+    } catch (e) {
+      if (e instanceof FsItemError) { fail(reply, 400, 'bad_params', e.message); return null }
+      throw e
+    }
+  }
+
+  /** Отказ guard → ответ. Выход за корень и «нет файла» — один и тот же 404: не подсказываем, что снаружи что-то есть. */
+  function guardFail(reply: FastifyReply, e: unknown) {
+    if (!(e instanceof GuardError)) throw e
+    if (e.code === 'bad_path' || e.code === 'excluded') return fail(reply, 400, 'bad_params', e.message)
+    if (e.code === 'exists') return fail(reply, 409, 'exists', e.message)
+    return fail(reply, 404, 'not_found', 'Папки или файла нет.')
+  }
+  const rootById = (id: unknown): Root | null => (typeof id === 'string' ? config.roots.find((r) => r.id === id) ?? null : null)
 
   // Все адреса контракта — в одном плагине, подключённом дважды: на корне и под /api (один порт, docs/contract.md).
   async function routes(r: FastifyInstance) {
@@ -216,21 +254,97 @@ export function buildApp(deps: Deps): FastifyInstance {
     r.get('/outputs/dirs', async () => ({ root: shownRoot(), dirs: await listDirs(config.outputRoot, 3) }))
 
     r.post<{ Body: NewRun }>('/outputs/plan', async (req, reply) => {
-      const found = checkRun(req.body, reply)
-      if (!found) return reply
-      const body = req.body
+      const p = await prep(req.body, reply)
+      if (!p) return reply
       // Исходные имена загрузок — из записей рядом с файлами; заранее, чтобы сам расчёт остался чистым.
       const originals = new Map<string, string>()
-      for (const it of body.items ?? []) if (typeof it === 'string') originals.set(it, (await readOriginal(config.dataDir, it)) ?? it)
+      for (const it of p.req.items ?? []) if (typeof it === 'string') originals.set(it, isFsItem(it) ? fsBase(it) : (await readOriginal(config.dataDir, it)) ?? it)
+      const root = saveRoot(p.req)
       const plan: OutputPlan = planOutputs({
-        pipeline: found.pipeline,
-        req: body,
+        pipeline: p.found.pipeline,
+        req: p.req,
         originalOf: (n) => originals.get(n),
-        taken: (path) => takenIn(config.outputRoot, path),
+        taken: (path) => takenIn(root.path, path),
         now: new Date(),
-        root: shownRoot(),
+        root: shownRoot(root.path),
+        rootId: root.id,
       })
       return plan
+    })
+
+    // ── Проводник (шаг 1д): всё через guard.ts, корни — только из roots.json ──
+    r.get<{ Querystring: { root?: string; path?: string; sort?: string } }>('/fs/list', async (req, reply) => {
+      const root = rootById(req.query.root)
+      if (!root) return fail(reply, 404, 'not_found', `Нет корня «${req.query.root ?? ''}».`)
+      try {
+        return await listDir(root, req.query.path ?? '', req.query.sort === 'new' ? 'new' : 'name')
+      } catch (e) {
+        return guardFail(reply, e)
+      }
+    })
+
+    r.post<{ Body: { root?: unknown; path?: unknown } }>('/fs/mkdir', async (req, reply) => {
+      const b = req.body
+      if (!b || typeof b.path !== 'string') return fail(reply, 400, 'bad_params', 'Нужно тело { root, path }.')
+      const root = rootById(b.root)
+      if (!root) return fail(reply, 404, 'not_found', `Нет корня «${String(b.root)}».`)
+      if (root.mode !== 'rw') return fail(reply, 403, 'read_only', `Корень «${root.id}» только для чтения: папку тут не создать.`)
+      try {
+        await makeDir(root, b.path)
+        return reply.code(201).send({ root: root.id, path: b.path })
+      } catch (e) {
+        return guardFail(reply, e)
+      }
+    })
+
+    // Превью и сам файл: только медиа из белого списка, только внутри корня.
+    r.get<{ Querystring: { root?: string; path?: string; size?: string } }>('/fs/thumb', async (req, reply) => {
+      const root = rootById(req.query.root)
+      if (!root || !req.query.path) return fail(reply, 404, 'not_found', 'Файла нет.')
+      const size = Number(req.query.size ?? 160)
+      if (!(THUMB_SIZES as readonly number[]).includes(size)) return fail(reply, 400, 'bad_params', `size — одно из: ${THUMB_SIZES.join(', ')}.`)
+      try {
+        const out = await thumbFor(root, req.query.path, join(config.dataDir, 'thumbs'), size as (typeof THUMB_SIZES)[number])
+        reply.header('cache-control', 'private, max-age=60')
+        if (await sendFile(req, reply, out)) return reply
+        return fail(reply, 404, 'not_found', 'Превью нет.')
+      } catch (e) {
+        if (e instanceof GuardError) return guardFail(reply, e)
+        return fail(reply, 404, 'not_found', 'Превью не получилось (файл не открывается как картинка или видео).')
+      }
+    })
+
+    r.get<{ Querystring: { root?: string; path?: string } }>('/fs/file', async (req, reply) => {
+      const root = rootById(req.query.root)
+      const rel = req.query.path
+      if (!root || !rel || !mediaKindOf(rel)) return fail(reply, 404, 'not_found', 'Файла нет.')
+      try {
+        if (await sendFile(req, reply, await readablePath(root.path, rel))) return reply
+        return fail(reply, 404, 'not_found', 'Файла нет.')
+      } catch (e) {
+        return guardFail(reply, e)
+      }
+    })
+
+    // Места: корни, избранное (таблица places), недавние папки (из прошлых прогонов).
+    r.get('/fs/places', async () => listPlaces(pool, config.roots))
+
+    r.post<{ Body: { root?: unknown; path?: unknown; label?: unknown } }>('/fs/places', async (req, reply) => {
+      if (!pool) return fail(reply, 503, 'not_ready', 'База не подключена.')
+      const b = req.body
+      if (!b || typeof b.path !== 'string' || (b.label !== undefined && typeof b.label !== 'string')) return fail(reply, 400, 'bad_params', 'Нужно тело { root, path, label? }.')
+      const root = rootById(b.root)
+      if (!root) return fail(reply, 404, 'not_found', `Нет корня «${String(b.root)}».`)
+      try {
+        return reply.code(201).send(await addFavourite(pool, root, b.path, b.label as string | undefined))
+      } catch (e) {
+        return guardFail(reply, e)
+      }
+    })
+
+    r.delete<{ Params: { id: string } }>('/fs/places/:id', async (req, reply) => {
+      if (!pool) return fail(reply, 503, 'not_ready', 'База не подключена.')
+      return (await deleteFavourite(pool, req.params.id)) ? reply.code(204).send() : fail(reply, 404, 'not_found', 'Нет такого места.')
     })
 
     // Прогоны (шаг 1). Без базы их негде хранить — 503, а не падение.
@@ -239,16 +353,16 @@ export function buildApp(deps: Deps): FastifyInstance {
     /** Имена загрузок («cafe.png» вместо uuid) — во все прогоны, которые отдаёт API. */
     async function withNames<T extends Run>(runs: T[]): Promise<T[]> {
       for (const run of runs) {
-        for (const it of run.items) if (typeof it === 'string') run.itemNames[it] = (await readOriginal(config.dataDir, it)) ?? it
+        for (const it of run.items) if (typeof it === 'string') run.itemNames[it] = isFsItem(it) ? fsBase(it) : (await readOriginal(config.dataDir, it)) ?? it
       }
       return runs
     }
 
     r.post<{ Body: NewRun }>('/runs', async (req, reply) => {
-      const found = checkRun(req.body, reply)
-      if (!found) return reply
       if (needDb(reply)) return reply
-      return reply.code(201).send((await withNames([await createRun(pool!, found.pipeline, req.body, config.defaultBudget)]))[0])
+      const p = await prep(req.body, reply)
+      if (!p) return reply
+      return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta)]))[0])
     })
 
     r.get('/runs', async (_req, reply) => (needDb(reply) ? reply : withNames(await listRuns(pool!))))
@@ -297,7 +411,7 @@ export function buildApp(deps: Deps): FastifyInstance {
       const detail = await getRun(pool!, req.params.id)
       if (!detail) return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
       const onlyStarred = req.query.starred === '1'
-      const plan = await planZip(detail, config.outputRoot, onlyStarred)
+      const plan = await planZip(detail, (id) => config.roots.find((r) => r.id === (id ?? 'outputs'))?.path, onlyStarred)
       if (plan.files.length === 0) {
         return fail(reply, 404, 'not_found', onlyStarred ? 'Нет отмеченных результатов, которые лежат на диске.' : 'В прогоне нет готовых результатов на диске.')
       }
@@ -364,9 +478,9 @@ export function buildApp(deps: Deps): FastifyInstance {
     })
 
     r.post<{ Body: NewRun }>('/quote', async (req, reply) => {
-      const found = checkRun(req.body, reply)
-      if (!found) return reply
-      return makeQuote(found.pipeline, req.body)
+      const p = await prep(req.body, reply)
+      if (!p) return reply
+      return makeQuote(p.found.pipeline, p.req, p.meta)
     })
 
     for (const stub of STUBS) {

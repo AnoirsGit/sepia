@@ -1,6 +1,7 @@
 // Прогоны в базе: создать (вместе со всеми шагами), прочитать список и один прогон.
 // Здесь нет ничего про аренду — это lease.ts. Здесь только «что лежит в таблицах и как это показать».
 import type pg from 'pg'
+import type { FsMeta } from './fsitems.ts'
 import type { NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
 
 /** Учётных записей нет (docs/contract.md): все прогоны — владельца. Колонки tenant/user есть в схеме курса. */
@@ -15,6 +16,7 @@ export interface RunInput {
   save: SaveOptions | null
   loras?: LoraUse[] // у старых прогонов поля нет
   nodes?: NodeEdits // и этого тоже
+  fsMeta?: FsMeta // размер и время правки входов `fs:` на момент постановки; у старых прогонов нет
 }
 
 /**
@@ -41,7 +43,7 @@ export async function addEvent(c: pg.PoolClient | pg.Pool, runId: string, type: 
  * Прогон и все его шаги — одной транзакцией. Если упадём посередине, не останется прогона без шагов:
  * воркер взял бы его и не знал, что делать.
  */
-export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number): Promise<Run> {
+export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta): Promise<Run> {
   const input: RunInput = {
     pipeline: pipeline.id,
     params: req.params ?? {},
@@ -50,6 +52,7 @@ export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, 
     save: req.save ?? null,
     loras: req.loras ?? [],
     nodes: req.nodes ?? {},
+    ...(fsMeta && Object.keys(fsMeta).length ? { fsMeta } : {}),
   }
   const c = await pool.connect()
   try {
@@ -79,7 +82,7 @@ export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, 
 const RUN_SELECT = `
   SELECT r.*,
     (SELECT count(*) FROM steps s WHERE s.run_id = r.id)::int AS steps_total,
-    (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.status IN ('succeeded', 'failed', 'cancelled'))::int AS steps_done,
+    (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.status IN ('succeeded', 'failed', 'cancelled', 'skipped'))::int AS steps_done,
     CASE WHEN r.status = 'queued' THEN
       (SELECT count(*) FROM runs q WHERE q.status = 'queued' AND (q.created_at, q.id) <= (r.created_at, r.id))::int
     END AS position,

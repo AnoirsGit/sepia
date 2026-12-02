@@ -23,6 +23,11 @@ export const extensionFor = (kind: Pipeline['kind']) => EXT[kind]
 
 /** Из имени файла и значения параметра убираем расширение: `cat.png` → `cat`, `4x-UltraSharp.pth` → `4x-UltraSharp`. */
 const stripExt = (s: string) => s.replace(/\.[a-z0-9]{1,5}$/i, '')
+/** Вход с этого ПК: `fs:<корень>/<путь>` (docs/contract.md, «Папки и файлы»). */
+export const isFsItem = (v: unknown): v is string => typeof v === 'string' && v.startsWith('fs:')
+/** Подпись входа: у файла с ПК — его имя, у остального — как есть. */
+export const itemBase = (item: string | number): string => (isFsItem(item) ? (item.split('/').pop() ?? item) : String(item))
+
 /** Символы, которые нельзя в имени файла, заменяем: путь из значения параметра не должен выйти из папки. */
 const safe = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim()
 
@@ -69,22 +74,24 @@ export function fill(pattern: string, v: Record<Placeholder, string>): string {
  * к имени добавляется `-2`, `-3` — и для файлов, что уже лежат, и для двух шагов одного прогона.
  */
 export function planNames({ req, pipeline, taken, now, run, items }: PlanInput): {
-  files: Array<{ item: string | number; variant: string | number | null; path: string }>
+  files: Array<{ item: string | number; variant: string | number | null; path: string; skip?: boolean }>
   warnings: string[]
 } {
   const dir = cleanDir(req.save?.dir)
   const pattern = req.save?.pattern?.trim() || defaultPattern(!!req.vary)
   checkPattern(pattern)
-  const used = new Set(taken)
+  const onDisk = new Set(taken)
+  const used = new Set(onDisk)
+  const inRun = new Set<string>() // что заняли шаги этого же прогона: их суффиксом разводим всегда
   const ext = extensionFor(pipeline.kind)
   const values: Array<string | number | null> = req.vary ? req.vary.values : [null]
-  const files: Array<{ item: string | number; variant: string | number | null; path: string }> = []
+  const files: Array<{ item: string | number; variant: string | number | null; path: string; skip?: boolean }> = []
   const warnings: string[] = []
   let seq = 0
   for (const item of items) {
     for (const variant of values) {
       seq += 1
-      const name = typeof item === 'number' ? `seed-${item}` : stripExt(String(item))
+      const name = typeof item === 'number' ? `seed-${item}` : stripExt(itemBase(item))
       const base = safe(
         fill(pattern, {
           name: safe(name), variant: variant === null ? '' : safe(stripExt(String(variant))), pipeline: pipeline.id,
@@ -94,10 +101,18 @@ export function planNames({ req, pipeline, taken, now, run, items }: PlanInput):
       if (!base) throw new NamingError('pattern', 'Шаблон: имя получилось пустым. Добавь хотя бы {name}.')
       let n = 1
       let file = `${base}.${ext}`
+      const plain = dir ? `${dir}/${file}` : file
+      // onTaken = skip: занятое на диске не обходим суффиксом — шаг пропустится (как у сервера).
+      if (req.save?.onTaken === 'skip' && onDisk.has(plain) && !inRun.has(plain)) {
+        warnings.push(`имя «${file}» уже есть на диске: шаг будет пропущен`)
+        inRun.add(plain)
+        files.push({ item, variant, path: plain, skip: true })
+        continue
+      }
       while (used.has(dir ? `${dir}/${file}` : file)) { n += 1; file = `${base}-${n}.${ext}` }
       const path = dir ? `${dir}/${file}` : file
       if (n > 1) warnings.push(`имя занято, будет ${file}`)
-      used.add(path)
+      used.add(path); inRun.add(path)
       files.push({ item, variant, path })
     }
   }

@@ -1,7 +1,7 @@
 import type { Media, Pipeline, RunDetail, Step } from '@contract'
 import { itemLabel, stepCaption } from '@/shared/lib/labels'
 
-export type TileState = 'ready' | 'waiting' | 'running' | 'failed' | 'unknown' | 'cancelled' | 'noresult'
+export type TileState = 'ready' | 'waiting' | 'running' | 'failed' | 'unknown' | 'cancelled' | 'noresult' | 'skipped'
 
 /** Одна картинка (или ролик) в ленте и на странице прогона: готовая или «тихая заглушка» с состоянием. */
 export interface Tile {
@@ -29,10 +29,10 @@ export interface Row {
 }
 
 const STATE: Record<Step['status'], TileState> = {
-  succeeded: 'ready', submitted: 'running', submitting: 'running', pending: 'waiting', failed: 'failed', unknown: 'unknown', cancelled: 'cancelled',
+  succeeded: 'ready', submitted: 'running', submitting: 'running', pending: 'waiting', failed: 'failed', unknown: 'unknown', cancelled: 'cancelled', skipped: 'skipped',
 }
 export const TILE_WORD: Record<TileState, string> = {
-  ready: '', waiting: 'ждёт', running: 'считается…', failed: 'упало', unknown: 'исход неизвестен', cancelled: 'остановлено', noresult: 'нет результата',
+  ready: '', waiting: 'ждёт', running: 'считается…', failed: 'упало', unknown: 'исход неизвестен', cancelled: 'остановлено', noresult: 'нет результата', skipped: 'пропущено',
 }
 
 /**
@@ -49,7 +49,7 @@ export function buildRows(detail: RunDetail, pipeline: Pipeline | undefined, ori
     const r = s.result
     const label = s.variant === null && fileKind === null ? `сид ${s.item}` : stepCaption(s, run, pipeline)
     // В законченном прогоне шаг без результата уже не «ждёт»: он ничего не получит — так и говорим.
-    const state: TileState = !r && finished && s.status !== 'failed' && s.status !== 'cancelled' ? 'noresult' : STATE[s.status]
+    const state: TileState = !r && finished && s.status !== 'failed' && s.status !== 'cancelled' && s.status !== 'skipped' ? 'noresult' : STATE[s.status]
     return {
       id: `${run.id}:${s.seq}`, cid: String(s.variant ?? 'result'), label, kind: r?.kind ?? fileKind ?? 'image', url: r?.url ?? null, state,
       media: r ?? null, path: r?.path ?? null, gpuSeconds: r?.gpuSeconds ?? null, seq: s.seq, runId: run.id, starred: !!s.starred, error: s.error,
@@ -103,6 +103,6 @@ export const starredCount = (detail: RunDetail): number => detail.steps.filter((
 export function secondsLeft(detail: RunDetail, pipeline: Pipeline | undefined): number {
   const done = detail.steps.filter((s) => s.result)
   const avg = done.length ? done.reduce((a, s) => a + (s.result?.gpuSeconds ?? 0), 0) / done.length : pipeline?.estSeconds ?? 0
-  const left = detail.steps.filter((s) => s.status !== 'succeeded' && s.status !== 'failed' && s.status !== 'cancelled').length
+  const left = detail.steps.filter((s) => s.status !== 'succeeded' && s.status !== 'failed' && s.status !== 'cancelled' && s.status !== 'skipped').length
   return Math.round(left * (avg || pipeline?.estSeconds || 0))
 }

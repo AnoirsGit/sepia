@@ -17,12 +17,18 @@ export const MAX_BYTES = 200 * 1024 * 1024 // картинка или zip цел
 export const MAX_VIDEO_BYTES = 4 * 1024 * 1024 * 1024 // одно видео
 const MAX_ENTRY_BYTES = 50 * 1024 * 1024 // одна картинка в архиве
 
-const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp'])
+export const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp'])
 export const VIDEO_EXT = new Set(['mp4', 'mov', 'webm', 'mkv', 'm4v'])
 
 export class BadUpload extends Error {}
 
-function extOf(name: string): string {
+/** Картинка или видео по расширению — тот же белый список, что у загрузок; всё прочее (zip, текст) — null. */
+export function mediaKindOf(name: string): 'image' | 'video' | null {
+  const e = extOf(name)
+  return IMAGE_EXT.has(e) ? 'image' : VIDEO_EXT.has(e) ? 'video' : null
+}
+
+export function extOf(name: string): string {
   const i = name.lastIndexOf('.')
   return i < 0 ? '' : name.slice(i + 1).toLowerCase()
 }
