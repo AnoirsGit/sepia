@@ -46,6 +46,7 @@
 | `roadmap-security/01-appsec` | `server/src/uploads.ts` | zip: запись с `..` или абсолютным путём пропускается — выйти из папки нельзя; лимиты размера и числа файлов; видео пишется потоком | готово |
 | то же | `server/src/naming.ts` → `validateDir` | папка результата: без `..`, без `/` в начале, без управляющих символов | готово |
 | то же | `server/src/guard.ts`, `server/src/roots.ts` | путь через `realpath` и проверка границы корня, запись с `O_EXCL`, корни из файла владельца; [шаг 1г](steps/01d-paths-guard.md) | готово |
+| то же | `server/src/browse.ts`, `fsitems.ts`, `app.ts` → `/fs/*` | проводник и входы `fs:` целиком через `guard.ts`: ссылка наружу не показывается и не отдаётся, `ro` проверяет код; [шаг 1д](steps/01e-folders.md) | готово |
 | `roadmap-security/06-model-supply-chain` | `docs/style.md`, разговор 02.12 | модели только `.safetensors` или проверенные `torch.load(weights_only=True)`; хэш сверяется с Hugging Face; чужие ноды ComfyUI читаются до установки | практика, не код |
 | `roadmap-security/04-agent-permissions` | — | будет в шаге 5 (согласие) и в проекте sluice | впереди |
 

@@ -80,6 +80,6 @@ export function draftFromRun(p: Pipeline, run: Run, urlOf: (name: string) => str
   else if (run.vary) d = { ...d, vary: { param: run.vary.param, values: run.vary.values.map(String) } }
   else if (typeof run.params.preset === 'string') d = selectPreset(p, d, run.params.preset)
   if (run.loras?.length) d = { ...d, loras: run.loras }
-  if (run.save) d = { ...d, save: { dir: run.save.dir ?? '', pattern: run.save.pattern ?? '' } }
+  if (run.save) d = { ...d, save: { dir: run.save.dir ?? '', pattern: run.save.pattern ?? '', ...(run.save.root ? { root: run.save.root } : {}), ...(run.save.onTaken ? { onTaken: run.save.onTaken } : {}) } }
   return { draft: d, uploads }
 }

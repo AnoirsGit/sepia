@@ -15,6 +15,8 @@ import { VariantSwitch } from '@/features/new-run/ui/VariantSwitch'
 import { ParamFieldList } from '@/features/new-run/ui/ParamFieldList'
 import { SaveBlock } from '@/features/new-run/ui/SaveBlock'
 import { compareRequests } from '../model/compare'
+import { PcFilesPicker } from '@/features/pc-files/ui/PcFilesPicker'
+import { mergePicked } from '@/features/fs-browser/model/paths'
 import { PRIMARY, accepts, draftFromRun, loadLast, mediaParam, needsStyle, pickedStyles, rememberLast, requestOf, withUploads } from '../model/composer'
 
 const big = 'min-h-11 cursor-pointer rounded-lg border px-4 py-2 text-[15px] font-medium transition'
@@ -87,6 +89,15 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
       setBusy(false)
       if (input.current) input.current.value = ''
     }
+  }
+
+  // Файлы с этого ПК приходят уже готовыми «загрузками» (имя `fs:…`): те же проверки, что у настоящих загрузок.
+  function addPicked(got: Upload[]) {
+    setError(null)
+    const all = mergePicked(uploads, got).list
+    if (all.some((u) => u.kind !== all[0]!.kind)) { setError('Картинки и видео вместе не берём: брось что-то одно.'); return }
+    setUploads(all)
+    if (pid && pipeline && all[0] && !accepts(pipeline, all[0].kind, all.length)) setPid(null)
   }
 
   const options = useMemo(() => (kind ? pipelines.filter((p) => accepts(p, kind, uploads.length)) : []), [pipelines, kind, uploads.length])
@@ -170,6 +181,7 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
             <div className="text-[12px] text-mute">Можно сразу много, можно zip с картинками. С телефона — из галереи.</div>
           </div>
           <button type="button" disabled={busy} onClick={() => input.current?.click()} className={`${big} ${idle} w-full sm:w-auto`}>{busy ? 'Загружаю…' : 'Выбрать файлы'}</button>
+          <PcFilesPicker onPick={addPicked} className="w-full sm:w-auto" />
         </div>
       ) : (
         <div className="flex flex-col gap-3">
@@ -177,7 +189,9 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
             <ul className="flex min-w-0 flex-1 gap-2 overflow-x-auto px-1 pb-1 pt-2" aria-label="Загруженные файлы">
               {uploads.map((u) => (
                 <li key={u.name} className="relative shrink-0">
-                  {u.kind === 'video'
+                  {u.thumb
+                    ? <img src={u.thumb} alt={u.original} onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-16 rounded-md bg-raise object-cover" />
+                    : u.kind === 'video'
                     ? <video src={`${u.url}#t=0.1`} muted preload="metadata" className="size-16 rounded-md bg-stage object-cover" />
                     : <img src={u.url} alt={u.original} onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-16 rounded-md bg-raise object-cover" />}
                   <button type="button" aria-label={`Убрать ${u.original}`} onClick={() => setUploads((x) => x.filter((y) => y !== u))}
@@ -186,6 +200,7 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
               ))}
             </ul>
             <button type="button" disabled={busy} onClick={() => input.current?.click()} className="min-h-9 cursor-pointer rounded-md border border-line px-3 text-mute hover:bg-raise hover:text-ink">{busy ? 'Загружаю…' : '+ ещё'}</button>
+            <PcFilesPicker compact onPick={addPicked} />
             <button type="button" onClick={() => { setUploads([]); setPid(null) }} className="cursor-pointer text-[12px] text-mute underline hover:text-ink">убрать всё</button>
           </div>
 

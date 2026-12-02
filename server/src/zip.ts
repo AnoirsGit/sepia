@@ -14,7 +14,7 @@ export interface ZipPlan {
 }
 
 /** Что класть в архив: готовые шаги (только отмеченные, если просили), имена — последняя часть пути, без повторов. */
-export async function planZip(detail: RunDetail, outputRoot: string, onlyStarred: boolean): Promise<ZipPlan> {
+export async function planZip(detail: RunDetail, where: string | ((root: string | undefined) => string | undefined), onlyStarred: boolean): Promise<ZipPlan> {
   const files: ZipPlan['files'] = []
   const skipped: string[] = []
   const used = new Set<string>()
@@ -22,7 +22,9 @@ export async function planZip(detail: RunDetail, outputRoot: string, onlyStarred
     if (s.status !== 'succeeded' || !s.result || (onlyStarred && !s.starred)) continue
     let abs: string
     try {
-      abs = await readablePath(outputRoot, s.result.path) // не файл, нет на диске или ссылка наружу — пропуск
+      const rootDir = typeof where === 'string' ? where : where(s.result.root) // строка — один корень результатов (старый вызов)
+      if (!rootDir) throw new GuardError('not_found', 'Корня больше нет.')
+      abs = await readablePath(rootDir, s.result.path) // не файл, нет на диске или ссылка наружу — пропуск
     } catch (e) {
       if (!(e instanceof GuardError)) throw e
       skipped.push(s.result.path)

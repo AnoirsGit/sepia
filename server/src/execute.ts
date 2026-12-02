@@ -4,7 +4,7 @@
 // шаг уже отправляли, мы СНАЧАЛА спрашиваем ComfyUI (сверка) и шлём заново, только когда доказано, что результата
 // нет и не будет. Не доказали — шаг `unknown`, решает человек (контракт, правила 1 и 2). Продолжение прогона с
 // правильного места (не пересчитывать готовое, не терять частичное) — шаг 3.
-import { readFile } from 'node:fs/promises'
+import { openAsBlob } from 'node:fs'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type pg from 'pg'
@@ -17,6 +17,8 @@ import { insertLoras } from './loras.ts'
 import { applyNodes } from './nodes.ts'
 import { mergeValues } from './effective.ts'
 import { openUnique, readablePath, takenIn } from './guard.ts'
+import { fsBase, isFsItem, openFsInput } from './fsitems.ts'
+import type { Root } from './roots.ts'
 import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
@@ -66,25 +68,38 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
 
   // Куда класть результаты. План считается заново при каждом взятии прогона: файлы, которые положил прошлый
   // воркер, теперь «заняты» — и повтор получит имя с -2. Это уберёт шаг 3 (продолжение с правильного места).
+  // Корень записи: из save.root, по умолчанию outputs. Писать можно только в rw (запрос это уже проверил; здесь — на случай,
+  // что roots.json поменяли между постановкой и шагом).
+  const rootId = input.save?.root ?? 'outputs'
+  const root = d.config.roots.find((r) => r.id === rootId)
+  if (!root) throw new Error(`корня «${rootId}» больше нет в roots.json`)
+  if (root.mode !== 'rw') throw new Error(`корень «${rootId}» только для чтения: туда не пишем`)
   const originals = new Map<string, string>()
-  for (const it of input.items) if (typeof it === 'string') originals.set(it, (await readOriginal(d.config.dataDir, it)) ?? it)
+  for (const it of input.items) if (typeof it === 'string') originals.set(it, isFsItem(it) ? fsBase(it) : (await readOriginal(d.config.dataDir, it)) ?? it)
   const req: NewRun = { pipelineId: input.pipeline, params: input.params, items: input.items, ...(input.vary ? { vary: input.vary } : {}), ...(input.save ? { save: input.save } : {}) }
   const plan = planOutputs({
     pipeline: lp.pipeline, req, runId: lease.runId, now: new Date(), root: '',
     originalOf: (n) => originals.get(n),
-    taken: (p) => takenIn(d.config.outputRoot, p),
+    taken: (p) => takenIn(root.path, p),
   })
 
   const steps = await d.pool.query<{ seq: number; status: string }>('SELECT seq, status FROM steps WHERE run_id = $1 ORDER BY seq', [lease.runId])
   let failed = 0
   let unknown = 0
   for (const s of steps.rows) {
-    if (s.status === 'succeeded') continue // готовое не трогаем; остальное — через сверку в doStep
+    if (s.status === 'succeeded' || s.status === 'skipped') continue // готовое не трогаем; остальное — через сверку в doStep
     if (s.status === 'unknown') { unknown++; continue } // исход не выяснен: сам не решаю, решает человек (правило 2)
     if (!alive()) return
     const { item, variant } = itemOf(input, s.seq)
     try {
-      await doStep(d, lp, input, lease, s.seq, item, variant, plan.files[s.seq - 1]!.path, alive)
+      const planned = plan.files[s.seq - 1]!
+      if (planned.skip) {
+        // save.onTaken = skip: имя занято на диске — не тратим карту, говорим об этом словами.
+        const reason = `имя «${planned.path.split('/').pop()}» уже занято, а в запросе save.onTaken = skip`
+        await writeStep(d.pool, lease, s.seq, { status: 'skipped', error: reason }, { type: 'step.skipped', payload: { reason } })
+        continue
+      }
+      await doStep(d, lp, input, lease, root, s.seq, item, variant, planned.path, alive)
     } catch (e) {
       // Связи нет — это не провал шага: шаг остаётся как был, прогон отпускает воркер (worker.ts → release).
       if (e instanceof ComfyUnreachable) throw e
@@ -171,7 +186,7 @@ async function startOrReconcile(
 }
 
 async function doStep(
-  d: ExecDeps, lp: LoadedPipeline, input: RunInput, lease: Lease, seq: number,
+  d: ExecDeps, lp: LoadedPipeline, input: RunInput, lease: Lease, root: Root, seq: number,
   item: string | number | null, variant: string | number | null, outPath: string, alive: () => boolean,
 ) {
   const p = lp.pipeline
@@ -183,9 +198,12 @@ async function doStep(
   for (const fp of fileParams) {
     const ours = fp.name === p.each?.param ? item : input.params[fp.name]
     if (typeof ours !== 'string') continue
-    const bytes = await readFile(await readablePath(join(d.config.dataDir, 'uploads'), ours))
+    // Файл с этого ПК (fs:) — сверяем с тем, что видели при постановке, и отдаём потоком; загрузка — тоже потоком с диска.
+    const source = isFsItem(ours)
+      ? (await openFsInput(d.config.roots, ours, input.fsMeta?.[ours])).blob
+      : await openAsBlob(await readablePath(join(d.config.dataDir, 'uploads'), ours))
     // Имя во входе ComfyUI — из номера прогона и шага: повтор шага перезапишет тот же файл, а не наплодит новых.
-    values[fp.name] = await d.comfy.upload(bytes, `${lease.runId}-${seq}-${fp.name}${extname(ours)}`)
+    values[fp.name] = await d.comfy.upload(source, `${lease.runId}-${seq}-${fp.name}${extname(ours)}`)
   }
   if (p.each && typeof item === 'number') values[p.each.param] = item // сиды
 
@@ -220,7 +238,7 @@ async function doStep(
   if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)
   const done = { gpuSeconds }
   // Через guard: wx — готовое не затирается (имя заняли между планом и записью — станет -2), симлинк наружу не пройдёт.
-  const created = await openUnique(d.config.outputRoot, outPath)
+  const created = await openUnique(root.path, outPath)
   try {
     await created.handle.writeFile(bytes)
   } finally {
@@ -230,7 +248,10 @@ async function doStep(
   outPath = created.rel
 
   const media = await mediaOf(p.kind, abs, bytes)
-  const result = { url: `/api/files/outputs/${outPath.split('/').map(encodeURIComponent).join('/')}`, path: outPath, gpuSeconds: Math.round(done.gpuSeconds * 10) / 10, ...media }
+  const url = root.id === 'outputs'
+    ? `/api/files/outputs/${outPath.split('/').map(encodeURIComponent).join('/')}`
+    : `/api/fs/file?root=${encodeURIComponent(root.id)}&path=${encodeURIComponent(outPath)}`
+  const result = { url, path: outPath, ...(root.id === 'outputs' ? {} : { root: root.id }), gpuSeconds: Math.round(done.gpuSeconds * 10) / 10, ...media }
   await writeStep(d.pool, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~'), ...(recovered ? { recovered: true } : {}) } }, done.gpuSeconds)
 }
 

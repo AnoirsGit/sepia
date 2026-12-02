@@ -19,7 +19,15 @@ export interface Draft {
   /** Правки литералов графа («Все ноды графа»): номер ноды → вход → значение; в запрос идут, если не пусто. */
   nodes: NodeEdits
   /** «Куда сохранить»: пустая папка — корень, пустой шаблон — по умолчанию (в запрос не попадают). */
-  save: { dir: string; pattern: string }
+  save: SaveDraft
+}
+
+/** Поля «Куда сохранить» в форме. `root` пусто — корень `outputs`; `onTaken` пусто — «добавить -2». */
+export interface SaveDraft {
+  dir: string
+  pattern: string
+  root?: string
+  onTaken?: 'suffix' | 'skip'
 }
 
 /** Параметр, который можно сравнивать между вариантами (в описании пайплайна помечен `compare`). */
@@ -96,10 +104,18 @@ export function stepsFormula(p: Pipeline, req: NewRun, steps: number): string {
 
 /** `save` в запрос — только если что-то вписано: пустое значит «как по умолчанию». */
 function saveOf(d: Draft): { save?: SaveOptions } {
-  const dir = d.save.dir.trim()
-  const pattern = d.save.pattern.trim()
-  if (!dir && !pattern) return {}
-  return { save: { ...(dir ? { dir } : {}), ...(pattern ? { pattern } : {}) } }
+  const save = saveToRequest(d.save)
+  return save ? { save } : {}
+}
+
+/** Форма → `save` запроса: стандартное (корень outputs, «добавить -2») в запрос не идёт. null — ничего вписано не было. */
+export function saveToRequest(s: SaveDraft): SaveOptions | null {
+  const dir = s.dir.trim()
+  const pattern = s.pattern.trim()
+  const root = s.root && s.root !== 'outputs' ? s.root : ''
+  const skip = s.onTaken === 'skip'
+  if (!dir && !pattern && !root && !skip) return null
+  return { ...(root ? { root } : {}), ...(dir ? { dir } : {}), ...(pattern ? { pattern } : {}), ...(skip ? { onTaken: 'skip' as const } : {}) }
 }
 
 const saveKey = (pipelineId: string) => `sepia.save.${pipelineId}`
@@ -110,7 +126,10 @@ export function loadSave(pipelineId: string): Draft['save'] {
     const v: unknown = JSON.parse(localStorage.getItem(saveKey(pipelineId)) ?? 'null')
     if (v && typeof v === 'object') {
       const o = v as Record<string, unknown>
-      return { dir: typeof o.dir === 'string' ? o.dir : '', pattern: typeof o.pattern === 'string' ? o.pattern : '' }
+      return {
+        dir: typeof o.dir === 'string' ? o.dir : '', pattern: typeof o.pattern === 'string' ? o.pattern : '',
+        ...(typeof o.root === 'string' && o.root ? { root: o.root } : {}), ...(o.onTaken === 'skip' ? { onTaken: 'skip' as const } : {}),
+      }
     }
   } catch { /* нет или битое — как в первый раз */ }
   return { dir: '', pattern: '' }

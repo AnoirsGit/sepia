@@ -25,11 +25,12 @@ export const STEP_LABEL: Record<StepStatus, string> = {
   failed: 'упало',
   cancelled: 'остановлено',
   unknown: 'исход неизвестен',
+  skipped: 'пропущено',
 }
 
 export const STEP_TONE: Record<StepStatus, Tone> = {
   pending: 'queued', submitting: 'running', submitted: 'running', succeeded: 'ok',
-  failed: 'fail', cancelled: 'stopped', unknown: 'unknown',
+  failed: 'fail', cancelled: 'stopped', unknown: 'unknown', skipped: 'stopped',
 }
 
 /** Простыми словами, что значит `unknown` и что система делает сама (правило 2 контракта). */
@@ -56,6 +57,7 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
     case 'step.progress': return `шаг ${seq}: ${payload.progress}%`
     case 'step.succeeded': return `шаг ${seq} готов${payload.seconds ? ` за ${payload.seconds} с` : ''}`
     case 'step.failed': return `шаг ${seq} упал${payload.error ? `: ${payload.error}` : ''}`
+    case 'step.skipped': return `шаг ${seq} пропущен: ${payload.reason ?? 'имя занято'}`
     case 'step.unknown': return `шаг ${seq}: ответ потерялся, исход неизвестен`
     case 'step.reconciled': return `шаг ${seq}: сверка нашла задачу у карты, заново не отправляю`
     case 'run.waiting_approval': return 'цена выше лимита, жду согласия'

@@ -13,7 +13,7 @@ export type RunStatus =
   | 'cancelled'
 
 /** Состояние одного шага. `unknown` — ответ провайдера потерян и сверка не помогла (этап 2). */
-export type StepStatus = 'pending' | 'submitting' | 'submitted' | 'succeeded' | 'failed' | 'cancelled' | 'unknown'
+export type StepStatus = 'pending' | 'submitting' | 'submitted' | 'succeeded' | 'failed' | 'cancelled' | 'unknown' | 'skipped'
 
 /** Слова курса. У нас работает `generate` (один на файл) и позже `assemble` — собрать результаты. */
 export type StepKind = 'plan' | 'quote' | 'approve' | 'generate' | 'assemble'
@@ -130,7 +130,9 @@ export interface Step {
   item: string | number | null // какой файл или сид обрабатывает шаг; считается из `seq`, колонки в базе нет
   variant: string | number | null // значение параметра сравнения у этого шага; null — сравнения нет
   /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика. */
-  result: ({ url: string; path: string; gpuSeconds: number } & Media) | null // `path` — где файл лежит, от корня результатов
+  /** `path` — где файл лежит, от корня `root` (нет поля — корень `outputs`). */
+  result: ({ url: string; path: string; root?: string; gpuSeconds: number } & Media) | null
+  /** Почему шаг упал; у `skipped` — почему пропущен («имя занято, save.onTaken = skip»). */
   error: string | null
   updatedAt: string
   starred: boolean // отмечен владельцем как лучший; хранится на сервере, чтобы телефон и компьютер видели одно
@@ -150,6 +152,7 @@ export interface RunEvent {
     | 'step.progress' // в базу не пишется: идёт в поток напрямую, после обрыва не догоняется
     | 'step.succeeded'
     | 'step.failed'
+    | 'step.skipped' // имя занято, а в запросе save.onTaken = skip: шаг не считался
     | 'step.unknown'
     | 'step.reconciled' // сверка нашла задачу у провайдера
     | 'run.waiting_approval'
@@ -259,7 +262,9 @@ export interface ModelFile {
 
 /** Куда и под каким именем класть результаты. Всё необязательно: без этого файлы лягут в корень результатов. */
 export interface SaveOptions {
-  /** Папка внутри корня результатов: `клиент/баннеры`. Выйти за корень нельзя. */
+  /** Корень из `GET /fs/roots`; по умолчанию `outputs`. Писать можно только в корни с режимом `rw`. */
+  root?: string
+  /** Папка внутри корня: `клиент/баннеры`. Выйти за корень нельзя. */
   dir?: string
   /**
    * Шаблон имени без расширения. Подстановки: `{name}` — имя исходного файла, `{variant}` — значение параметра
@@ -267,12 +272,61 @@ export interface SaveOptions {
    * короткий номер прогона. По умолчанию `{name}__{variant}`, без сравнения — `{name}__{pipeline}`.
    */
   pattern?: string
+  /** Имя занято на диске: `suffix` (по умолчанию) — добавить -2, -3; `skip` — не считать, шаг станет `skipped`. */
+  onTaken?: 'suffix' | 'skip'
 }
+
+/** Корень, как его видит интерфейс: без пути на диске (docs/contract.md, «Папки и файлы»). */
+export interface FsRoot {
+  id: string
+  label: string
+  mode: 'ro' | 'rw'
+}
+
+/** Запись в списке папки: папка или медиафайл (скрытое и прочие типы не показываются). */
+export interface FsEntry {
+  name: string
+  kind: 'dir' | 'image' | 'video'
+  size: number // у папки 0
+  mtime: string // ISO
+  media?: number // у папки: сколько медиафайлов лежит прямо в ней
+}
+
+export interface FsListing {
+  root: string
+  path: string // от корня; '' — сам корень
+  mode: 'ro' | 'rw'
+  entries: FsEntry[] // папки сверху, потом файлы
+  truncated: boolean // показаны не все: больше FS_LIST_LIMIT
+  freeBytes: number | null // свободно на диске этого корня; null — узнать не вышло
+}
+
+/** Избранная папка (таблица `places`). */
+export interface Place {
+  id: string
+  root: string
+  path: string
+  label: string
+  createdAt: string
+}
+
+/** Откуда начинать выбор папки: корни, избранное и папки из прошлых прогонов. */
+export interface Places {
+  roots: FsRoot[]
+  favourites: Place[]
+  recent: Array<{ root: string; path: string; usedAt: string }>
+}
+
+/** Лимиты `fs:`-входов: сколько файлов даёт одна папка (как архив) и какие префиксы у входа с этого ПК. */
+export const FS_ITEM_PREFIX = 'fs:'
+export const FS_FOLDER_MAX = 500
 
 /** Какие файлы получатся — до запуска. Имя занято — к нему добавится `-2`, `-3`: готовое не затирается. */
 export interface OutputPlan {
-  root: string // корень результатов на диске этого компьютера
-  files: Array<{ item: string | number; variant: string | number | null; path: string }> // путь от корня
+  root: string // корень результатов для показа (`~/Pictures/sepia`); не путь для доступа
+  rootId?: string // id корня из roots.json (нет поля — `outputs`)
+  /** `skip` — имя занято, а save.onTaken = skip: этот шаг не будет считаться. */
+  files: Array<{ item: string | number; variant: string | number | null; path: string; skip?: boolean }> // путь от корня
   warnings: string[] // по-русски: «имя занято, будет cat__x2-2.png»
 }
 
@@ -304,6 +358,8 @@ export interface Upload extends Media {
   original: string // как файл назывался у человека
   bytes: number
   url: string // откуда фронт берёт превью
+  /** Картинка-превью, если `url` сам не картинка (у входа `fs:` с ПК — кадр из /fs/thumb). */
+  thumb?: string
 }
 
 /** Ошибка API: одно тело на все отказы. */
@@ -326,6 +382,18 @@ export interface Api {
   upload(file: Blob, name: string): Promise<Upload[]>
   /** Папки, которые уже есть в корне результатов, — подсказки для поля «папка». */
   listOutputDirs(): Promise<{ root: string; dirs: string[] }>
+  /** Корни, о которых знает sepia (файл ~/.config/sepia/roots.json на этом ПК). */
+  fsRoots(): Promise<FsRoot[]>
+  /** Папки и медиафайлы одной папки; `sort: 'new'` — файлы от новых к старым. */
+  fsList(root: string, path: string, sort?: 'name' | 'new'): Promise<FsListing>
+  /** Создать папку (только в корне `rw`). */
+  fsMkdir(root: string, path: string): Promise<void>
+  /** Адрес маленького превью файла (JPEG). Не запрос: ничего не ждёт. */
+  fsThumbUrl(root: string, path: string): string
+  /** Корни, избранное, недавние папки. */
+  listPlaces(): Promise<Places>
+  addPlace(root: string, path: string, label?: string): Promise<Place>
+  deletePlace(id: string): Promise<void>
   /** Какие файлы получатся из этого запроса. Ничего не создаёт. */
   planOutputs(req: NewRun): Promise<OutputPlan>
   /** Все готовые результаты одного исходного файла — из любых прогонов и пайплайнов. Для сравнения «по файлу». */

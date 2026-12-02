@@ -9,7 +9,7 @@ import type { Api } from '@contract'
  *
  * `stage` — на каком шаге метод оживает; по нему рисуется метка «шаг N» у кнопок.
  */
-export type Stage = 0 | 1 | '1б' | 2 | 3 | 4 | 5 | 6
+export type Stage = 0 | 1 | '1б' | '1д' | 2 | 3 | 4 | 5 | 6
 
 export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   health: { live: true, stage: 0 },
@@ -22,6 +22,14 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   // Папки и имена результатов сервер считает уже сейчас; сравнение по файлу появится вместе с настоящими результатами (1б).
   listOutputDirs: { live: true, stage: 0 },
   planOutputs: { live: true, stage: 0 },
+  // Проводник по корням (шаг 1д): всё на сервере.
+  fsRoots: { live: true, stage: '1д' },
+  fsList: { live: true, stage: '1д' },
+  fsMkdir: { live: true, stage: '1д' },
+  fsThumbUrl: { live: true, stage: '1д' },
+  listPlaces: { live: true, stage: '1д' },
+  addPlace: { live: true, stage: '1д' },
+  deletePlace: { live: true, stage: '1д' },
   resultsFor: { live: true, stage: '1б' },
   // Лента: один ответ со всеми шагами (GET /runs/recent).
   recentRuns: { live: true, stage: '1б' },

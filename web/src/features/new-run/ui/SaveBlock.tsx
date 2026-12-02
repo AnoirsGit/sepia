@@ -1,8 +1,12 @@
-import { useId, useRef } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { NewRun } from '@contract'
 import { PLACEHOLDERS, defaultPattern } from '@/shared/lib/naming'
 import { Panel } from '@/shared/ui/Panel'
 import { countWord } from '@/shared/lib/format'
+import { FolderPicker } from '@/features/folder-picker/ui/FolderPicker'
+import { saveWhere } from '@/features/fs-browser/model/paths'
+import { useRoots } from '@/features/fs-browser/model/useFs'
+import { IconFolder } from '@/shared/ui/icons'
 import { saveErrorField, saveErrorText, type Draft } from '../model/request'
 import { useOutputDirs, usePlan } from '../model/useOutputs'
 
@@ -18,6 +22,9 @@ export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save'
   const patId = useId()
   const patRef = useRef<HTMLInputElement>(null)
   const dirs = useOutputDirs()
+  const roots = useRoots()
+  const [picking, setPicking] = useState(false)
+  const elsewhere = !!save.root && save.root !== 'outputs'
   const { plan, error } = usePlan(req)
   const field = error ? saveErrorField(error) : null
   const def = defaultPattern(compare)
@@ -47,9 +54,15 @@ export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save'
             className={`${input} min-w-0 flex-1 basis-56 font-sans`}
           />
           <datalist id={listId}>{dirs?.dirs.map((d) => <option key={d} value={d} />)}</datalist>
-          {dirs && <span className="break-all font-mono text-[12px] text-mute">корень: {dirs.root}</span>}
+          <button type="button" onClick={() => setPicking(true)} className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded border border-line px-3 hover:bg-raise">
+            <IconFolder size={16} />Выбрать…
+          </button>
+          {elsewhere
+            ? <span className="break-all text-[12px] text-accent">корень: {saveWhere(roots, { root: save.root, dir: '' })}</span>
+            : dirs && <span className="break-all font-mono text-[12px] text-mute">корень: {dirs.root}</span>}
         </div>
-        {isNew && <p className="mt-1 text-[12px] text-mute">Такой папки ещё нет — создам при первом результате.</p>}
+        {save.onTaken === 'skip' && <p className="mt-1 text-[12px] text-st-cancelling">Если имя занято, файл пропускается.</p>}
+        {isNew && !elsewhere && <p className="mt-1 text-[12px] text-mute">Такой папки ещё нет — создам при первом результате.</p>}
         {field === 'dir' && <p id={`${dirId}-err`} role="alert" className="mt-1 text-st-fail">{saveErrorText(error!)}</p>}
       </div>
 
@@ -101,6 +114,7 @@ export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save'
           <p className="text-mute">Считаю…</p>
         )}
       </div>
+      {picking && <FolderPicker value={save} compare={compare} req={req} onClose={() => setPicking(false)} onApply={(v) => { onChange(v); setPicking(false) }} />}
     </Panel>
   )
 }

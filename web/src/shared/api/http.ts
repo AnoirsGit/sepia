@@ -36,7 +36,7 @@ const json = (body: unknown): RequestInit => ({
 // Все типы событий: именованные SSE-события не попадают в onmessage, их нужно слушать по имени.
 const EVENT_TYPES: RunEvent['type'][] = [
   'run.queued', 'run.claimed', 'run.waiting_comfy', 'run.comfy_back', 'run.reclaimed', 'step.submitted', 'step.progress', 'step.succeeded',
-  'step.failed', 'step.unknown', 'step.reconciled', 'run.waiting_approval', 'run.approved', 'approval.granted', 'approval.used',
+  'step.failed', 'step.skipped', 'step.unknown', 'step.reconciled', 'run.waiting_approval', 'run.approved', 'approval.granted', 'approval.used',
   'run.cancel_requested', 'run.cancelled', 'run.succeeded', 'run.failed',
 ]
 
@@ -59,6 +59,13 @@ export function createHttpApi(): Api {
     quote: (req: NewRun) => call('/quote', json(req)),
     listOutputDirs: () => call('/outputs/dirs'),
     planOutputs: (req) => call('/outputs/plan', json(req)),
+    fsRoots: () => call('/fs/roots'),
+    fsList: (root, path, sort) => call(`/fs/list?${new URLSearchParams({ root, path, ...(sort ? { sort } : {}) })}`),
+    fsMkdir: async (root, path) => { await call('/fs/mkdir', json({ root, path })) },
+    fsThumbUrl: (root, path) => `${BASE}/fs/thumb?${new URLSearchParams({ root, path })}`,
+    listPlaces: () => call('/fs/places'),
+    addPlace: (root, path, label) => call('/fs/places', json({ root, path, ...(label ? { label } : {}) })),
+    deletePlace: async (id) => { await call(`/fs/places/${encodeURIComponent(id)}`, { method: 'DELETE' }) },
     resultsFor: (item) => call(`/results?item=${encodeURIComponent(item)}`),
     createRun: (req) => call('/runs', json(req)),
     listRuns: () => call('/runs'),

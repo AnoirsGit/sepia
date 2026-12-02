@@ -25,7 +25,15 @@ const pick = <K extends keyof Api>(k: K): Api => (apiMode === 'http' && stages[k
  * на подделке — адрес из браузера или демо-папки. Нужен окну сравнения по прогону.
  */
 export const originalUrl = (name: string): string =>
+  name.startsWith('fs:') ? fsOriginalUrl(name) :
   apiMode === 'http' && stages.upload.live ? `/api/files/uploads/${encodeURIComponent(name)}` : mock.originalUrl(name)
+
+/** Оригинал входа с ПК (`fs:<корень>/<путь>`): на сервере сам файл, на подделке — картинка из демо-папки. */
+function fsOriginalUrl(name: string): string {
+  const [root, ...rest] = name.slice(3).split('/')
+  const path = rest.join('/')
+  return apiMode === 'http' && stages.fsThumbUrl.live ? `/api/fs/file?${new URLSearchParams({ root: root ?? '', path })}` : mock.fsThumbUrl(root ?? '', path)
+}
 
 export const api: Api = {
   health: () => pick('health').health(),
@@ -36,6 +44,13 @@ export const api: Api = {
   quote: (r) => pick('quote').quote(r),
   listOutputDirs: () => pick('listOutputDirs').listOutputDirs(),
   planOutputs: (r) => pick('planOutputs').planOutputs(r),
+  fsRoots: () => pick('fsRoots').fsRoots(),
+  fsList: (r, p, s) => pick('fsList').fsList(r, p, s),
+  fsMkdir: (r, p) => pick('fsMkdir').fsMkdir(r, p),
+  fsThumbUrl: (r, p) => pick('fsThumbUrl').fsThumbUrl(r, p),
+  listPlaces: () => pick('listPlaces').listPlaces(),
+  addPlace: (r, p, l) => pick('addPlace').addPlace(r, p, l),
+  deletePlace: (id) => pick('deletePlace').deletePlace(id),
   resultsFor: (i) => pick('resultsFor').resultsFor(i),
   createRun: (r) => pick('createRun').createRun(r),
   listRuns: () => pick('listRuns').listRuns(),

@@ -13,4 +13,5 @@
 | 1б | [01b-first-real-upscale.md](01b-first-real-upscale.md) | ✅ 02.12.2026 |
 | 1в | [01c-wait-not-fail.md](01c-wait-not-fail.md) | ✅ 02.12.2026 |
 | 1г | [01d-paths-guard.md](01d-paths-guard.md) | ✅ 02.12.2026 |
+| 1д | [01e-folders.md](01e-folders.md) | ✅ 02.12.2026 |
 | 2 | [02-no-duplicates.md](02-no-duplicates.md) | ✅ 02.12.2026 |

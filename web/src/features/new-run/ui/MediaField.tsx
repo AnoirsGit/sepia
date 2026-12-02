@@ -2,6 +2,8 @@ import { useId, useRef, useState } from 'react'
 import type { PipelineParam, Upload } from '@contract'
 import { api, errorText } from '@/shared/api'
 import { countWord, formatBytes, formatDuration } from '@/shared/lib/format'
+import { PcFilesPicker } from '@/features/pc-files/ui/PcFilesPicker'
+import { mergePicked } from '@/features/fs-browser/model/paths'
 
 interface Props {
   param: PipelineParam
@@ -50,6 +52,18 @@ export function MediaField({ param, many, max, value, onChange }: Props) {
     }
   }
 
+  // «С этого ПК»: те же правила, что у загрузки — вид файла, лимит шагов, один файл в одиночном поле.
+  function pickFromPc(got: Upload[]) {
+    setError(null)
+    try {
+      if (got.some((u) => u.kind !== kind)) throw new Error(kind === 'video' ? 'Здесь нужны видео (mp4, mov, webm), а не картинки.' : 'Здесь нужны картинки, а не видео.')
+      const merged = many ? mergePicked(value, got, max) : { list: got.slice(0, 1), added: Math.min(got.length, 1), over: false }
+      if (merged.over) throw new Error(`Слишком много: у этого пайплайна не больше ${max}.`)
+      onChange(merged.list)
+      setNote(many ? `${countWord(merged.list.length, 'файл', 'файла', 'файлов')} → ${countWord(merged.list.length, 'шаг', 'шага', 'шагов')}` : null)
+    } catch (e) { setError(errorText(e)) }
+  }
+
   const shown = value.slice(0, 12)
   return (
     <div>
@@ -74,6 +88,7 @@ export function MediaField({ param, many, max, value, onChange }: Props) {
           >
             {busy ? 'Загружаю…' : kind === 'video' ? (many ? 'Выбрать видео' : 'Выбрать видео') : many ? 'Выбрать файлы или архив' : 'Выбрать картинку'}
           </button>
+          <PcFilesPicker compact only={kind} onPick={pickFromPc} />
           <span className="text-mute">или перетащи сюда{kind === 'video' ? ' (mp4, mov, webm)' : many ? ' (картинки или zip)' : ''}</span>
         </div>
         {param.hint && <p className="mt-2 text-[12px] text-mute">{param.hint}</p>}
@@ -83,7 +98,9 @@ export function MediaField({ param, many, max, value, onChange }: Props) {
             <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2">
               {shown.map((u, i) => (
                 <li key={u.name + i} className="overflow-hidden rounded border border-line bg-bg" title={`${u.original} · ${formatBytes(u.bytes)}`}>
-                  {u.kind === 'video'
+                  {u.thumb
+                    ? <img src={u.thumb} alt={u.original} className="aspect-square w-full object-cover" />
+                    : u.kind === 'video'
                     ? <video src={`${u.url}#t=0.1`} muted preload="metadata" className="aspect-square w-full bg-stage object-cover" />
                     : u.url ? <img src={u.url} alt={u.original} className="aspect-square w-full object-cover" /> : <div className="aspect-square" />}
                   <div className="truncate px-1 py-0.5 text-[10px] text-mute">{u.original}</div>
