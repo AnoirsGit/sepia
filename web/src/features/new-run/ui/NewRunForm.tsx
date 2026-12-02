@@ -5,16 +5,17 @@ import { api, DEFAULT_BUDGET, errorText } from '@/shared/api'
 import { Button } from '@/shared/ui/Button'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { countWord, formatDuration } from '@/shared/lib/format'
-import { buildRequest, compareParam, defaultValues, loadSave, missingFields, rememberSave, stepsFormula, type Draft } from '../model/request'
+import { buildRequest, compareParam, defaultValues, editValue, loadSave, missingFields, presetKeys, rememberSave, stepsFormula, type Draft } from '../model/request'
 import { useQuote } from '../model/useQuote'
 import { MediaField } from './MediaField'
+import { PresetPicker } from './PresetPicker'
 import { SaveBlock } from './SaveBlock'
-import { CompareSelectField, IntField, SeedField, SelectField, TextField } from './ParamFields'
+import { CompareSelectField, FieldFrame, IntField, SeedField, SelectField, TextField } from './ParamFields'
 
 /** Форма строится из `params` описания пайплайна: новый пайплайн не требует нового кода. */
 export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
   const nav = useNavigate()
-  const [draft, setDraft] = useState<Draft>(() => ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null, save: loadSave(pipeline.id) }))
+  const [draft, setDraft] = useState<Draft>(() => ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null, preset: null, save: loadSave(pipeline.id) }))
   // Хэш, для которого человек уже нажал «Разрешить». Поменял поле — хэш другой — согласие не действует.
   const [approvedHash, setApprovedHash] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -26,7 +27,9 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
 
   const over = quote ? quote.credits > DEFAULT_BUDGET : false
   const approved = !!quote && approvedHash === quote.paramsHash
-  const set = (name: string, v: string | number) => setDraft((d) => ({ ...d, values: { ...d.values, [name]: v } }))
+  const set = (name: string, v: string | number) => setDraft((d) => editValue(pipeline, d, name, v))
+  const fromStyle = presetKeys(pipeline, draft)
+  const styleCompare = draft.vary?.param === 'preset' // при сравнении стилей эти поля у каждого стиля свои
 
   async function submit() {
     if (!req || !quote) return
@@ -44,7 +47,11 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit() }} className="flex flex-col gap-4">
-      {pipeline.params.map((prm) => {
+      {pipeline.presets?.length ? <PresetPicker pipeline={pipeline} draft={draft} onChange={setDraft} /> : null}
+
+      {pipeline.params.map((prm) => (
+        <FieldFrame key={prm.name} fromStyle={fromStyle.includes(prm.name)} locked={styleCompare && fromStyle.includes(prm.name)}>
+          {(() => {
         const isEach = pipeline.each?.param === prm.name
         switch (prm.type) {
           case 'image':
@@ -79,7 +86,9 @@ export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
             }
             return <SelectField key={prm.name} param={prm} value={String(draft.values[prm.name] ?? prm.default ?? '')} onChange={(v) => set(prm.name, v)} />
         }
-      })}
+          })()}
+        </FieldFrame>
+      ))}
 
       <SaveBlock save={draft.save} compare={!!draft.vary} req={req} onChange={(save) => { rememberSave(pipeline.id, save); setDraft((d) => ({ ...d, save })) }} />
 

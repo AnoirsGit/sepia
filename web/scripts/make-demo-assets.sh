@@ -30,6 +30,20 @@ $F -i "$OUT/clip-orig.mp4" -vf "scale=640:360:flags=bicubic,gblur=sigma=0.6,form
 $F -i "$OUT/clip-orig.mp4" -vf "scale=1280:720:flags=lanczos,unsharp=7:7:1.6,format=yuv420p" -c:v libx264 -crf 34 -c:a copy "$OUT/clip-4x-UltraSharp.mp4"
 $F -i "$OUT/clip-orig.mp4" -vf "scale=960:540:flags=bicubic,hqdn3d=3:3:6:6,format=yuv420p" -c:v libx264 -crf 32 -c:a copy "$OUT/clip-4x_NMKD-Siax_200k.mp4"
 
+# Смена стиля: «оригинал» и восемь заметно разных стилей из одного кадра (подделка пресетов style-edit).
+# Фильтры вместо настоящей LoRA: нужно, чтобы глазом было видно, чем стили отличаются друг от друга.
+S="$OUT/fractal-4x-UltraSharp.jpg"
+$F -i "$S" -q:v 5 "$OUT/portrait-orig.jpg"
+st() { $F -i "$S" -vf "$2" -q:v 6 "$OUT/portrait-$1.jpg"; }
+st photo "eq=contrast=1.08:saturation=0.82:gamma=0.95,noise=alls=7:allf=t,vignette=PI/6"
+st anime "lutrgb=r='trunc(val/52)*52':g='trunc(val/52)*52':b='trunc(val/52)*52',eq=saturation=1.5,unsharp=5:5:1.2"
+st 3d "gblur=sigma=1.6,eq=saturation=1.9:contrast=1.15:brightness=0.04,vignette=PI/4"
+st oil "avgblur=sizeX=5,unsharp=7:7:1.4,eq=saturation=1.35"
+st watercolor "gblur=sigma=2.4,eq=saturation=0.6:brightness=0.12:contrast=0.85,curves=preset=lighter"
+st comic "eq=contrast=1.7:saturation=1.9,lutrgb=r='trunc(val/64)*64':g='trunc(val/64)*64':b='trunc(val/64)*64',unsharp=3:3:2.0"
+st cyberpunk "hue=h=285:s=2.2,eq=contrast=1.25:saturation=1.7,curves=r='0/0 0.5/0.35 1/1':b='0/0.1 0.5/0.65 1/1'"
+st sketch "format=gray,edgedetect=low=0.06:high=0.22,negate,format=yuv420p"
+
 python3 - <<'PY'
 import json, os, subprocess
 out = 'public/demo'

@@ -1,4 +1,4 @@
-import type { Media, Pipeline, Run, RunDetail, Step } from '@contract'
+import type { Media, Pipeline, Preset, Run, RunDetail, Step } from '@contract'
 import { formatShortDate } from '@/shared/lib/format'
 
 /** Одна сторона сравнения: оригинал или вариант результата. */
@@ -20,8 +20,11 @@ export interface CompareFile {
 export const ORIGINAL_ID = 'orig'
 
 /** «4x-UltraSharp.pth» → «4x-UltraSharp»; число — «сид 42». Имя файла модели без расширения читается лучше. */
-export function variantLabel(v: string | number | null): string {
+export function variantLabel(v: string | number | null, presets?: Preset[]): string {
   if (v === null) return 'результат'
+  // Для стилей — подпись набора («Акварель»), а не его ключ (watercolor).
+  const preset = presets?.find((x) => x.id === String(v))
+  if (preset) return preset.label
   if (typeof v === 'number') return `сид ${v}`
   return v.replace(/\.(pth|pt|safetensors|ckpt|gguf)$/i, '')
 }
@@ -46,7 +49,7 @@ export function buildFiles(detail: RunDetail, pipeline: Pipeline | undefined, or
       candidates: [
         { id: ORIGINAL_ID, label: 'Оригинал', url: originalUrl(name), kind, media: null, gpuSeconds: null, starrable: false },
         ...steps.map((s): Candidate => ({
-          id: String(s.variant ?? 'result'), label: variantLabel(s.variant), url: s.result!.url, kind: s.result!.kind,
+          id: String(s.variant ?? 'result'), label: variantLabel(s.variant, pipeline?.presets), url: s.result!.url, kind: s.result!.kind,
           media: s.result!, gpuSeconds: s.result!.gpuSeconds, starrable: true,
         })),
       ],
@@ -79,9 +82,10 @@ export function buildFileResults(
       { id: ORIGINAL_ID, label: 'Оригинал', url: originalUrl(name), kind: ok[0]!.step.result!.kind, media: null, gpuSeconds: null, starrable: false },
       ...ok.map(({ run, step }): Candidate => {
         const pipeline = pipelines.find((p) => p.id === run.pipelineId)?.title ?? run.pipelineId
-        const model = step.variant ?? run.params.model ?? null
+        const pl = pipelines.find((p) => p.id === run.pipelineId)
+        const model = step.variant ?? run.params.preset ?? run.params.model ?? null
         return {
-          id: `${run.id}:${step.seq}`, label: [pipeline, model === null ? null : variantLabel(model), formatShortDate(run.createdAt)].filter(Boolean).join(' · '),
+          id: `${run.id}:${step.seq}`, label: [pipeline, model === null ? null : variantLabel(model, pl?.presets), formatShortDate(run.createdAt)].filter(Boolean).join(' · '),
           url: step.result!.url, kind: step.result!.kind, media: step.result!, gpuSeconds: step.result!.gpuSeconds, starrable: true,
         }
       }),

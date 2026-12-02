@@ -6,7 +6,11 @@ import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
 import { RunStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { runTitle } from '@/entities/run/lib/summary'
 import { isFinished, isPartial } from '@/entities/run/lib/status'
-import { screenStages } from '@/shared/api'
+import { screenStages, stages } from '@/shared/api'
+import { ContactSheet } from '@/features/contact-sheet/ui/ContactSheet'
+import { buildFiles } from '@/features/compare/lib/files'
+import { formatShortDate } from '@/shared/lib/format'
+import { originalUrl } from '@/shared/api'
 import { StopButton } from '@/features/stop-run/ui/StopButton'
 import { ConnectionBar } from '@/widgets/run-view/ConnectionBar'
 import { EventLog } from '@/widgets/run-view/EventLog'
@@ -21,6 +25,8 @@ export function RunDetailPage() {
   const [error, setError] = useState<string | null>(null)
   const pipelines = usePipelines((s) => s.pipelines)
   const load = usePipelines((s) => s.load)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [sheetFile, setSheetFile] = useState<string | null>(null)
   const [reconnecting, setReconnecting] = useState(false)
   const [live, setLive] = useState<{ seq: number; progress: number } | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -49,6 +55,15 @@ export function RunDetailPage() {
     return () => { dead = true; off?.(); clearTimeout(timer.current) }
   }, [id, refetch])
 
+  // Поток событий (шаг 4) на сервере ещё не живой: пока он на подделке, прогон обновляется опросом раз в 2 секунды,
+  // иначе страница так и висела бы на «в очереди», пока сервер уже всё посчитал.
+  const status = detail?.run.status
+  useEffect(() => {
+    if (stages.subscribe.live || !status || isFinished(status)) return
+    const t = setInterval(() => void refetch(), 2000)
+    return () => clearInterval(t)
+  }, [status, refetch])
+
   if (error && !detail) return <><Notice tone="error">{error}</Notice><p className="mt-3"><Link className="underline" to="/">К очереди</Link></p></>
   if (!detail) return <p className="text-mute">Загружаю…</p>
 
@@ -57,6 +72,8 @@ export function RunDetailPage() {
   const failedStep = detail.steps.find((s) => s.status === 'failed')
   const stopped = run.status === 'cancelled'
   // «Сравнить» есть, когда у прогона по файлам готов хоть один результат: тогда есть что класть рядом с оригиналом.
+  // «Лист» — у законченного прогона с вариантами и хотя бы двумя готовыми картинками одного файла.
+  const sheetFiles = detail && isFinished(detail.run.status) && detail.run.vary ? buildFiles(detail, p, originalUrl).filter((f) => f.candidates.length > 2 && f.candidates[1]!.kind === 'image') : []
   const eachParam = p?.each ? p.params.find((x) => x.name === p.each!.param) : undefined
   const canCompare = (eachParam?.type === 'image' || eachParam?.type === 'video') && detail.steps.some((s) => s.result)
 
@@ -76,10 +93,13 @@ export function RunDetailPage() {
         <div className="flex items-center gap-4">
           <span className="text-base"><RunStatusBadge status={run.status} /></span>
           {/* На узком экране «Стоп» уезжает вниз, под большой палец (см. плавающую панель ниже). */}
+          {sheetFiles.length > 0 && (
+            <button type="button" aria-pressed={sheetOpen} onClick={() => setSheetOpen((v) => !v)} className="inline-flex min-h-9 cursor-pointer items-center rounded-md border border-line px-3 py-1.5 font-medium hover:bg-raise">Лист</button>
+          )}
           {canCompare && (
             <Link to={`/runs/${run.id}/compare`} className="inline-flex min-h-9 items-center gap-2 rounded-md bg-accent px-3 py-1.5 font-medium text-accent-ink hover:brightness-110">
               Сравнить
-              <span className="rounded border border-current px-1 py-px text-[10px] font-normal uppercase tracking-wide opacity-70">шаг {screenStages.compareRun}</span>
+              {!stages.resultsFor.live && <span className="rounded border border-current px-1 py-px text-[10px] font-normal uppercase tracking-wide opacity-70">шаг {screenStages.compareRun}</span>}
             </Link>
           )}
           <span className="hidden md:inline"><StopButton run={run} onDone={refetch} /></span>
@@ -92,6 +112,24 @@ export function RunDetailPage() {
       {stopped && <div className="mt-3"><Notice>Остановлено. Карта всё равно отработала <span className="num">{formatDuration(run.spentCredits)}</span> — это время списано.</Notice></div>}
       {run.status === 'cancelling' && <div className="mt-3"><Notice>Останавливаю: гашу задачу у карты, а не только перестаю ставить новые шаги.</Notice></div>}
       {error && <div className="mt-3"><Notice tone="error">{error}</Notice></div>}
+
+      {sheetOpen && sheetFiles.length > 0 && (() => {
+        const f = sheetFiles.find((x) => x.name === sheetFile) ?? sheetFiles[0]!
+        return (
+          <section className="mt-4" aria-label="Лист для показа">
+            <SectionTitle aside={sheetFiles.length > 1 ? (
+              <select value={f.name} onChange={(e) => setSheetFile(e.target.value)} aria-label="Файл для листа" className="min-h-9 rounded border border-line bg-panel px-2">
+                {sheetFiles.map((x) => <option key={x.name}>{x.name}</option>)}
+              </select>
+            ) : undefined}>Лист</SectionTitle>
+            <ContactSheet
+              title={`${f.name} · ${p?.title ?? run.pipelineId} · ${formatShortDate(run.createdAt)}`}
+              fileName={`лист-${f.name.replace(/\.[a-z0-9]+$/i, '')}.png`}
+              items={f.candidates.map((c) => ({ label: c.label, url: c.url, note: c.gpuSeconds != null ? `карта считала ${formatDuration(c.gpuSeconds)}` : undefined }))}
+            />
+          </section>
+        )
+      })()}
 
       <SectionTitle>Шаги</SectionTitle>
       <StepsTable detail={detail} live={live} />
