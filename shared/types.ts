@@ -111,6 +111,7 @@ export interface Step {
   result: ({ url: string; path: string; gpuSeconds: number } & Media) | null // `path` — где файл лежит, от корня результатов
   error: string | null
   updatedAt: string
+  starred: boolean // отмечен владельцем как лучший; хранится на сервере, чтобы телефон и компьютер видели одно
 }
 
 /** Событие прогона. `id` растёт: по нему поток продолжается после обрыва (Last-Event-ID). */
@@ -244,6 +245,12 @@ export interface Api {
   resultsFor(item: string): Promise<Array<{ run: Run; step: Step }>>
   /** Лента главного экрана: последние прогоны вместе с шагами (свежие сверху), идущие и в очереди — тоже. */
   recentRuns(limit?: number): Promise<RunDetail[]>
+  /** Отметить шаг как лучший или снять отметку. */
+  starStep(runId: string, seq: number, starred: boolean): Promise<void>
+  /** Убрать прогон из ленты (файлы на диске не трогаются). */
+  hideRun(runId: string): Promise<void>
+  /** Ссылка на zip с результатами прогона; `starred` — только отмеченные. */
+  zipUrl(runId: string, starred?: boolean): string
   quote(req: NewRun): Promise<Quote>
   createRun(req: NewRun): Promise<Run>
   listRuns(): Promise<Run[]>
