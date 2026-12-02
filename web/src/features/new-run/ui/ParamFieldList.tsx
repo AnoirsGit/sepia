@@ -24,7 +24,7 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
   const promptParam = pipeline.params.find((p) => p.name === 'prompt' && p.type === 'text')
   const visible = pipeline.params.filter((prm) => !skip?.(prm))
   // Кодировщик и VAE — тонкая настройка: свёрнуты в «Дополнительно», основная модель остаётся на виду.
-  const isAdvanced = (prm: PipelineParam) => prm.type === 'model' && prm.kind !== undefined && prm.kind !== 'diffusion'
+  const isAdvanced = (prm: PipelineParam) => prm.type === 'model' && (prm.kind === 'text_encoder' || prm.kind === 'vae')
   const main = visible.filter((prm) => !isAdvanced(prm))
   const advanced = visible.filter(isAdvanced)
   const field = (prm: PipelineParam) => (

@@ -15,19 +15,13 @@
     },
     {
       "name": "model",
-      "type": "select",
+      "type": "model",
+      "kind": "upscale",
       "label": "Модель",
       "node": "Upscale model",
       "input": "model_name",
       "default": "4x-UltraSharp.pth",
-      "options": [
-        "4x-UltraSharp.pth",
-        "4x_NMKD-Siax_200k.pth",
-        "4xLSDIR.pth",
-        "RealESRGAN_x4plus.pth",
-        "RealESRGAN_x2plus.pth"
-      ],
-      "hint": "UltraSharp — резкость и детали; Siax — мягче, меньше шума; LSDIR — фото; RealESRGAN x2 — вдвое, быстрее всех",
+      "hint": "UltraSharp — резкость и детали; Siax — мягче, меньше шума; LSDIR — фото; RealESRGAN x2 — вдвое, быстрее всех; все файлы из папки upscale_models появляются сами",
       "compare": true
     }
   ],

@@ -39,8 +39,12 @@ export function valueFits(param: PipelineParam, value: string | number | undefin
   return familyFits(param, fam === undefined ? familyOfName(value) : fam)
 }
 
+/** Виды файлов без семейств: интерфейс про семейство молчит. */
+export const noFamily = (kind: ModelFile['kind'] | undefined): boolean => kind === 'upscale' || kind === 'seedvr2'
+
 /** Строка в списке: файл, размер, семейство («семейство не указано» — когда неизвестно). */
 export function modelLabel(f: ModelFile, familyLabel: (id: string) => string): string {
+  if (noFamily(f.kind)) return `${f.name} · ${sizeText(f.bytes)}` // у апскейлеров и моделей SeedVR2 семейств нет
   return `${f.name} · ${sizeText(f.bytes)} · ${f.family ? familyLabel(f.family) : 'семейство не указано'}`
 }
 

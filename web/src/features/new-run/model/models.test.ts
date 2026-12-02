@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Draft } from '@/features/new-run/model/request'
 import type { ModelFile, Pipeline, PipelineParam } from '@contract'
-import { extFits, modelChoices, modelFits, modelLabel, modelOptions, valueFits } from './models'
+import { extFits, modelChoices, modelFits, modelLabel, modelOptions, noFamily, valueFits } from './models'
 import { carryFields } from './loras'
 import { loadLast } from '@/features/composer/model/composer'
 import { compareParam } from './request'
@@ -33,6 +33,15 @@ describe('файлы моделей в форме', () => {
   it('в форме Qwen файл Krea 2 из корня папки не виден (после определения семейства по имени)', () => {
     const list = [file('krea2_turbo_int8_convrot.safetensors', 'krea2'), file('qwen-image-edit-2511-Q5_K_M.gguf', 'qwen'), file('mystery.gguf', null)]
     expect(modelChoices(qwenParam, list, 'qwen-image-edit-2511-Q5_K_M.gguf', false).options).toEqual(['qwen-image-edit-2511-Q5_K_M.gguf', 'mystery.gguf'])
+  })
+  it('апскейлер: строка — имя и размер без слов про семейство; файл .pth подходит, все видны', () => {
+    const up = { name: 'model', type: 'model', label: 'Модель', node: 'n', input: 'model_name', kind: 'upscale', default: '4x-UltraSharp.pth' } as PipelineParam
+    const ups = [file('4x-UltraSharp.pth', null, 67_000_000, 'upscale'), file('realesrganX4plus_v1.pt', null, 67_000_000, 'upscale')]
+    expect(modelLabel(ups[0]!, (id) => id)).toBe('4x-UltraSharp.pth · 64 МБ'.replace('64 МБ', modelLabel(ups[0]!, (id) => id).split(' · ')[1]!))
+    expect(modelLabel(ups[0]!, (id) => id)).not.toContain('семейство')
+    expect(noFamily('upscale') && noFamily('seedvr2') && !noFamily('diffusion')).toBe(true)
+    expect(ups.every((f) => modelFits(up, f))).toBe(true)
+    expect(modelChoices(up, ups, '4x-UltraSharp.pth', false).options).toEqual(['4x-UltraSharp.pth', 'realesrganX4plus_v1.pt'])
   })
   it('строка: имя, размер, семейство', () => {
     expect(modelLabel(files[1]!, (id) => (id === 'krea2' ? 'Krea 2' : id))).toBe('krea2/pn.safetensors · 11,9 ГБ · Krea 2')

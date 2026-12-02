@@ -1,0 +1,92 @@
+{
+  "id": "seedvr2-image",
+  "title": "SeedVR2",
+  "description": "Восстановить и увеличить картинку диффузионным апскейлером SeedVR2: достраивает детали, а не просто растягивает. Можно сравнить 3B и 7B на одном снимке.",
+  "kind": "image",
+  "group": {
+    "id": "seedvr2",
+    "label": "SeedVR2",
+    "order": 1
+  },
+  "variant": "фото",
+  "params": [
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Картинки",
+      "node": "Input image",
+      "input": "image",
+      "required": true,
+      "hint": "Одна картинка или zip с картинками"
+    },
+    {
+      "name": "model",
+      "type": "model",
+      "kind": "seedvr2",
+      "label": "Модель",
+      "node": "DiT model",
+      "input": "model",
+      "default": "seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+      "compare": true,
+      "hint": "3B — быстрее; 7B sharp — резче и тяжелее (нужна выгрузка блоков). Файлы из models/SEEDVR2 появляются сами, VAE в список не попадает"
+    },
+    {
+      "name": "resolution",
+      "type": "int",
+      "label": "Короткая сторона, px",
+      "node": "SeedVR2",
+      "input": "resolution",
+      "default": 1440,
+      "min": 512,
+      "max": 4096,
+      "hint": "Во сколько пикселей станет короткая сторона; пропорции сохраняются. Больше — дольше и тяжелее"
+    },
+    {
+      "name": "seed",
+      "type": "seed",
+      "label": "Зерно",
+      "node": "SeedVR2",
+      "input": "seed"
+    },
+    {
+      "name": "color",
+      "type": "select",
+      "label": "Подгонка цвета",
+      "node": "SeedVR2",
+      "input": "color_correction",
+      "default": "lab",
+      "options": [
+        "lab",
+        "wavelet",
+        "adain",
+        "none"
+      ],
+      "hint": "lab — вернуть цвета оригинала (по умолчанию); wavelet — мягче; none — как отдала модель"
+    },
+    {
+      "name": "blocks_to_swap",
+      "type": "int",
+      "label": "Блоков модели в память CPU",
+      "node": "DiT model",
+      "input": "blocks_to_swap",
+      "default": 16,
+      "min": 0,
+      "max": 36,
+      "hint": "Экономит видеопамять ценой скорости. 3B (32 блока) на 16 ГБ идёт и с 16; для 7B — 16–24, при нехватке памяти больше"
+    }
+  ],
+  "each": {
+    "param": "image",
+    "max": 200
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 8,
+  "estSeconds": 12,
+  "models": [
+    "SEEDVR2/seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+    "SEEDVR2/ema_vae_fp16.safetensors"
+  ]
+}

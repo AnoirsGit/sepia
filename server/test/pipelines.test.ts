@@ -9,7 +9,7 @@ import { repoPipelines } from './helpers.ts'
 test('все пайплайны загружаются и сходятся с графами', async () => {
   const c = await loadPipelines(repoPipelines)
   assert.deepEqual(c.problems, [])
-  assert.deepEqual([...c.items.keys()].sort(), ['brand-banner', 'krea2-face', 'krea2-face-only', 'krea2-i2i', 'product-scene', 'style-edit', 'upscale', 'upscale-video'])
+  assert.deepEqual([...c.items.keys()].sort(), ['brand-banner', 'krea2-face', 'krea2-face-only', 'krea2-i2i', 'product-scene', 'seedvr2-image', 'seedvr2-video', 'style-edit', 'upscale', 'upscale-video'])
 })
 
 test('сломанные описания пропускаются с понятным сообщением, остальные живут', async () => {

@@ -36,7 +36,7 @@ test('/quote: bad_params и not_found', async () => {
     [{ pipelineId: 'product-scene', params: { prompt: 'x' } }, 400, /обязательного параметра «image»/],
     [{ pipelineId: 'product-scene', params: { image: 'x.png', prompt: 'x', width: 100 } }, 400, /меньше 512/],
     [{ pipelineId: 'product-scene', params: { image: 'x.png', prompt: 'x', width: 'широко' } }, 400, /целым числом/],
-    [{ pipelineId: 'upscale', params: { image: 'x.png', model: 'нет.pth' } }, 400, /не из списка/],
+    [{ pipelineId: 'upscale', params: { image: 'x.png', model: 'нет.pth' } }, 400, /нет среди моделей вида «upscale»/],
     [{ pipelineId: 'upscale', params: { image: 'x.png', лишний: 1 } }, 400, /лишний параметр/],
     [{ pipelineId: 'нет-такого', params: {} }, 404, /Нет пайплайна/],
   ]
@@ -122,7 +122,7 @@ test('/quote с vary: bad_params', async () => {
     [{ ...p, vary: { param: 'seed', values: [1, 1] } }, /повторяются/],
     [{ ...p, vary: { param: 'width', values: [512, 4000] } }, /больше 1536/],
     [{ ...p, vary: { param: 'width', values: [512, 'x'] } }, /целым числом/],
-    [{ pipelineId: 'upscale', params: { image: 'a.png' }, vary: { param: 'model', values: ['4xLSDIR.pth', 'нет.pth'] } }, /не из списка/],
+    [{ pipelineId: 'upscale', params: { image: 'a.png' }, vary: { param: 'model', values: ['4xLSDIR.pth', 'нет.pth'] } }, /нет среди моделей вида «upscale»/],
     [{ ...p, vary: 5 }, /vary должен быть/],
   ]
   for (const [body, re] of cases) {

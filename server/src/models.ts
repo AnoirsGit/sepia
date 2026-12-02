@@ -5,18 +5,26 @@ import type { ModelFile, ModelKind, PipelineParam } from '../../shared/types.ts'
 import { familyFromName, type FamilyStore } from './families.ts'
 import type { ObjectInfo } from './objectinfo.ts'
 
-export const MODEL_KINDS: readonly ModelKind[] = ['diffusion', 'text_encoder', 'vae']
+export const MODEL_KINDS: readonly ModelKind[] = ['diffusion', 'text_encoder', 'vae', 'upscale', 'seedvr2']
 
 /** Папки вида внутри `models/`; значение для ноды — путь от этой папки (так его ждёт UNETLoader). Первая папка главнее при совпадении имён. */
 const DIRS: Record<ModelKind, string[]> = {
   diffusion: ['diffusion_models', 'unet'],
   text_encoder: ['text_encoders', 'clip'],
   vae: ['vae'],
+  upscale: ['upscale_models'],
+  seedvr2: ['SEEDVR2'],
 }
 const EXTS = ['.safetensors', '.gguf']
+/** Расширения вида, когда они не как у остальных: апскейлеры бывают и pickle (.pth/.pt) — открывает их spandrel в ComfyUI, мы только называем файл. */
+const KIND_EXTS: Partial<Record<ModelKind, string[]>> = { upscale: ['.pth', '.safetensors', '.pt'] }
+/** Виды без семейств: апскейлеру и SeedVR2 семейство не нужно, ни папка, ни имя его не задают. */
+export const NO_FAMILY_KINDS: readonly ModelKind[] = ['upscale', 'seedvr2']
+/** Файл в папке вида, который к виду не относится: VAE лежит рядом с моделями SeedVR2, но выбирается не здесь. */
+const SKIP: Partial<Record<ModelKind, RegExp>> = { seedvr2: /vae/i }
 const MAX_DEPTH = 4
 
-function walk(dir: string, rel: string, depth: number, out: Array<{ name: string; bytes: number }>) {
+function walk(dir: string, rel: string, depth: number, out: Array<{ name: string; bytes: number }>, exts: string[] = EXTS, skip?: RegExp) {
   let entries
   try {
     entries = readdirSync(dir, { withFileTypes: true })
@@ -37,8 +45,8 @@ function walk(dir: string, rel: string, depth: number, out: Array<{ name: string
       } catch { continue }
     }
     if (isDir) {
-      if (depth < MAX_DEPTH) walk(abs, name, depth + 1, out)
-    } else if (isFile && EXTS.some((x) => e.name.toLowerCase().endsWith(x))) {
+      if (depth < MAX_DEPTH) walk(abs, name, depth + 1, out, exts, skip)
+    } else if (isFile && exts.some((x) => e.name.toLowerCase().endsWith(x)) && !skip?.test(e.name)) {
       try {
         out.push({ name, bytes: statSync(abs).size })
       } catch { /* исчез между чтениями */ }
@@ -56,10 +64,14 @@ export function listModels(root: string, kind?: ModelKind, fam?: FamilyStore, fa
     const seen = new Set<string>()
     for (const d of DIRS[k]) {
       const found: Array<{ name: string; bytes: number }> = []
-      walk(join(root, d), '', 1, found)
+      walk(join(root, d), '', 1, found, KIND_EXTS[k], SKIP[k])
       for (const f of found) {
         if (seen.has(f.name)) continue
         seen.add(f.name)
+        if (NO_FAMILY_KINDS.includes(k)) {
+          if (family === undefined) out.push({ name: f.name, kind: k, family: null, familySource: null, bytes: f.bytes })
+          continue
+        }
         const manual = fam?.get('model', `${k}:${f.name}`)
         const folder = f.name.includes('/') ? f.name.split('/')[0]! : null
         const byName = folder ? null : familyFromName(f.name)

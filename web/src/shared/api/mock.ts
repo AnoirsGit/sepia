@@ -199,6 +199,14 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     { name: 'qwen_2.5_vl_7b_fp8_scaled.safetensors', kind: 'text_encoder', family: 'qwen', familySource: 'name', bytes: 9_400_000_000 },
     { name: 'qwen_image_vae.safetensors', kind: 'vae', family: 'qwen', familySource: 'name', bytes: 254_000_000 },
     { name: 'wan_2.1_vae.safetensors', kind: 'vae', family: 'wan', familySource: 'name', bytes: 254_000_000 },
+    { name: '4x-UltraSharp.pth', kind: 'upscale', family: null, familySource: null, bytes: 67_000_000 },
+    { name: '4x_NMKD-Siax_200k.pth', kind: 'upscale', family: null, familySource: null, bytes: 67_000_000 },
+    { name: '4xLSDIR.pth', kind: 'upscale', family: null, familySource: null, bytes: 67_000_000 },
+    { name: 'RealESRGAN_x4plus.pth', kind: 'upscale', family: null, familySource: null, bytes: 67_000_000 },
+    { name: 'RealESRGAN_x2plus.pth', kind: 'upscale', family: null, familySource: null, bytes: 67_000_000 },
+    { name: 'realesr-general-x4v3.pth', kind: 'upscale', family: null, familySource: null, bytes: 67_000_000 },
+    { name: 'seedvr2_ema_3b_fp8_e4m3fn.safetensors', kind: 'seedvr2', family: null, familySource: null, bytes: 3_400_000_000 },
+    { name: 'seedvr2_ema_7b_sharp_fp8_e4m3fn_mixed_block35_fp16.safetensors', kind: 'seedvr2', family: null, familySource: null, bytes: 8_300_000_000 },
   ]
   const fsm = createMockFs(now)
   const hidden = new Set<string>() // убранные из ленты прогоны: файлы остаются, из списков пропадают
@@ -509,7 +517,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       })
       emit(r, 'run.succeeded', {}, at + 12_000 * r.steps.length)
     }
-    const models = (pipelines.find((x) => x.id === 'upscale')!.params.find((x) => x.name === 'model')!.options ?? []).filter((m) => m !== 'RealESRGAN_x2plus.pth')
+    const models = ['4x-UltraSharp.pth', '4x_NMKD-Siax_200k.pth', '4xLSDIR.pth', 'RealESRGAN_x4plus.pth'] // апскейлеры теперь берутся с диска, не из options
     finished('upscale', ['fractal.png', 'chart.png'], { param: 'model', values: models }, t - 12 * min)
     finished('style-edit', ['portrait.png'], { param: 'preset', values: ['photo', 'anime', '3d', 'oil', 'watercolor', 'comic', 'cyberpunk', 'sketch'] }, t - 20 * min)
     // Две картинки уже отмечены как лучшие — звёзды и «только отмеченные» видно сразу.

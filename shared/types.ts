@@ -21,8 +21,8 @@ export type StepKind = 'plan' | 'quote' | 'approve' | 'generate' | 'assemble'
 /** Вид параметра пайплайна: от него зависит поле в форме и проверка. */
 export type ParamType = 'text' | 'image' | 'video' | 'int' | 'seed' | 'select' | 'model' | 'lora'
 
-/** Вид файла модели: диффузионная (unet), текстовый кодировщик, VAE. */
-export type ModelKind = 'diffusion' | 'text_encoder' | 'vae'
+/** Вид файла модели: диффузионная (unet), текстовый кодировщик, VAE, апскейлер (upscale_models), модель SeedVR2 (без VAE). У двух последних семейств нет. */
+export type ModelKind = 'diffusion' | 'text_encoder' | 'vae' | 'upscale' | 'seedvr2'
 
 /** Один параметр пайплайна: куда в графе ComfyUI подставить значение. */
 export interface PipelineParam {

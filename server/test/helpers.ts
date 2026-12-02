@@ -1,7 +1,7 @@
 // Общее для тестов: подставной ComfyUI и сборка приложения без базы.
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,7 +35,11 @@ export async function fakeComfy(objectInfo: Record<string, unknown> = {}) {
 export async function testApp(overrides: Record<string, string> = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'sepia-test-'))
   // WEB_DIST по умолчанию — пустая папка теста: иначе итог зависел бы от того, собран ли интерфейс в репозитории.
-  const config = loadConfig({ SEPIA_ROOTS: join(dataDir, 'нет-roots.json'), DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9', WEB_DIST: join(dataDir, 'web-dist'), ...overrides })
+  // Апскейлеры теперь берутся с диска (kind «upscale»): тесту нужна своя папка models/, а не диск владельца.
+  const modelsRoot = join(dataDir, 'models')
+  await mkdir(join(modelsRoot, 'upscale_models'), { recursive: true })
+  for (const f of ['4x-UltraSharp.pth', '4x_NMKD-Siax_200k.pth', '4xLSDIR.pth', 'RealESRGAN_x4plus.pth', 'RealESRGAN_x2plus.pth']) await writeFile(join(modelsRoot, 'upscale_models', f), 'x')
+  const config = loadConfig({ MODELS_ROOT: modelsRoot, SEPIA_ROOTS: join(dataDir, 'нет-roots.json'), DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9', WEB_DIST: join(dataDir, 'web-dist'), ...overrides })
   const catalog = await loadPipelines(config.pipelinesDir)
   return { app: buildApp({ config, catalog, pool: null }), config, dataDir }
 }
