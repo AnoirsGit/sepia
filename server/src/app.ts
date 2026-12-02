@@ -1,4 +1,5 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
+import { familyLabel, openFamilyStore, type FamilyStore } from './families.ts'
 import { familyOfSync, listLoras, startFetch, storeLora, BadLora } from './loras.ts'
 import { planZip, zipStream } from './zip.ts'
 import { createRun, getRun, hideRun, listRuns, recentRuns, resultsFor, starStep } from './runs.ts'
@@ -29,6 +30,7 @@ export interface Deps {
   config: Config
   catalog: Catalog
   pool: pg.Pool | null // null — базу не подключали (тесты)
+  families?: FamilyStore // ручной выбор семейства; без него — файл из config.familiesFile
 }
 
 function fail(reply: FastifyReply, status: number, error: string, message: string, stage?: number) {
@@ -63,6 +65,9 @@ async function listDirs(root: string, depth: number, prefix = ''): Promise<strin
 
 export function buildApp(deps: Deps): FastifyInstance {
   const { config, catalog, pool } = deps
+  const families = deps.families ?? openFamilyStore(config.familiesFile)
+  /** Семейства, которые объявили загруженные пайплайны: ими ограничен ручной выбор. */
+  const knownFamilies = () => [...new Set([...catalog.items.values()].map((x) => x.pipeline.lora?.family).filter((f): f is string => !!f))].sort()
   const app = Fastify({ logger: false })
 
   // Тело запроса, кроме JSON, не читаем в память: хендлер получает сам поток и решает, куда его лить.
@@ -131,7 +136,7 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (body.vary !== undefined && (typeof body.vary !== 'object' || body.vary === null || typeof body.vary.param !== 'string' || !Array.isArray(body.vary.values))) {
       return bad('vary должен быть вида { param, values: [...] }.')
     }
-    const errors = validateParams(found.pipeline, body, { loraFamily: (n) => familyOfSync(config.loraRoot, n) })
+    const errors = validateParams(found.pipeline, body, { loraFamily: (n) => familyOfSync(config.loraRoot, n, families) })
     return errors.length ? bad(errors.join('; ') + '.') : found
   }
 
@@ -287,13 +292,26 @@ export function buildApp(deps: Deps): FastifyInstance {
       return reply.send(zipStream(plan))
     })
 
-    r.get<{ Querystring: { family?: string } }>('/loras', async (req) => listLoras(config.loraRoot, req.query.family))
+    r.get<{ Querystring: { family?: string } }>('/loras', async (req) => listLoras(config.loraRoot, req.query.family, families))
+
+    r.get('/loras/families', async () => knownFamilies().map((id) => ({ id, label: familyLabel(id) })))
+
+    r.post<{ Body: { name?: unknown; family?: unknown } }>('/loras/family', async (req, reply) => {
+      const b = req.body
+      if (!b || typeof b.name !== 'string' || !(typeof b.family === 'string' || b.family === null)) return fail(reply, 400, 'bad_params', 'Нужно тело { name, family } (family — семейство или null).')
+      if (b.family !== null && !knownFamilies().includes(b.family)) return fail(reply, 400, 'bad_params', `Семейство «${b.family}» не объявлено ни одним пайплайном (есть: ${knownFamilies().join(', ')}).`)
+      // Имя — только из списка файлов: так обходы вроде «../» не пройдут.
+      const file = (await listLoras(config.loraRoot, undefined, families)).find((f) => f.name === b.name)
+      if (!file) return fail(reply, 404, 'not_found', `Нет LoRA «${b.name}».`)
+      families.set('lora', file.name, b.family)
+      return (await listLoras(config.loraRoot, undefined, families)).find((f) => f.name === file.name)
+    })
 
     r.post<{ Querystring: { family?: string; name?: string } }>('/loras/upload', async (req, reply) => {
       const { family, name } = req.query
       if (!family || !name) return fail(reply, 400, 'bad_params', 'Нужны ?family=<семейство>&name=<файл>.safetensors.')
       try {
-        return await storeLora(config.loraRoot, family, name, req.raw)
+        return await storeLora(config.loraRoot, family, name, req.raw, families)
       } catch (e) {
         if (!(e instanceof BadLora)) throw e
         reply.header('connection', 'close')
@@ -305,7 +323,7 @@ export function buildApp(deps: Deps): FastifyInstance {
       const b = req.body
       if (!b || typeof b.url !== 'string' || typeof b.family !== 'string') return fail(reply, 400, 'bad_params', 'Нужно тело { url, family }.')
       try {
-        const { name } = await startFetch(config.loraRoot, b.family, b.url, { fetchFn: deps.fetchFn, token: deps.civitaiToken })
+        const { name } = await startFetch(config.loraRoot, b.family, b.url, { fetchFn: deps.fetchFn, token: deps.civitaiToken, families })
         return reply.code(202).send({ accepted: true, name })
       } catch (e) {
         if (!(e instanceof BadLora)) throw e

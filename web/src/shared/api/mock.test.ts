@@ -280,6 +280,21 @@ describe('отметки и убрать из ленты', () => {
   })
 })
 
+describe('семейство LoRA в подделке', () => {
+  it('семейства из пайплайнов; выбор вручную переносит файл между списками, снятие возвращает папку', async () => {
+    const api = fresh()
+    expect((await api.loraFamilies()).map((f) => f.label)).toEqual(['Krea 2', 'Qwen'])
+    const name = 'qwen/watercolor-soft.safetensors'
+    const f = await api.setLoraFamily(name, 'krea2')
+    expect([f.family, f.familySource]).toEqual(['krea2', 'manual'])
+    expect((await api.listLoras('krea2')).map((l) => l.name)).toContain(name)
+    expect((await api.listLoras('qwen')).map((l) => l.name)).not.toContain(name)
+    expect((await api.listLoras()).length).toBe(5)
+    await expect(api.setLoraFamily(name, 'flux')).rejects.toMatchObject({ error: 'bad_params' })
+    expect(await api.setLoraFamily(name, null)).toMatchObject({ family: 'qwen', familySource: 'folder' })
+  })
+})
+
 describe('LoRA в подделке', () => {
   it('список по семейству; загрузка только .safetensors; ссылка — файл появляется позже; запрос проверяет LoRA', async () => {
     const api = createMockApi({ chaos: quiet })

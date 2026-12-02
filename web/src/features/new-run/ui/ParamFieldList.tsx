@@ -9,8 +9,10 @@ import { CompareSelectField, FieldFrame, IntField, SeedField, SelectField, TextF
  * Поля пайплайна по его описанию — общие для подробной формы и для «⚙ тонко» в полосе постановки.
  * `skip` убирает поля, которые экран показывает сам (например, загрузку файлов).
  */
-export function ParamFieldList({ pipeline, draft, setDraft, skip }: {
+export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
   pipeline: Pipeline; draft: Draft; setDraft: Dispatch<SetStateAction<Draft>>; skip?: (p: PipelineParam) => boolean
+  /** Перейти на другой пайплайн вместе с черновиком (LoRA другого семейства); без него кнопки «Открыть в …» нет. */
+  onSwitch?: (pipelineId: string, draft: Draft) => void
 }) {
   const set = (name: string, v: string | number) => setDraft((d) => editValue(pipeline, d, name, v))
   const fromStyle = presetKeys(pipeline, draft)
@@ -59,7 +61,7 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip }: {
         </FieldFrame>
       ))}
 
-      <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} />
+      <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />
     </>
   )
 }

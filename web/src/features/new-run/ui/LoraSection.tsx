@@ -1,18 +1,20 @@
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import type { LoraFile, Pipeline } from '@contract'
 import { ruNumber } from '@/shared/lib/labels'
-import { appendTrigger, addLora, clampStrength, loraBase, loraLabel, MAX_LORAS, removeLora, setStrength, STRENGTH_MAX, STRENGTH_MIN } from '../model/loras'
+import { usePipelines } from '@/entities/pipeline/model/store'
+import { appendTrigger, addLora, carryDraft, clampStrength, loraBase, loraLabel, MAX_LORAS, removeLora, setStrength, STRENGTH_MAX, STRENGTH_MIN } from '../model/loras'
 import { editValue, type Draft } from '../model/request'
-import { useLoras } from '../model/useLoras'
+import { ALL, useLoras } from '../model/useLoras'
 import { LoraPicker } from './LoraPicker'
 
 /**
  * Блок «LoRA» для пайплайнов, которые их принимают (`pipeline.lora`): выбранные — строками с силой и словами-триггерами
  * (нажал — слово дописалось в подсказку), «+ LoRA» открывает выбор.
  */
-export function LoraSection({ pipeline, draft, setDraft }: { pipeline: Pipeline; draft: Draft; setDraft: Dispatch<SetStateAction<Draft>> }) {
+export function LoraSection({ pipeline, draft, setDraft, onSwitch }: { pipeline: Pipeline; draft: Draft; setDraft: Dispatch<SetStateAction<Draft>>; onSwitch?: (pipelineId: string, draft: Draft) => void }) {
   const family = pipeline.lora?.family
-  const { list } = useLoras(family)
+  const { list } = useLoras(family ? ALL : undefined) // выбранные могли сменить семейство — ищем среди всех
+  const pipelines = usePipelines((s) => s.pipelines)
   const [open, setOpen] = useState(false)
   if (!pipeline.lora) return null
   const byName = new Map((list ?? []).map((l) => [l.name, l]))
@@ -63,7 +65,14 @@ export function LoraSection({ pipeline, draft, setDraft }: { pipeline: Pipeline;
           })}
         </ul>
       )}
-      {open && <LoraPicker family={family!} chosen={draft.loras.map((l) => l.name)} onPick={(f) => set((x) => addLora(x, f.name))} onClose={() => setOpen(false)} />}
+      {open && (
+        <LoraPicker
+          pipeline={pipeline} pipelines={pipelines} chosen={draft.loras.map((l) => l.name)}
+          onPick={(f) => set((x) => addLora(x, f.name))}
+          onSwitch={onSwitch && ((to, f) => onSwitch(to.id, carryDraft(pipeline, to, draft, f.name, (n) => byName.get(n)?.family)))}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </section>
   )
 }

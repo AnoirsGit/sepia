@@ -10,6 +10,7 @@ import productScene from '@pipelines/product-scene/pipeline.json'
 import brandBanner from '@pipelines/brand-banner/pipeline.json'
 import upscaleVideo from '@pipelines/upscale-video/pipeline.json'
 import styleEdit from '@pipelines/style-edit/pipeline.json'
+import krea2 from '@pipelines/krea2-i2i/pipeline.json'
 import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
 import { useUploadProgress } from './uploadProgress'
@@ -42,7 +43,7 @@ export interface MockApi extends Api {
 }
 
 // Апскейл идёт первым: он главный сценарий (docs/ui.md), остальные — как лежат в pipelines/.
-const pipelines = [upscale, upscaleVideo, styleEdit, productScene, brandBanner] as unknown as Pipeline[]
+const pipelines = [upscale, upscaleVideo, styleEdit, krea2, productScene, brandBanner] as unknown as Pipeline[]
 
 // Что показывает страница «Пайплайны» в отметке проверки: одна на месте, одна не проверена, у одной нет модели.
 const CHECKS: Record<string, Pipeline['check']> = {
@@ -147,11 +148,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   // Что уже лежит в корне результатов: «пара готовых» файлов и результаты всех прогонов. Нужно правилу «занятое не затираем».
   // LoRA у «ComfyUI»: по нескольку на семейство, с триггерами; загрузка и скачивание по ссылке имитируются.
   const loras: LoraFile[] = [
-    { name: 'qwen/anything2real_2601_A_final_patched.safetensors', family: 'qwen', bytes: 295_000_000, triggers: [], title: 'Anything2Real' },
-    { name: 'qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors', family: 'qwen', bytes: 590_000_000, triggers: ['anime style'], title: 'Anime 2511' },
-    { name: 'qwen/watercolor-soft.safetensors', family: 'qwen', bytes: 172_000_000, triggers: ['watercolor', 'soft edges'], title: null },
-    { name: 'krea2/film-grain.safetensors', family: 'krea2', bytes: 98_000_000, triggers: ['film grain'], title: 'Film grain' },
-    { name: 'krea2/portrait-light.safetensors', family: 'krea2', bytes: 140_000_000, triggers: ['studio light', 'rim light'], title: 'Portrait light' },
+    { name: 'qwen/anything2real_2601_A_final_patched.safetensors', family: 'qwen', bytes: 295_000_000, triggers: [], title: 'Anything2Real', familySource: 'file' },
+    { name: 'qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors', family: 'qwen', bytes: 590_000_000, triggers: ['anime style'], title: 'Anime 2511', familySource: 'folder' },
+    { name: 'qwen/watercolor-soft.safetensors', family: 'qwen', bytes: 172_000_000, triggers: ['watercolor', 'soft edges'], title: null, familySource: 'folder' },
+    { name: 'krea2/film-grain.safetensors', family: 'krea2', bytes: 98_000_000, triggers: ['film grain'], title: 'Film grain', familySource: 'folder' },
+    { name: 'krea2/portrait-light.safetensors', family: 'krea2', bytes: 140_000_000, triggers: ['studio light', 'rim light'], title: 'Portrait light', familySource: 'folder' },
   ]
   const hidden = new Set<string>() // убранные из ленты прогоны: файлы остаются, из списков пропадают
   const takenPaths = new Set<string>(['cat__4x-UltraSharp.png', 'cat__upscale.png', 'клиент/баннеры/cat__4x-UltraSharp.png'])
@@ -603,13 +604,27 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
     async listLoras(family) { return loras.filter((l) => !family || l.family === family).map((l) => ({ ...l })) },
 
+    async loraFamilies() {
+      const labels: Record<string, string> = { qwen: 'Qwen', krea2: 'Krea 2' }
+      return [...new Set(pipelines.map((p) => p.lora?.family).filter((f): f is string => !!f))].sort().map((id) => ({ id, label: labels[id] ?? id }))
+    },
+
+    async setLoraFamily(name, family) {
+      const f = loras.find((l) => l.name === name)
+      if (!f) throw new ApiFail({ error: 'not_found', message: `Нет LoRA «${name}».` })
+      if (family !== null && !pipelines.some((p) => p.lora?.family === family)) throw new ApiFail({ error: 'bad_params', message: `Семейство «${family}» не объявлено ни одним пайплайном.` })
+      const folder = name.includes('/') ? name.split('/')[0]! : ''
+      if (family === null) { f.family = folder; f.familySource = 'folder' } else { f.family = family; f.familySource = 'manual' }
+      return { ...f }
+    },
+
     async uploadLora(file, name, family): Promise<LoraFile> {
       if (!/\.safetensors$/i.test(name)) throw new ApiFail({ error: 'bad_params', message: 'Принимаются только файлы .safetensors: файлы .ckpt и .pt при загрузке могут выполнить чужой код.' })
       if (loras.some((l) => l.name === `${family}/${name}`)) throw new ApiFail({ error: 'bad_params', message: 'Такая LoRA уже есть.' })
       // «Загрузка»: ход идёт за полторы секунды, чтобы полоса была видна.
       for (let i = 1; i <= 10; i++) { useUploadProgress.getState().set(i * 10); await new Promise((r) => setTimeout(r, 150)) }
       useUploadProgress.getState().set(null)
-      const f: LoraFile = { name: `${family}/${name}`, family, bytes: file.size, triggers: [], title: null }
+      const f: LoraFile = { name: `${family}/${name}`, family, bytes: file.size, triggers: [], title: null, familySource: 'manual' }
       loras.push(f)
       return { ...f }
     },
@@ -619,7 +634,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const base = decodeURIComponent(url.split('?')[0]!.split('/').filter(Boolean).pop() ?? 'lora').replace(/\.safetensors$/i, '')
       const name = `${family}/${base}.safetensors`
       // Файл появится в списке через несколько секунд — как при настоящем скачивании.
-      setTimeout(() => { if (!loras.some((l) => l.name === name)) loras.push({ name, family, bytes: 210_000_000, triggers: [], title: null }) }, 7000)
+      setTimeout(() => { if (!loras.some((l) => l.name === name)) loras.push({ name, family, bytes: 210_000_000, triggers: [], title: null, familySource: 'manual' }) }, 7000)
       return { accepted: true as const, name }
     },
 

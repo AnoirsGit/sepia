@@ -189,10 +189,17 @@ export interface LoraUse {
 /** LoRA, которая лежит у ComfyUI. */
 export interface LoraFile {
   name: string // путь от models/loras
-  family: string // первая папка пути; файлы в корне — ''
+  family: string // ручной выбор, иначе из заголовка файла, иначе первая папка пути (в корне — '')
+  familySource: 'manual' | 'file' | 'folder' // откуда семейство: выбрано вручную / записано в файле / по папке
   bytes: number
   triggers: string[] // слова-триггеры из описания файла, если они там есть
   title: string | null // человеческое название из описания, если есть
+}
+
+/** Семейство моделей, которое объявил хотя бы один пайплайн (`lora.family`): выбор для LoRA. */
+export interface FamilyInfo {
+  id: string // qwen, krea2
+  label: string // «Qwen», «Krea 2»
 }
 
 /** Куда и под каким именем класть результаты. Всё необязательно: без этого файлы лягут в корень результатов. */
@@ -270,8 +277,12 @@ export interface Api {
   resultsFor(item: string): Promise<Array<{ run: Run; step: Step }>>
   /** Лента главного экрана: последние прогоны вместе с шагами (свежие сверху), идущие и в очереди — тоже. */
   recentRuns(limit?: number): Promise<RunDetail[]>
-  /** LoRA у ComfyUI; `family` — только из этой папки. */
+  /** LoRA у ComfyUI; `family` — только это семейство (с учётом ручного выбора); без него — все. */
   listLoras(family?: string): Promise<LoraFile[]>
+  /** Семейства из загруженных пайплайнов, с подписями. */
+  loraFamilies(): Promise<FamilyInfo[]>
+  /** Выбрать семейство LoRA вручную; `null` снимает выбор (дальше — запись в файле, потом папка). Отдаёт обновлённую LoRA. */
+  setLoraFamily(name: string, family: string | null): Promise<LoraFile>
   /** Добавить свою LoRA файлом (.safetensors) в папку семейства. */
   uploadLora(file: Blob, name: string, family: string): Promise<LoraFile>
   /** Скачать LoRA по ссылке (Hugging Face или Civitai) в папку семейства. Долгое: ответ сразу, файл появится позже. */

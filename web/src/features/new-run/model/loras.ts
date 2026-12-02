@@ -1,4 +1,5 @@
-import type { LoraFile, LoraUse } from '@contract'
+import type { LoraFile, LoraUse, Pipeline } from '@contract'
+import { defaultValues, type Draft } from './request'
 
 export const MAX_LORAS = 6
 export const STRENGTH_MIN = -2
@@ -40,3 +41,32 @@ export function checkLoraFile(name: string): string | null {
 export const looksLikeLoraLink = (u: string): boolean => /^https:\/\/(huggingface\.co|civitai\.com)\//i.test(u.trim())
 
 export const sizeText = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1).replace('.', ',')} ГБ` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} МБ` : `${Math.max(1, Math.round(bytes / 1e3))} КБ`)
+
+/** Подпись семейства: из списка пайплайнов, иначе сам id. */
+export const familyName = (families: Array<{ id: string; label: string }>, id: string): string => families.find((f) => f.id === id)?.label ?? (id || 'без семейства')
+
+/** Подпись источника семейства — для маленького текста и подсказки. */
+export const sourceText = (s: LoraFile['familySource']): string => (s === 'manual' ? 'выбрано вручную' : s === 'file' ? 'записано в файле' : 'по папке')
+
+/** Пайплайны, на которых эта LoRA запустится: те, чьё `lora.family` совпадает с её семейством. */
+export const pipelinesForFamily = (pipelines: Pipeline[], family: string): Pipeline[] => pipelines.filter((p) => p.lora?.family === family)
+
+/**
+ * Черновик для другого пайплайна («Открыть в Krea 2»): общие поля (то же имя и тип, для списка — значение в вариантах)
+ * и загруженные файлы остаются, в том числе подсказка; стиль и сравнение не переносятся — у другого пайплайна свои.
+ * LoRA: выбранная и те из прежних, что подходят и новому семейству (`familyOf` — их семейство по списку).
+ */
+export function carryDraft(from: Pipeline, to: Pipeline, d: Draft, lora: string, familyOf: (name: string) => string | undefined): Draft {
+  const values: Draft['values'] = {}
+  const uploads: Draft['uploads'] = {}
+  for (const prm of to.params) {
+    const old = from.params.find((x) => x.name === prm.name && x.type === prm.type)
+    if (!old) continue
+    const v = d.values[prm.name]
+    if (v !== undefined && !(prm.type === 'select' && !prm.options?.includes(String(v)))) values[prm.name] = v
+    if (d.uploads[prm.name]) uploads[prm.name] = d.uploads[prm.name]!
+  }
+  let loras: LoraUse[] = d.loras.filter((l) => l.name !== lora && familyOf(l.name) === to.lora?.family)
+  loras = addLora(loras, lora)
+  return { ...d, values: { ...defaultValues(to), ...values }, uploads, vary: null, preset: null, loras }
+}
