@@ -1,4 +1,4 @@
-import type { NewRun, Pipeline, PipelineParam, SaveOptions, Upload } from '@contract'
+import type { LoraUse, NewRun, Pipeline, PipelineParam, SaveOptions, Upload } from '@contract'
 import { countWord } from '@/shared/lib/format'
 import { eachWord, varyWord } from '@/shared/lib/units'
 
@@ -14,6 +14,8 @@ export interface Draft {
   vary: { param: string; values: string[] } | null
   /** Выбранный стиль (пресет пайплайна) или null — «свой»: поля заполнены руками. */
   preset: string | null
+  /** Свои LoRA по порядку (для пайплайнов с `lora`); в запрос идут, если не пусто. */
+  loras: LoraUse[]
   /** «Куда сохранить»: пустая папка — корень, пустой шаблон — по умолчанию (в запрос не попадают). */
   save: { dir: string; pattern: string }
 }
@@ -70,7 +72,7 @@ export function buildRequest(p: Pipeline, d: Draft): NewRun {
       params[prm.name] = d.values[prm.name]!
     }
   }
-  return { pipelineId: p.id, params, ...(items ? { items } : {}), ...(d.vary ? { vary: { param: d.vary.param, values: d.vary.values } } : {}), ...saveOf(d) }
+  return { pipelineId: p.id, params, ...(items ? { items } : {}), ...(d.vary ? { vary: { param: d.vary.param, values: d.vary.values } } : {}), ...saveOf(d), ...(p.lora && d.loras.length ? { loras: d.loras } : {}) }
 }
 
 export function clampInt(prm: PipelineParam, raw: number): number {

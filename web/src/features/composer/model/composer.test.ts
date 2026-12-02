@@ -48,3 +48,11 @@ describe('полоса постановки', () => {
     expect(pickedStyles(withVary.draft)).toEqual(['anime', 'oil'])
   })
 })
+
+describe('свой текст вместо стиля', () => {
+  it('поправил подсказку — запускать можно без выбранного стиля', () => {
+    const d = withUploads(S, emptyDraft(S), [up('a.png')])
+    expect(needsStyle(S, d)).toBe(true)
+    expect(needsStyle(S, { ...d, values: { ...d.values, prompt: 'Make it blue' } })).toBe(false)
+  })
+})

@@ -3,7 +3,7 @@
 // воркер «умирает», ответ «теряется» и сверяется — чтобы экраны видели всё, чему учит курс.
 import { unzipSync } from 'fflate'
 import type {
-  Api, GpuStatus, Media, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
+  Api, GpuStatus, LoraFile, LoraUse, Media, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
 } from '@contract'
 import upscale from '@pipelines/upscale/pipeline.json'
 import productScene from '@pipelines/product-scene/pipeline.json'
@@ -12,6 +12,7 @@ import upscaleVideo from '@pipelines/upscale-video/pipeline.json'
 import styleEdit from '@pipelines/style-edit/pipeline.json'
 import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
+import { useUploadProgress } from './uploadProgress'
 import { NamingError, planNames } from '../lib/naming'
 
 /** Бюджет прогона по умолчанию, кредитов (1 кредит = 1 с карты): 5 минут, как в примере docs/ui.md. */
@@ -72,7 +73,8 @@ function fnv(s: string): string {
 export function paramsHash(req: NewRun): string {
   const p = Object.keys(req.params).sort().map((k) => `${k}=${String(req.params[k])}`).join('&')
   const v = req.vary ? `${req.vary.param}:${req.vary.values.join(',')}` : ''
-  return fnv(`${req.pipelineId}|${p}|${(req.items ?? []).join(',')}|${v}`)
+  const l = (req.loras ?? []).map((x) => `${x.name}@${x.strength}`).join(',')
+  return fnv(`${req.pipelineId}|${p}|${(req.items ?? []).join(',')}|${v}|${l}`)
 }
 
 /** Картинка-заглушка вместо настоящего результата: градиент от «зерна» + подпись. */
@@ -143,6 +145,14 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   // Загруженные файлы по имени: на сервере их отдаёт /files/uploads/:name, здесь — адреса из браузера и демо-папки.
   const uploads = new Map<string, Upload>()
   // Что уже лежит в корне результатов: «пара готовых» файлов и результаты всех прогонов. Нужно правилу «занятое не затираем».
+  // LoRA у «ComfyUI»: по нескольку на семейство, с триггерами; загрузка и скачивание по ссылке имитируются.
+  const loras: LoraFile[] = [
+    { name: 'qwen/anything2real_2601_A_final_patched.safetensors', family: 'qwen', bytes: 295_000_000, triggers: [], title: 'Anything2Real' },
+    { name: 'qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors', family: 'qwen', bytes: 590_000_000, triggers: ['anime style'], title: 'Anime 2511' },
+    { name: 'qwen/watercolor-soft.safetensors', family: 'qwen', bytes: 172_000_000, triggers: ['watercolor', 'soft edges'], title: null },
+    { name: 'krea2/film-grain.safetensors', family: 'krea2', bytes: 98_000_000, triggers: ['film grain'], title: 'Film grain' },
+    { name: 'krea2/portrait-light.safetensors', family: 'krea2', bytes: 140_000_000, triggers: ['studio light', 'rim light'], title: 'Portrait light' },
+  ]
   const hidden = new Set<string>() // убранные из ленты прогоны: файлы остаются, из списков пропадают
   const takenPaths = new Set<string>(['cat__4x-UltraSharp.png', 'cat__upscale.png', 'клиент/баннеры/cat__4x-UltraSharp.png'])
   const ROOT = '~/Pictures/sepia'
@@ -187,6 +197,20 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     }))
   }
 
+  /** Проверка LoRA запроса — те же правила, что на сервере: своё семейство, известный файл, сила −2…2, не больше 6. */
+  function checkLoras(req: NewRun, p: Pipeline): LoraUse[] {
+    const list = req.loras ?? []
+    if (!list.length) return []
+    if (!p.lora) throw new ApiFail({ error: 'bad_params', message: `Пайплайн «${p.title}» не принимает свои LoRA.` })
+    if (list.length > 6) throw new ApiFail({ error: 'bad_params', message: 'Больше 6 LoRA за раз нельзя.' })
+    for (const l of list) {
+      const f = loras.find((x) => x.name === l.name)
+      if (!f || f.family !== p.lora.family) throw new ApiFail({ error: 'bad_params', message: `LoRA «${l.name}» нет среди файлов семейства «${p.lora.family}».` })
+      if (!(l.strength >= -2 && l.strength <= 2)) throw new ApiFail({ error: 'bad_params', message: 'Сила LoRA должна быть от −2 до 2.' })
+    }
+    return list
+  }
+
   function varyOf(req: NewRun, p: Pipeline): Vary | null {
     if (!req.vary) return null
     if (req.vary.param === 'preset') {
@@ -219,6 +243,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     if (req.params.preset !== undefined && !p.presets?.some((x) => x.id === req.params.preset)) {
       throw new ApiFail({ error: 'bad_params', message: `Нет стиля «${req.params.preset}» у пайплайна «${p.title}».` })
     }
+    checkLoras(req, p)
     const steps = items.length * (varyOf(req, p)?.values.length ?? 1)
     const seconds = steps * p.estSeconds
     return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash: paramsHash({ ...req, items }) }
@@ -236,7 +261,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const id = `run_${hex(8)}`
     const p = pipelineOf(pipelineId)
     const run: Run = {
-      id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, i])), steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
+      id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, i])), loras: [], steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
       attempt: 0, cancelRequested: false, error: null, position: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
@@ -575,6 +600,28 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         .map((r) => copy({ run: view(r), steps: r.steps, events: [] }))
     },
 
+    async listLoras(family) { return loras.filter((l) => !family || l.family === family).map((l) => ({ ...l })) },
+
+    async uploadLora(file, name, family): Promise<LoraFile> {
+      if (!/\.safetensors$/i.test(name)) throw new ApiFail({ error: 'bad_params', message: 'Принимаются только файлы .safetensors: файлы .ckpt и .pt при загрузке могут выполнить чужой код.' })
+      if (loras.some((l) => l.name === `${family}/${name}`)) throw new ApiFail({ error: 'bad_params', message: 'Такая LoRA уже есть.' })
+      // «Загрузка»: ход идёт за полторы секунды, чтобы полоса была видна.
+      for (let i = 1; i <= 10; i++) { useUploadProgress.getState().set(i * 10); await new Promise((r) => setTimeout(r, 150)) }
+      useUploadProgress.getState().set(null)
+      const f: LoraFile = { name: `${family}/${name}`, family, bytes: file.size, triggers: [], title: null }
+      loras.push(f)
+      return { ...f }
+    },
+
+    async fetchLora(url, family) {
+      if (!/^https:\/\/(huggingface\.co|civitai\.com)\//i.test(url)) throw new ApiFail({ error: 'bad_params', message: 'Ссылка должна вести на Hugging Face или Civitai.' })
+      const base = decodeURIComponent(url.split('?')[0]!.split('/').filter(Boolean).pop() ?? 'lora').replace(/\.safetensors$/i, '')
+      const name = `${family}/${base}.safetensors`
+      // Файл появится в списке через несколько секунд — как при настоящем скачивании.
+      setTimeout(() => { if (!loras.some((l) => l.name === name)) loras.push({ name, family, bytes: 210_000_000, triggers: [], title: null }) }, 7000)
+      return { accepted: true as const, name }
+    },
+
     async starStep(runId, seq, starred) {
       const st = get(runId).steps.find((s) => s.seq === seq)
       if (!st) throw new ApiFail({ error: 'not_found', message: 'Такого шага нет.' })
@@ -601,6 +648,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const over = q.credits > budget
       let rec: Rec
       try { rec = makeRec(req.pipelineId, req.params, items, now(), over ? 'waiting_approval' : 'queued', varyOf(req, p), req.save ?? null) } catch (e) { throw toApiFail(e) }
+      rec.run.loras = req.loras ?? []
       rec.run.budgetCredits = budget
       emit(rec, 'run.queued')
       if (over) emit(rec, 'run.waiting_approval', { credits: q.credits, budget })

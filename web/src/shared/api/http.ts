@@ -1,5 +1,6 @@
-import type { Api, ApiError, NewRun, RunEvent, Upload } from '@contract'
+import type { Api, ApiError, LoraFile, NewRun, RunEvent, Upload } from '@contract'
 import { ApiFail } from './errors'
+import { useUploadProgress } from './uploadProgress'
 
 const BASE = '/api'
 
@@ -61,6 +62,23 @@ export function createHttpApi(): Api {
     resultsFor: (item) => call(`/results?item=${encodeURIComponent(item)}`),
     createRun: (req) => call('/runs', json(req)),
     listRuns: () => call('/runs'),
+    listLoras: (family) => call(`/loras${family ? `?family=${encodeURIComponent(family)}` : ''}`),
+    // Загрузка идёт через XMLHttpRequest: у fetch нет хода отправки, а для файла в сотни мегабайт полоса нужна.
+    uploadLora: (file, name, family) => new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest()
+      x.open('POST', `${BASE}/loras/upload?family=${encodeURIComponent(family)}&name=${encodeURIComponent(name)}`)
+      x.upload.onprogress = (e) => { if (e.lengthComputable) useUploadProgress.getState().set(Math.round((e.loaded / e.total) * 100)) }
+      x.onerror = () => { useUploadProgress.getState().set(null); reject(new ApiFail({ error: 'network', message: 'Сервис sepia не отвечает. Проверь, что он запущен.' })) }
+      x.onload = () => {
+        useUploadProgress.getState().set(null)
+        let body: unknown = null
+        try { body = JSON.parse(x.responseText) } catch { /* не JSON */ }
+        if (x.status >= 200 && x.status < 300) resolve(body as LoraFile)
+        else { const b = (body ?? {}) as Partial<ApiError>; reject(new ApiFail({ error: b.error ?? `http_${x.status}`, message: b.message ?? `Сервер ответил ${x.status}.`, stage: b.stage })) }
+      }
+      x.send(file)
+    }),
+    fetchLora: (url, family) => call('/loras/fetch', json({ url, family })),
     starStep: async (runId, seq, starred) => { await call(`/runs/${encodeURIComponent(runId)}/steps/${seq}/star`, json({ starred })) },
     hideRun: async (runId) => { await call(`/runs/${encodeURIComponent(runId)}/hide`, { method: 'POST' }) },
     zipUrl: (runId, starred) => `${BASE}/runs/${encodeURIComponent(runId)}/zip${starred ? '?starred=1' : ''}`,

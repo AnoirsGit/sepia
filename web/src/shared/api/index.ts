@@ -5,6 +5,7 @@ import { createHttpApi } from './http'
 
 export { apiMode, isDemo, stageInfo, stages, screenStages } from './stages'
 export { ApiFail, errorText } from './errors'
+export { useUploadProgress } from './uploadProgress'
 // Бюджет по умолчанию, 300 кредитов (5 мин карты). Настоящее значение придёт с сервера настройкой на шаге 5.
 export { DEFAULT_BUDGET } from './mock'
 
@@ -39,6 +40,9 @@ export const api: Api = {
   createRun: (r) => pick('createRun').createRun(r),
   listRuns: () => pick('listRuns').listRuns(),
   recentRuns: (n) => pick('recentRuns').recentRuns(n),
+  listLoras: (f) => pick('listLoras').listLoras(f),
+  uploadLora: (b, n, f) => pick('uploadLora').uploadLora(b, n, f),
+  fetchLora: (u, f) => pick('fetchLora').fetchLora(u, f),
   starStep: (r, s, v) => pick('starStep').starStep(r, s, v),
   hideRun: (r) => pick('hideRun').hideRun(r),
   zipUrl: (r, s) => pick('zipUrl').zipUrl(r, s),

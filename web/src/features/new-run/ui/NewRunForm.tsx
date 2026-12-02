@@ -14,7 +14,7 @@ import { SaveBlock } from './SaveBlock'
 /** Форма строится из `params` описания пайплайна: новый пайплайн не требует нового кода. */
 export function NewRunForm({ pipeline }: { pipeline: Pipeline }) {
   const nav = useNavigate()
-  const [draft, setDraft] = useState<Draft>(() => ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null, preset: null, save: loadSave(pipeline.id) }))
+  const [draft, setDraft] = useState<Draft>(() => ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], save: loadSave(pipeline.id) }))
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

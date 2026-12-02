@@ -25,6 +25,9 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   resultsFor: { live: true, stage: '1б' },
   // Лента: один ответ со всеми шагами (GET /runs/recent).
   recentRuns: { live: true, stage: '1б' },
+  listLoras: { live: true, stage: '1б' },
+  uploadLora: { live: true, stage: '1б' },
+  fetchLora: { live: true, stage: '1б' },
   starStep: { live: true, stage: '1б' },
   hideRun: { live: true, stage: '1б' },
   zipUrl: { live: true, stage: '1б' },

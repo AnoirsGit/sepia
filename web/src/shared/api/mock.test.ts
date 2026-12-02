@@ -279,3 +279,25 @@ describe('отметки и убрать из ленты', () => {
     expect(api.zipUrl('r1', true)).toContain('starred=1')
   })
 })
+
+describe('LoRA в подделке', () => {
+  it('список по семейству; загрузка только .safetensors; ссылка — файл появляется позже; запрос проверяет LoRA', async () => {
+    const api = createMockApi({ chaos: quiet })
+    const q = await api.listLoras('qwen')
+    expect(q.length).toBeGreaterThan(1)
+    expect(q.every((l) => l.family === 'qwen')).toBe(true)
+    await expect(api.uploadLora(new Blob(['x']), 'bad.ckpt', 'qwen')).rejects.toMatchObject({ error: 'bad_params', message: expect.stringContaining('safetensors') })
+    const up = await api.uploadLora(new Blob(['xxxx']), 'mine.safetensors', 'qwen')
+    expect(up).toMatchObject({ name: 'qwen/mine.safetensors', bytes: 4 })
+    await expect(api.fetchLora('https://evil.example/a.safetensors', 'qwen')).rejects.toMatchObject({ error: 'bad_params' })
+    const f = await api.fetchLora('https://huggingface.co/x/y/resolve/main/cool.safetensors?download=1', 'qwen')
+    expect(f).toEqual({ accepted: true, name: 'qwen/cool.safetensors' })
+    const ok = { pipelineId: 'style-edit', params: {}, items: ['a.png'], loras: [{ name: 'qwen/mine.safetensors', strength: 0.8 }] }
+    const run = await api.createRun(ok)
+    expect(run.loras).toEqual(ok.loras)
+    await expect(api.quote({ ...ok, loras: [{ name: 'qwen/mine.safetensors', strength: 3 }] })).rejects.toMatchObject({ error: 'bad_params' })
+    await expect(api.quote({ ...ok, loras: [{ name: 'krea2/film-grain.safetensors', strength: 1 }] })).rejects.toMatchObject({ error: 'bad_params' })
+    await expect(api.quote({ ...ok, pipelineId: 'upscale', loras: ok.loras })).rejects.toMatchObject({ error: 'bad_params' })
+    expect((await api.quote(ok)).paramsHash).not.toBe((await api.quote({ ...ok, loras: [] })).paramsHash)
+  }, 10000)
+})
