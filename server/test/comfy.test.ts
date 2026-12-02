@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { checkPipeline, gpuStatus } from '../src/comfy.ts'
 import { loadPipelines } from '../src/pipelines.ts'
 import { run } from '../src/cli/check-pipelines.ts'
-import { fakeComfy, repoPipelines, testApp } from './helpers.ts'
+import { fakeComfy, repoPipelineCount, repoPipelines, testApp } from './helpers.ts'
 
 // Каталог нод так, как его отдаёт ComfyUI: вход → [список вариантов].
 const loader = (input: string, options: string[]) => ({ input: { required: { [input]: [options] } } })
@@ -59,5 +59,5 @@ test('check:pipelines печатает итог по каждому пайпла
 
   const down: string[] = []
   assert.equal(await run('http://127.0.0.1:9', repoPipelines, (s) => down.push(s)), 1)
-  assert.equal(down.filter((l) => l.includes("ComfyUI не отвечает")).length, 6)
+  assert.equal(down.filter((l) => l.includes("ComfyUI не отвечает")).length, repoPipelineCount)
 })

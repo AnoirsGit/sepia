@@ -2,6 +2,7 @@
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
 import { mkdtemp } from 'node:fs/promises'
+import { existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildApp } from '../src/app.ts'
@@ -9,6 +10,8 @@ import { loadConfig } from '../src/config.ts'
 import { loadPipelines } from '../src/pipelines.ts'
 
 export const repoPipelines = new URL('../../pipelines', import.meta.url).pathname
+/** Сколько пайплайнов в репозитории — по папкам с pipeline.json, чтобы новый пайплайн не ломал тесты. */
+export const repoPipelineCount = readdirSync(repoPipelines, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(repoPipelines, d.name, 'pipeline.json'))).length
 
 /** Подставной ComfyUI: отдаёт заранее заданные ответы на три GET и запоминает все запросы. */
 export async function fakeComfy(objectInfo: Record<string, unknown> = {}) {

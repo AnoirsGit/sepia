@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { canonical } from '../src/quote.ts'
-import { testApp } from './helpers.ts'
+import { repoPipelineCount, testApp } from './helpers.ts'
 
 const quote = async (app: Awaited<ReturnType<typeof testApp>>['app'], body: unknown) =>
   app.inject({ method: 'POST', url: '/quote', payload: body as object })
@@ -50,8 +50,8 @@ test('/quote: bad_params и not_found', async () => {
 
 test('/pipelines и /pipelines/:id', async () => {
   const { app } = await testApp()
-  assert.equal((await app.inject({ url: '/pipelines' })).json().length, 6)
-  assert.equal((await app.inject({ url: '/api/pipelines' })).json().length, 6)
+  assert.equal((await app.inject({ url: '/pipelines' })).json().length, repoPipelineCount)
+  assert.equal((await app.inject({ url: '/api/pipelines' })).json().length, repoPipelineCount)
   assert.equal((await app.inject({ url: '/pipelines/upscale' })).json().id, 'upscale')
   const miss = await app.inject({ url: '/pipelines/нет' })
   assert.equal(miss.statusCode, 404)
