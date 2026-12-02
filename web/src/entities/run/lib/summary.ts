@@ -1,6 +1,6 @@
 import type { Pipeline, Run, RunDetail } from '@contract'
 import { eachWord, varyWord } from '@/shared/lib/units'
-import { itemLabel, modelName, variantLabel } from '@/shared/lib/labels'
+import { itemLabel, modelName, ruNumber, variantLabel } from '@/shared/lib/labels'
 
 /** «Апскейл · 20 файлов» / «Товар в сцене · 3 сида» / «Апскейл · 2 файла × 4 модели». Что считаем — зависит от параметра `each`. */
 /** Что именно задано в прогоне без сравнения: стиль, модель или «своя подсказка» — чтобы блоки одного пайплайна не сливались. */
@@ -14,7 +14,14 @@ function singleChoice(run: Run, pipeline: Pipeline | undefined): string {
 }
 
 /** Заголовок прогона по частям: что делали, над чем и каким способом. Нужен ленте и странице прогона. */
-export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: string; who: string; extra: string } {
+/** «+ LoRA: anime 0,8, film-grain 1» — какие свои LoRA использованы (у запуска без них пусто). */
+export function lorasText(run: Pick<Run, 'loras'>): string {
+  const l = run.loras ?? []
+  if (!l.length) return ''
+  return `+ LoRA: ${l.map((x) => `${(x.name.split('/').pop() ?? x.name).replace(/\.safetensors$/i, '')} ${ruNumber(x.strength)}`).join(', ')}`
+}
+
+export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: string; who: string; extra: string; loras: string } {
   const what = pipeline?.title ?? run.pipelineId
   const eachParam = pipeline?.each ? pipeline.params.find((x) => x.name === pipeline.each!.param) : undefined
   const n = run.items.length || run.steps
@@ -26,13 +33,13 @@ export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: st
     const label = p === 'preset' || p === 'model' ? '' : `${pipeline?.params.find((x) => x.name === p)?.label ?? p} `
     extra = `${label}× ${varyWord(p, run.vary.values.length)}`.trim()
   } else extra = singleChoice(run, pipeline)
-  return { what, who, extra }
+  return { what, who, extra, loras: lorasText(run) }
 }
 
 /** «Апскейл · cafe.png × 4 модели» одной строкой. */
 export function runTitle(run: Run, pipeline: Pipeline | undefined): string {
   const h = runHeading(run, pipeline)
-  return [h.what, h.extra.startsWith('×') ? [h.who, h.extra].filter(Boolean).join(' ') : [h.who, h.extra].filter(Boolean).join(' · ')].filter(Boolean).join(' · ')
+  return [h.what, h.extra.startsWith('×') ? [h.who, h.extra].filter(Boolean).join(' ') : [h.who, h.extra].filter(Boolean).join(' · '), h.loras].filter(Boolean).join(' · ')
 }
 
 export function stepsDone(d: RunDetail | undefined): number {

@@ -19,19 +19,19 @@ export function accepts(p: Pipeline, kind: 'image' | 'video', count: number): bo
 }
 
 export function emptyDraft(p: Pipeline): Draft {
-  return { values: defaultValues(p), uploads: {}, seedCount: 1, vary: null, preset: null, save: loadSave(p.id) }
+  return { values: defaultValues(p), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], save: loadSave(p.id) }
 }
 
 // ── Последние выбор по пайплайну: значения полей и стили. Папка и шаблон запоминает блок «Куда сохранить». ─────────
 const lastKey = (id: string) => `sepia.last.${id}`
-interface Last { values: Draft['values']; styles: string[] }
+interface Last { values: Draft['values']; styles: string[]; loras?: Draft['loras'] }
 
 export function loadLast(p: Pipeline): Draft {
   let d = emptyDraft(p)
   try {
     const v = JSON.parse(localStorage.getItem(lastKey(p.id)) ?? 'null') as Last | null
     if (v && typeof v === 'object') {
-      d = { ...d, values: { ...d.values, ...(v.values ?? {}) } }
+      d = { ...d, values: { ...d.values, ...(v.values ?? {}) }, loras: Array.isArray(v.loras) ? v.loras : [] }
       const ids = (v.styles ?? []).filter((id) => p.presets?.some((x) => x.id === id))
       d = ids.length > 1 ? setPresetVary(d, ids) : ids.length === 1 ? selectPreset(p, d, ids[0]!) : d
     }
@@ -40,7 +40,7 @@ export function loadLast(p: Pipeline): Draft {
 }
 export function rememberLast(p: Pipeline, d: Draft): void {
   const styles = d.vary?.param === 'preset' ? d.vary.values : d.preset ? [d.preset] : []
-  try { localStorage.setItem(lastKey(p.id), JSON.stringify({ values: d.values, styles } satisfies Last)) } catch { /* ничего */ }
+  try { localStorage.setItem(lastKey(p.id), JSON.stringify({ values: d.values, styles, loras: d.loras } satisfies Last)) } catch { /* ничего */ }
 }
 
 /** Файлы в черновик: в параметр «по файлам» — все, в остальные файловые — первый. */
@@ -56,8 +56,15 @@ export function withUploads(p: Pipeline, d: Draft, uploads: Upload[]): Draft {
 /** Выбранные стили черновика — для подсветки чипов. */
 export const pickedStyles = (d: Draft): string[] => (d.vary?.param === 'preset' ? d.vary.values : d.preset ? [d.preset] : [])
 
-/** Нужен ли стиль, а он не выбран: у пайплайна есть пресеты, и без выбора запуск пошёл бы с «серыми» значениями по умолчанию. */
-export const needsStyle = (p: Pipeline, d: Draft): boolean => !!p.presets?.length && pickedStyles(d).length === 0
+/**
+ * Нужен ли стиль, а он не выбран: у пайплайна есть пресеты, и без выбора запуск пошёл бы с «серыми» значениями по
+ * умолчанию. Если подсказку человек уже поправил сам (или дописал слово-триггер LoRA), запуск со «своим» текстом разрешён.
+ */
+export const needsStyle = (p: Pipeline, d: Draft): boolean => {
+  if (!p.presets?.length || pickedStyles(d).length > 0) return false
+  const prm = p.params.find((x) => x.name === 'prompt')
+  return !prm || d.values.prompt === undefined || d.values.prompt === prm.default
+}
 
 export function requestOf(p: Pipeline, d: Draft): NewRun { return buildRequest(p, d) }
 
@@ -72,6 +79,7 @@ export function draftFromRun(p: Pipeline, run: Run, urlOf: (name: string) => str
   if (run.vary?.param === 'preset') d = setPresetVary(d, run.vary.values.map(String))
   else if (run.vary) d = { ...d, vary: { param: run.vary.param, values: run.vary.values.map(String) } }
   else if (typeof run.params.preset === 'string') d = selectPreset(p, d, run.params.preset)
+  if (run.loras?.length) d = { ...d, loras: run.loras }
   if (run.save) d = { ...d, save: { dir: run.save.dir ?? '', pattern: run.save.pattern ?? '' } }
   return { draft: d, uploads }
 }

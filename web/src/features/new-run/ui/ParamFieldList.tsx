@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import type { Pipeline, PipelineParam } from '@contract'
 import { compareParam, editValue, presetKeys, type Draft } from '../model/request'
 import { MediaField } from './MediaField'
+import { LoraSection } from './LoraSection'
 import { CompareSelectField, FieldFrame, IntField, SeedField, SelectField, TextField } from './ParamFields'
 
 /**
@@ -58,6 +59,7 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip }: {
         </FieldFrame>
       ))}
 
+      <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} />
     </>
   )
 }

@@ -73,3 +73,11 @@ describe('законченный прогон и отметки', () => {
     expect(secondsLeft(detail, pipeline)).toBe(14) // два неготовых шага по 7 с
   })
 })
+
+describe('LoRA в заголовке', () => {
+  it('compact: «+ LoRA: имя 0,8»', async () => {
+    const { lorasText } = await import('./summary')
+    expect(lorasText({ loras: [{ name: 'qwen/anime.safetensors', strength: 0.8 }, { name: 'film.safetensors', strength: 1 }] })).toBe('+ LoRA: anime 0,8, film 1')
+    expect(lorasText({ loras: [] })).toBe('')
+  })
+})

@@ -9,7 +9,7 @@ import { formatClock, formatDuration } from '@/shared/lib/format'
 import { RunMenu } from './RunMenu'
 import { RunRows } from './RunRows'
 
-const joinHeading = (h: { who: string; extra: string }) => (h.extra.startsWith('×') ? [h.who, h.extra].filter(Boolean).join(' ') : [h.who, h.extra].filter(Boolean).join(' · '))
+const joinHeading = (h: { who: string; extra: string; loras: string }) => [h.extra.startsWith('×') ? [h.who, h.extra].filter(Boolean).join(' ') : [h.who, h.extra].filter(Boolean).join(' · '), h.loras].filter(Boolean).join(' · ')
 
 /** Блок прогона в ленте: заголовок, при необходимости ход со временем «ещё ~6 мин», и ряды крупных превью. */
 export function RunBlock({ detail, pipeline, onChanged, starredOnly }: { detail: RunDetail; pipeline: Pipeline | undefined; onChanged: () => void; starredOnly?: boolean }) {
