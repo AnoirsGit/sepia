@@ -129,3 +129,39 @@ test('vary по модели: во время шага значение вари
   const wf = buildWorkflow(k, { pipeline: 'krea2-i2i', params: {}, items: [], vary: { param: 'model', values: ['krea2/krea2_pn_fp8.safetensors'] } } as never, { model: 'krea2/krea2_pn_fp8.safetensors' }, 'p')
   assert.equal(Object.values(wf).find((n) => n._meta?.title === 'Model Krea 2')!.inputs.unet_name, 'krea2/krea2_pn_fp8.safetensors')
 })
+
+/** Папка models/ с апскейлерами и моделями SeedVR2 — имена с диска владельца. */
+async function upscaleRoot() {
+  const root = await tmp()
+  const put = async (rel: string) => { await mkdir(join(root, rel, '..'), { recursive: true }); await writeFile(join(root, rel), 'xxx') }
+  for (const f of ['4x-UltraSharp.pth', 'realesr-general-x4v3.pth', 'realesrganX4plus_v1.pt', 'RealESRGAN_x2plus.pth', 'new.safetensors', 'readme.txt', 'x.gguf', 'put_here']) await put(`upscale_models/${f}`)
+  for (const f of ['seedvr2_ema_3b_fp8_e4m3fn.safetensors', 'seedvr2_ema_7b_sharp_fp8_e4m3fn_mixed_block35_fp16.safetensors', 'ema_vae_fp16.safetensors']) await put(`SEEDVR2/${f}`)
+  return root
+}
+
+test('апскейлеры: .pth, .pt и .safetensors из upscale_models, без семейств; SeedVR2 — без VAE', async () => {
+  const root = await upscaleRoot()
+  assert.deepEqual(listModels(root, 'upscale').map((f) => f.name), ['4x-UltraSharp.pth', 'new.safetensors', 'realesr-general-x4v3.pth', 'RealESRGAN_x2plus.pth', 'realesrganX4plus_v1.pt'])
+  assert.ok(listModels(root, 'upscale').every((f) => f.family === null && f.familySource === null && f.bytes === 3), 'имя realesr… семейством не считается')
+  assert.deepEqual(listModels(root, 'seedvr2').map((f) => f.name), ['seedvr2_ema_3b_fp8_e4m3fn.safetensors', 'seedvr2_ema_7b_sharp_fp8_e4m3fn_mixed_block35_fp16.safetensors'])
+  assert.deepEqual(listModels(root, 'diffusion'), [], 'апскейлеры в diffusion не попадают')
+})
+
+test('апскейлеры: маршрут /models, запрос с файлом с диска, чужой файл и выбор семейства отвергаются', async () => {
+  const app = await appWith(await upscaleRoot())
+  assert.equal((await app.inject({ url: '/api/models?kind=upscale' })).json().length, 5)
+  const quote = (params: object, pipelineId = 'upscale', vary?: object) => app.inject({ method: 'POST', url: '/quote', payload: { pipelineId, params, items: ['a.png'], ...(vary ? { vary } : {}) } })
+  assert.equal((await quote({ model: 'realesr-general-x4v3.pth' })).statusCode, 200, 'файл, которого не было в старом списке')
+  assert.equal((await quote({ model: 'realesrganX4plus_v1.pt' })).statusCode, 200)
+  const bad = await quote({ model: 'нет.pth' })
+  assert.equal(bad.statusCode, 400)
+  assert.match(bad.json().message, /нет среди моделей вида «upscale»/)
+  assert.match((await quote({ model: '../x.pth' })).json().message, /нет среди моделей/)
+  assert.equal((await quote({}, 'upscale', { param: 'model', values: ['4x-UltraSharp.pth', 'realesr-general-x4v3.pth'] })).statusCode, 200)
+  assert.equal((await quote({}, 'upscale', { param: 'model', values: ['4x-UltraSharp.pth', 'нет.pth'] })).statusCode, 400)
+  assert.equal((await quote({ model: '4x-UltraSharp.pth' }, 'upscale-video')).statusCode, 200)
+  const fam = await app.inject({ method: 'POST', url: '/models/family', payload: { kind: 'upscale', name: '4x-UltraSharp.pth', family: 'qwen' } })
+  assert.equal(fam.statusCode, 400, 'у апскейлеров семейств нет')
+  assert.equal((await quote({ model: 'seedvr2_ema_3b_fp8_e4m3fn.safetensors' }, 'seedvr2-image')).statusCode, 200)
+  assert.equal((await quote({ model: 'ema_vae_fp16.safetensors' }, 'seedvr2-image')).statusCode, 400, 'VAE не модель для SeedVR2')
+})

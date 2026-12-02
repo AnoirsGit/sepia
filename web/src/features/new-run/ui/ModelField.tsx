@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { PipelineParam } from '@contract'
 import { errorText } from '@/shared/api'
 import { familyName, sourceText } from '../model/loras'
-import { modelChoices, modelFits, modelLabel } from '../model/models'
+import { modelChoices, modelFits, modelLabel, noFamily } from '../model/models'
 import { useFamilies } from '../model/useLoras'
 import { useModelStore, useModels } from '../model/useModels'
 import { CompareSelectField, SelectField } from './ParamFields'
@@ -46,7 +46,7 @@ export function ModelField({ param, value, onChange, vary, onVary }: {
           показать все файлы{hiddenCount > 0 && !showAll ? ` (ещё ${hiddenCount} — другого семейства или формата)` : ''}
         </label>
       )}
-      {chosen && (
+      {chosen && !noFamily(param.kind) && (
         <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-mute">
           <span>{chosen.family ? `${label(chosen.family)} · ${chosen.familySource === 'manual' ? sourceText('manual') : sourceText('folder')}` : 'семейство не указано — подойдёт любому, но лучше выбрать'}</span>
           <label className="ml-auto flex items-center gap-1">

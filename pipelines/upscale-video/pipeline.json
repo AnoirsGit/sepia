@@ -15,20 +15,14 @@
     },
     {
       "name": "model",
-      "type": "select",
+      "type": "model",
+      "kind": "upscale",
       "label": "Модель",
       "node": "Upscale model",
       "input": "model_name",
       "default": "RealESRGAN_x2plus.pth",
-      "options": [
-        "RealESRGAN_x2plus.pth",
-        "4x-UltraSharp.pth",
-        "4x_NMKD-Siax_200k.pth",
-        "4xLSDIR.pth",
-        "RealESRGAN_x4plus.pth"
-      ],
       "compare": true,
-      "hint": "x2 — вдвое и быстро; модели 4x дают в четыре раза больше и считают заметно дольше"
+      "hint": "x2 — вдвое и быстро; модели 4x дают в четыре раза больше и считают заметно дольше; все файлы из папки upscale_models появляются сами"
     }
   ],
   "each": {

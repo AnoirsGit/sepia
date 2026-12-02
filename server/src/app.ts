@@ -1,7 +1,7 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
 import { classesOf, listNodeInputs, validateNodes } from './nodes.ts'
 import { openObjectInfo, type ObjectInfo } from './objectinfo.ts'
-import { checkLoaderFits, checkModelValue, listModels, MODEL_KINDS } from './models.ts'
+import { checkLoaderFits, checkModelValue, listModels, MODEL_KINDS, NO_FAMILY_KINDS } from './models.ts'
 import type { ModelKind } from '../../shared/types.ts'
 import { familyLabel, openFamilyStore, type FamilyStore } from './families.ts'
 import { checkLoraValue, familyOfSync, listLoras, startFetch, storeLora, BadLora } from './loras.ts'
@@ -165,7 +165,8 @@ export function buildApp(deps: Deps): FastifyInstance {
     const errors = validateParams(found.pipeline, body, {
       roots: config.roots,
       loraFamily: (n) => familyOfSync(config.loraRoot, n, families),
-      models: (spec, v, label) => checkModelValue(config.modelsRoot, families, spec, v, label) ?? checkLoaderFits(info, classOf(spec), spec.input, v, label),
+      // Апскейлеры и модели SeedVR2 грузчик берёт из той же папки, что мы листаем; кэш object_info отстал бы от диска и отверг свежий файл.
+      models: (spec, v, label) => checkModelValue(config.modelsRoot, families, spec, v, label) ?? (spec.kind && NO_FAMILY_KINDS.includes(spec.kind) ? null : checkLoaderFits(info, classOf(spec), spec.input, v, label)),
       loras: (spec, v, label) => checkLoraValue(config.loraRoot, families, spec, v, label),
     })
     errors.push(...validateNodes(found, body.nodes, info))
@@ -555,6 +556,7 @@ export function buildApp(deps: Deps): FastifyInstance {
       const b = req.body
       if (!b || !isKind(b.kind) || typeof b.name !== 'string' || !(typeof b.family === 'string' || b.family === null)) return fail(reply, 400, 'bad_params', 'Нужно тело { kind, name, family } (family — семейство или null).')
       if (b.family !== null && !knownFamilies().includes(b.family)) return fail(reply, 400, 'bad_params', `Семейство «${b.family}» не объявлено ни одним пайплайном (есть: ${knownFamilies().join(', ')}).`)
+      if (NO_FAMILY_KINDS.includes(b.kind)) return fail(reply, 400, 'bad_params', `У моделей вида «${b.kind}» семейств нет.`)
       const file = listModels(config.modelsRoot, b.kind, families).find((f) => f.name === b.name) // имя — только из списка файлов
       if (!file) return fail(reply, 404, 'not_found', `Нет модели «${b.name}» вида «${b.kind}».`)
       families.set('model', `${b.kind}:${file.name}`, b.family)

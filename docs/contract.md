@@ -37,7 +37,7 @@
 | `GET /loras?family=qwen` | LoRA у ComfyUI: путь, размер, слова-триггеры, название из описания файла, `family` и `familySource` (`manual`/`file`/`folder`/`name`); без `family` — все | 1б |
 | `GET /loras/families` | семейства, объявленные загруженными пайплайнами: `[{ id, label }]` («Krea 2», «Qwen») | 1б |
 | `GET /pipelines/:id/nodes?all=1` | входы графа, которые влияют на результат, по смыслу: `{ groups: [{ id, label, inputs: [{ nodeId, title, classType, input, value, type, typed, options?, min?, max?, step?, kind?, curatedBy? }] }], typed }`; группы — `models`, `lora`, `sampler`, `size`, `prompts`, `video` (если есть); с `all=1` ещё `other`. Типы и варианты — у ComfyUI (`/object_info/<класс>`), кэш в `data/object-info/<версия ComfyUI>.json`; ComfyUI выключен — кэш; кэша нет — `typed: false`, тип угадан по значению | 1б |
-| `GET /models?kind=&family=` | файлы моделей у ComfyUI (только чтение): `{ name, kind, family, familySource, bytes }`; `kind` — `diffusion` (`diffusion_models` и `unet`), `text_encoder` (`text_encoders` и `clip`), `vae`; файлы `.safetensors` и `.gguf`; `name` — путь от папки вида, как его ждёт нода-загрузчик | 1б |
+| `GET /models?kind=&family=` | файлы моделей у ComfyUI (только чтение): `{ name, kind, family, familySource, bytes }`; `kind` — `diffusion` (`diffusion_models` и `unet`), `text_encoder` (`text_encoders` и `clip`), `vae`, `upscale` (`upscale_models`: `.pth`, `.pt`, `.safetensors`), `seedvr2` (`models/SEEDVR2` без файлов с «vae» в имени); файлы `.safetensors` и `.gguf` (у `upscale` — свои расширения); `name` — путь от папки вида, как его ждёт нода-загрузчик | 1б |
 | `POST /models/family` с `{ kind, name, family }` | выбрать семейство файла модели вручную, `null` снимает; правила те же, что у `POST /loras/family` | 1б |
 | `POST /loras/family` с `{ name, family }` | выбрать семейство LoRA вручную; `family: null` снимает выбор. Семейство — только из объявленных пайплайнами, имя — только из списка файлов; отдаёт обновлённую LoRA | 1б |
 | `POST /loras/upload?family=qwen&name=x.safetensors` | тело — сам файл; только `.safetensors` (заголовок проверяется), до 2 ГБ, пишется потоком в `models/loras/<family>/`; занятое имя — `-2` | 1б |
@@ -175,7 +175,7 @@
 
 ## Файлы моделей
 
-Параметр пайплайна типа `model` (`kind`: `diffusion` | `text_encoder` | `vae`, необязательно `family`) — это
+Параметр пайплайна типа `model` (`kind`: `diffusion` | `text_encoder` | `vae` | `upscale` | `seedvr2`, необязательно `family`) — это
 файл модели, и вариантов в `pipeline.json` у него нет: список берётся с диска (`MODELS_ROOT`, по умолчанию
 `~/Desktop/ComfyUI/models`). Значение уходит в ноду-загрузчик как есть — путь от папки вида
 (`krea2/krea2_pn_fp8.safetensors`). Семейство файла: ручной выбор (тот же файл выбора `LORA_FAMILIES_FILE`,
@@ -190,6 +190,13 @@
 Отказ — `bad_params` по-русски («загрузчик «UnetLoaderGGUF» берёт только файлы .gguf, а «…» — не такой»). `vary` по параметру-модели
 работает и проверяет каждое значение так же. У `krea2-i2i` и `style-edit` модель, текстовый кодировщик и VAE — такие
 параметры (у `style-edit` это GGUF-загрузчик: `.gguf` из `unet` подходит).
+
+**`upscale` и `seedvr2`** — виды без семейств: `family` и `familySource` у файла всегда `null`, имя файла семейством не
+считается, `POST /models/family` для них — `bad_params`, `?family=` их не находит. Проверка запроса — «файл есть в
+папке вида» и больше ничего (проверки загрузчика по кэшу object_info для них нет: загрузчик берёт ту же папку).
+`.pth` и `.pt` — pickle; sepia их не открывает, только называет файл, а читает его загрузчик ComfyUI (spandrel).
+Так устроены `model` у `upscale`, `upscale-video` (файлы из `upscale_models` появляются в форме сами) и у
+`seedvr2-image`, `seedvr2-video` (DiT-модели из `models/SEEDVR2`).
 
 ## Правки нод графа
 
