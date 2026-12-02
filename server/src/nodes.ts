@@ -6,6 +6,9 @@ import { classify, GROUP_LABELS, GROUP_ORDER } from './influence.ts'
 import type { InputSpec, ObjectInfo } from './objectinfo.ts'
 
 const MAX_EDITS = 200
+const MAX_TEXT = 10_000
+/** Входы, куда нельзя писать из запроса ни при каком типе: пути, префиксы файлов, код, адреса. */
+const FORBIDDEN_INPUT = /filename_prefix|path|file|dir|folder|code|expr|script|url/i
 
 const isLink = (v: unknown) => Array.isArray(v)
 const isLiteral = (v: unknown): v is NodeValue => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
@@ -110,7 +113,13 @@ export function validateNodes(lp: LoadedPipeline, nodes: unknown, info: ObjectIn
       const by = curated.get(`${title}\0${input}`)
       if (by) { errors.push(`${label}: его уже задаёт параметр «${by}», меняйте параметр`); continue }
       if (!isLiteral(value)) { errors.push(`${label}: значение — число, текст или да/нет`); continue }
+      if (FORBIDDEN_INPUT.test(input)) { errors.push(`${label}: пути, имена файлов, код и адреса из запроса не принимаются`); continue }
       const spec = info.lookup(node.class_type, input)
+      // Свободный текст — только в промптах и с потолком длины: иначе любой STRING-вход (путь, префикс чужого шага, код) берёт что угодно.
+      if (typeof value === 'string' && (spec ? spec.type === 'text' : typeof orig === 'string')) {
+        if (classify(node.class_type, input)?.group !== 'prompts') { errors.push(`${label}: свободный текст можно задавать только в промптах`); continue }
+        if (value.length > MAX_TEXT) { errors.push(`${label}: текст длиннее ${MAX_TEXT} знаков`); continue }
+      }
       if (spec) { const e = checkAgainst(spec, value, label); if (e) errors.push(e); continue }
       // ComfyUI про этот класс не отвечал и кэша нет: свободно — только безопасное и по типу значения в графе.
       const inf = classify(node.class_type, input)

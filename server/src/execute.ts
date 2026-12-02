@@ -62,7 +62,17 @@ export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Recor
   return wf
 }
 
+/** Выполнить шаги прогона; потеря аренды (LeaseLost) в любом месте — тихая остановка: всем владеет уже другой воркер. */
 export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean): Promise<void> {
+  try {
+    await executeSteps(d, lease, alive)
+  } catch (e) {
+    if (e instanceof LeaseLost) { d.log?.(e.message); return }
+    throw e
+  }
+}
+
+async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Promise<void> {
   const log = d.log ?? (() => {})
   const { rows } = await d.pool.query<{ input: RunInput }>('SELECT input FROM runs WHERE id = $1', [lease.runId])
   const input = rows[0]!.input
@@ -89,7 +99,11 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
   const steps = await d.pool.query<{ seq: number; status: string }>('SELECT seq, status FROM steps WHERE run_id = $1 ORDER BY seq', [lease.runId])
   let failed = 0
   let unknown = 0
-  for (const s of steps.rows) {
+  for (const s0 of steps.rows) {
+    if (!alive()) return
+    // Список шагов мог устареть, пока шёл прошлый шаг: статус читаем заново, готовое и неясное не трогаем.
+    const fresh = await d.pool.query<{ status: string }>('SELECT status FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, s0.seq])
+    const s = { seq: s0.seq, status: fresh.rows[0]?.status ?? s0.status }
     if (s.status === 'succeeded' || s.status === 'skipped') continue // готовое не трогаем; остальное — через сверку в doStep
     if (s.status === 'unknown') { unknown++; continue } // исход не выяснен: сам не решаю, решает человек (правило 2)
     if (!alive()) return
@@ -102,30 +116,41 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
       if (planned.skip) {
         // save.onTaken = skip: имя занято на диске — не тратим карту, говорим об этом словами.
         const reason = `имя «${planned.path.split('/').pop()}» уже занято, а в запросе save.onTaken = skip`
-        await writeStep(d.pool, lease, s.seq, { status: 'skipped', error: reason }, { type: 'step.skipped', payload: { reason } })
+        await mustWrite(d, lease, s.seq, { status: 'skipped', error: reason }, { type: 'step.skipped', payload: { reason } })
         continue
       }
       await doStep(d, lp, input, lease, root, s.seq, item, variant, planned.path, alive)
     } catch (e) {
       // Связи нет — это не провал шага: шаг остаётся как был, прогон отпускает воркер (worker.ts → release).
+      if (e instanceof LeaseLost) throw e // тихая остановка — в executeRun
       if (e instanceof ComfyUnreachable) throw e
       if (e instanceof StepUnknown) {
         unknown++
         log(`шаг ${s.seq}: исход неизвестен: ${e.message}`)
         if (!alive()) return
-        await writeStep(d.pool, lease, s.seq, { status: 'unknown', error: e.message }, { type: 'step.unknown', payload: { reason: e.message } })
+        await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message }, { type: 'step.unknown', payload: { reason: e.message } })
         continue
       }
       failed++
       const msg = e instanceof Error ? e.message : String(e)
       log(`шаг ${s.seq} упал: ${msg}`)
       if (!alive()) return
-      await writeStep(d.pool, lease, s.seq, { status: 'failed', error: msg }, { type: 'step.failed', payload: { error: msg } })
+      await mustWrite(d, lease, s.seq, { status: 'failed', error: msg }, { type: 'step.failed', payload: { error: msg } })
     }
   }
   if (failed || unknown) {
     throw new Error([failed ? `упало шагов: ${failed} из ${steps.rows.length}` : '', unknown ? `шагов с неизвестным исходом: ${unknown} — сверьте с ComfyUI вручную` : ''].filter(Boolean).join('; '))
   }
+}
+
+/** Аренду перехватил другой воркер (фенсированная запись не прошла): этот воркер обязан остановиться сразу, ничего больше не трогая. */
+export class LeaseLost extends Error {
+  constructor() { super('аренда прогона потеряна: им уже владеет другой воркер') }
+}
+
+/** Фенсированная запись шага; не прошла — аренды больше нет, бросаем LeaseLost. */
+async function mustWrite(d: ExecDeps, lease: Lease, seq: number, ...rest: [Parameters<typeof writeStep>[3], Parameters<typeof writeStep>[4], number?]): Promise<void> {
+  if (!(await writeStep(d.pool, lease, seq, ...rest))) throw new LeaseLost()
 }
 
 /** Исход шага выяснить не удалось: слать заново нельзя (может выйти дубль), считать успехом — нечем. Причина — по-русски, её увидит человек. */
@@ -134,15 +159,29 @@ class StepUnknown extends Error {}
 /** Сколько раз подряд готовы слать шаг заново после «доказанного отсутствия»: если и это не помогло, что-то не так, и это человеку. */
 const MAX_SUBMISSIONS = 3
 
-/** Расширения файла результата по ноде сохранения графа; null — ноду не знаем, и «файла нет» доказать нечем. */
-function outputExts(wf: Workflow): string[] | null {
-  const kinds = new Set(Object.values(wf).map((n) => n.class_type))
-  if (kinds.has('SaveImage')) return ['png']
-  if (kinds.has('SaveVideo')) return ['mp4']
-  return null
+/**
+ * Расширения файла результата — по ноде, которую пайплайн назвал выходной (а не по любой ноде сохранения в графе:
+ * в импортированных графах их бывает несколько, и тогда ждали бы не тот файл). null — класс не знаем, и «файла нет» доказать нечем.
+ */
+export function outputExts(lp: LoadedPipeline, wf: Workflow): string[] | null {
+  const out = Object.values(wf).find((n) => n._meta?.title === lp.pipeline.output.node)
+  if (!out) return null
+  switch (out.class_type) {
+    case 'SaveImage': return ['png']
+    case 'SaveVideo': return ['mp4']
+    case 'SaveAnimatedWEBP': return ['webp']
+    case 'VHS_VideoCombine': {
+      const f = String(out.inputs.format ?? '')
+      if (/gif/i.test(f)) return ['gif']
+      if (/webm/i.test(f)) return ['webm']
+      if (/mp4|h264|h265|nvenc/i.test(f)) return ['mp4']
+      return null
+    }
+    default: return null
+  }
 }
 
-type Tracked = { outcome: ComfyOutcome } | { lost: true }
+type Tracked = { outcome: ComfyOutcome }
 
 /**
  * Довести шаг до «задача у ComfyUI и мы знаем её номер» и дождаться её. Здесь вся защита от дубля.
@@ -158,7 +197,7 @@ type Tracked = { outcome: ComfyOutcome } | { lost: true }
  *     взятии работает п. 1.
  */
 async function startOrReconcile(
-  d: ExecDeps, lease: Lease, seq: number, wf: Workflow, prefix: string, alive: () => boolean,
+  d: ExecDeps, lp: LoadedPipeline, lease: Lease, seq: number, wf: Workflow, prefix: string, alive: () => boolean,
 ): Promise<Tracked | { recovered: ComfyFile }> {
   const log = d.log ?? (() => {})
   const { rows } = await d.pool.query<{ status: string; provider_job_id: string | null; submissions: number; idempotency_key: string }>(
@@ -168,12 +207,12 @@ async function startOrReconcile(
     const state = await d.comfy.job(row.provider_job_id)
     if (state !== 'absent') {
       log(`шаг ${seq}: задача ${row.provider_job_id} у ComfyUI (${state}) — не шлю, жду`)
-      if (row.status === 'submitting' && !(await writeStep(d.pool, lease, seq, { status: 'submitted' }, { type: 'step.reconciled', payload: { promptId: row.provider_job_id, state } }))) return { lost: true }
+      if (row.status === 'submitting') await mustWrite(d, lease, seq, { status: 'submitted' }, { type: 'step.reconciled', payload: { promptId: row.provider_job_id, state } })
       return { outcome: await d.comfy.wait(row.provider_job_id, alive) }
     }
     // ComfyUI о задаче ничего не знает: не принял, перезапускался и забыл историю, или история обрезана. Различить нельзя —
     // поэтому смотрим на единственное, что переживает перезапуск: файл результата.
-    const exts = outputExts(wf)
+    const exts = outputExts(lp, wf)
     if (!exts) throw new StepUnknown(`ComfyUI не помнит задачу ${row.provider_job_id}, а проверить, лежит ли результат, нечем: нода сохранения графа незнакома`)
     const found = await d.comfy.findOutput(prefix, exts, row.submissions + 1)
     if (found) {
@@ -185,9 +224,9 @@ async function startOrReconcile(
   }
   const n = row.submissions + 1
   const promptId = stepPromptId(row.idempotency_key, n)
-  if (!(await writeStep(d.pool, lease, seq, { status: 'submitting', providerJobId: promptId, submissions: n }, null))) return { lost: true }
+  await mustWrite(d, lease, seq, { status: 'submitting', providerJobId: promptId, submissions: n }, null)
   await d.comfy.submit(wf, promptId)
-  if (!(await writeStep(d.pool, lease, seq, { status: 'submitted', providerJobId: promptId }, { type: 'step.submitted', payload: { promptId, submission: n } }))) return { lost: true }
+  await mustWrite(d, lease, seq, { status: 'submitted', providerJobId: promptId }, { type: 'step.submitted', payload: { promptId, submission: n } })
   return { outcome: await d.comfy.wait(promptId, alive) }
 }
 
@@ -202,6 +241,7 @@ async function doStep(
   // Файлы — и файл шага, и картинки-параметры (у «Товара в сцене») — сначала кладём в ComfyUI.
   const fileParams = p.params.filter((x) => x.type === 'image' || x.type === 'video')
   for (const fp of fileParams) {
+    if (!alive()) throw new LeaseLost()
     const ours = fp.name === p.each?.param ? item : input.params[fp.name]
     if (typeof ours !== 'string') continue
     // Файл с этого ПК (fs:) — сверяем с тем, что видели при постановке, и отдаём потоком; загрузка — тоже потоком с диска.
@@ -219,7 +259,7 @@ async function doStep(
   let tracked: Awaited<ReturnType<typeof startOrReconcile>>
   for (let pass = 1; ; pass++) {
     try {
-      tracked = await startOrReconcile(d, lease, seq, wf, prefix, alive)
+      tracked = await startOrReconcile(d, lp, lease, seq, wf, prefix, alive)
       break
     } catch (e) {
       // Задача пропала, пока ждали (перезапуск): сверяемся заново, а не ждём вечно и не шлём вслепую.
@@ -227,7 +267,6 @@ async function doStep(
       throw e
     }
   }
-  if ('lost' in tracked) return
   let file: ComfyFile | undefined
   let gpuSeconds = 0
   let recovered = false
@@ -244,6 +283,7 @@ async function doStep(
   if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)
   const done = { gpuSeconds }
   // Через guard: wx — готовое не затирается (имя заняли между планом и записью — станет -2), симлинк наружу не пройдёт.
+  if (!alive()) throw new LeaseLost() // аренда ушла, пока качали: в папку результатов после этого не пишем (иначе осиротевший файл -2)
   const created = await openUnique(root.path, outPath)
   try {
     await created.handle.writeFile(bytes)
@@ -258,7 +298,7 @@ async function doStep(
     ? `/api/files/outputs/${outPath.split('/').map(encodeURIComponent).join('/')}`
     : `/api/fs/file?root=${encodeURIComponent(root.id)}&path=${encodeURIComponent(outPath)}`
   const result = { url, path: outPath, ...(root.id === 'outputs' ? {} : { root: root.id }), gpuSeconds: Math.round(done.gpuSeconds * 10) / 10, ...media }
-  await writeStep(d.pool, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~'), ...(recovered ? { recovered: true } : {}) } }, done.gpuSeconds)
+  await mustWrite(d, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~'), ...(recovered ? { recovered: true } : {}) } }, done.gpuSeconds)
 }
 
 async function mediaOf(kind: string, abs: string, bytes: Uint8Array): Promise<Media> {

@@ -116,12 +116,17 @@ export async function gateReadiness(
   return { ok: false, reason: `жду ComfyUI: ${v.reason}` }
 }
 
-/** Пауза «играю» для границы между шагами: фраза, если сейчас пауза, иначе null. Gate молчит — паузы нет. */
+/**
+ * Пауза «играю» для границы между шагами: фраза, если сейчас пауза, иначе null. Читает `hold_until` из строки как есть:
+ * его пишет сам сервер, и молчащий gate (старый пульс) паузу не отменяет — обходится прямой проверкой только готовность.
+ */
 export async function gateHold(pool: pg.Pool, name: string, staleMs: number, now = Date.now()): Promise<string | null> {
-  let v: ExecutorView
-  try { v = await executorView(pool, name, now, staleMs) } catch { return null } // база моргнула — не повод бросать прогон
-  if (v.gate === 'absent' || v.state !== 'held' || !v.holdUntil) return null
-  return `пауза до ${clockOf(new Date(v.holdUntil).getTime())}`
+  void staleMs // возраст пульса паузе не важен
+  let row: Row | null
+  try { row = await readRow(pool, name) } catch { return null } // база моргнула — не повод бросать прогон
+  const until = row?.hold_until?.getTime() ?? null
+  if (row?.desired !== 'hold' || until == null || until <= now) return null
+  return `пауза до ${clockOf(until)}`
 }
 
 // ——— запись со стороны gate ———

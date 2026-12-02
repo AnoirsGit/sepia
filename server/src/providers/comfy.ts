@@ -33,14 +33,39 @@ export type JobState = 'pending' | 'in_progress' | 'completed' | 'failed' | 'can
 export class ComfyUnreachable extends ComfyError {}
 
 const CALL_MS = 10_000 // обычный вызов: ответ на «поставить» и «спросить историю» приходит за миллисекунды
-const FILE_MS = 120_000 // файлы большие (ролик на сотни мегабайт): им — дольше
+const IDLE_MS = 60_000 // файлы большие (ролик на сотни мегабайт): общего срока нет, обрыв — это 60 с без единого байта
+
+/** Сетевой сбой или тишина — ComfyUnreachable, а не случайный TypeError. */
+const unreachable = (e: unknown) => new ComfyUnreachable(`ComfyUI не отвечает: ${e instanceof Error ? (e.cause instanceof Error ? e.cause.message : e.message) : e}`)
+
+/**
+ * fetch для больших тел: срок не на всё тело, а на тишину. Таймер (подключение, заголовки, каждый кусок тела)
+ * сбрасывается при любом движении байтов; `touch` отдаётся телу запроса и читателю ответа. Раньше общий срок в 120 с
+ * превращал медленную, но живую загрузку в ComfyUnreachable: прогон отпускали и грузили заново без конца.
+ */
+async function callIdle<T>(url: string, init: RequestInit, idleMs: number, run: (res: Response, touch: () => void) => Promise<T>, body?: (touch: () => void) => BodyInit): Promise<T> {
+  const ac = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const touch = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(new Error(`${idleMs / 1000} с без данных`)), idleMs) }
+  touch()
+  try {
+    const res = await fetch(url, { ...init, ...(body ? { body: body(touch), duplex: 'half' } : {}), signal: ac.signal } as RequestInit)
+    touch()
+    return await run(res, touch)
+  } catch (e) {
+    if (e instanceof ComfyError) throw e
+    throw unreachable(ac.signal.aborted ? ac.signal.reason : e)
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 /** fetch, у которого сетевые сбои и таймаут — это ComfyUnreachable, а не случайный TypeError. */
 async function call(url: string, init: RequestInit = {}, ms = CALL_MS): Promise<Response> {
   try {
     return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) })
   } catch (e) {
-    throw new ComfyUnreachable(`ComfyUI не отвечает: ${e instanceof Error ? (e.cause instanceof Error ? e.cause.message : e.message) : e}`)
+    throw unreachable(e)
   }
 }
 
@@ -56,22 +81,54 @@ export async function comfyReady(base: string, ms = 2000): Promise<boolean> {
 export class ComfyClient {
   private readonly base: string
   private readonly pollMs: number
-  constructor(base: string, pollMs = 500) {
+  private readonly idleMs: number
+  constructor(base: string, pollMs = 500, idleMs = IDLE_MS) {
     this.base = base
     this.pollMs = pollMs
+    this.idleMs = idleMs
   }
 
   /** Положить файл в папку input/sepia ComfyUI. Возвращает имя, которое подставляется в ноду загрузки. */
   async upload(source: Uint8Array | Blob, name: string): Promise<string> {
-    const form = new FormData()
-    // Blob поверх файла (fs.openAsBlob) fetch отправляет потоком с диска; Uint8Array — уже в памяти.
-    form.append('image', source instanceof Blob ? source : new Blob([source as Uint8Array<ArrayBuffer>]), name)
-    form.append('subfolder', 'sepia') // наши входы — в своей подпапке, не вперемешку с файлами владельца
-    form.append('overwrite', 'true') // без него ComfyUI переименует занятое имя в «имя (1).png»
-    const res = await call(`${this.base}/upload/image`, { method: 'POST', body: form }, FILE_MS)
-    if (!res.ok) throw new ComfyError(`загрузка файла: ответ ${res.status}`)
-    const j = (await res.json()) as { name: string; subfolder?: string }
-    return j.subfolder ? `${j.subfolder}/${j.name}` : j.name
+    // Multipart собираем сами и льём потоком: так видно, когда байты уходят (таймер тишины), и файл не лежит в памяти целиком.
+    // Blob поверх файла (fs.openAsBlob) читается с диска кусками.
+    const blob = source instanceof Blob ? source : new Blob([source as Uint8Array<ArrayBuffer>])
+    const boundary = `----sepia${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`
+    const enc = new TextEncoder()
+    const field = (k: string, v: string) => `--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`
+    // subfolder: наши входы — в своей подпапке; overwrite: без него ComfyUI переименует занятое имя в «имя (1).png».
+    const head = enc.encode(`${field('subfolder', 'sepia')}${field('overwrite', 'true')}--${boundary}\r\nContent-Disposition: form-data; name="image"; filename="${name.replace(/["\r\n]/g, '_')}"\r\nContent-Type: ${blob.type || 'application/octet-stream'}\r\n\r\n`)
+    const tail = enc.encode(`\r\n--${boundary}--\r\n`)
+    const stream = (touch: () => void) => {
+      const reader = blob.stream().getReader()
+      let step = 0
+      let rest: Uint8Array = new Uint8Array(0)
+      return new ReadableStream<Uint8Array>({
+        async pull(ctl) {
+          touch()
+          if (step === 0) { step = 1; ctl.enqueue(head); return }
+          if (step === 1) {
+            // Куски не крупнее 64 КБ: тянет их сеть по мере отправки, и каждый вызов — знак, что байты идут.
+            if (rest.length === 0) {
+              const { done, value } = await reader.read()
+              if (!done) rest = value
+            }
+            if (rest.length > 0) { ctl.enqueue(rest.subarray(0, 65_536)); rest = rest.subarray(65_536); return }
+            step = 2
+            ctl.enqueue(tail)
+            return
+          }
+          ctl.close()
+        },
+        cancel: (r) => reader.cancel(r),
+      })
+    }
+    return callIdle(`${this.base}/upload/image`, { method: 'POST', headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } }, this.idleMs, async (res) => {
+      if (res.status === 413) throw new ComfyError('файл больше, чем принимает ComfyUI: --max-upload-size')
+      if (!res.ok) throw new ComfyError(`загрузка файла: ответ ${res.status}`)
+      const j = (await res.json()) as { name: string; subfolder?: string }
+      return j.subfolder ? `${j.subfolder}/${j.name}` : j.name
+    }, stream)
   }
 
   /**
@@ -144,12 +201,26 @@ export class ComfyClient {
     }
   }
 
-  /** Скачать готовый файл. */
+  /** Скачать готовый файл. Срок — на тишину, не на всё тело (см. callIdle). */
   async download(f: ComfyFile): Promise<Uint8Array> {
     const q = new URLSearchParams({ filename: f.filename, subfolder: f.subfolder, type: f.type })
-    const res = await call(`${this.base}/view?${q}`, {}, FILE_MS)
-    if (!res.ok) throw new ComfyError(`скачать ${f.filename}: ответ ${res.status}`)
-    return new Uint8Array(await res.arrayBuffer())
+    return callIdle(`${this.base}/view?${q}`, {}, this.idleMs, async (res, touch) => {
+      if (!res.ok) throw new ComfyError(`скачать ${f.filename}: ответ ${res.status}`)
+      const chunks: Uint8Array[] = []
+      let size = 0
+      const reader = res.body!.getReader()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        touch()
+        chunks.push(value)
+        size += value.length
+      }
+      const out = new Uint8Array(size)
+      let at = 0
+      for (const c of chunks) { out.set(c, at); at += c.length }
+      return out
+    })
   }
 }
 

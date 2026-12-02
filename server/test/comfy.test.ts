@@ -61,3 +61,53 @@ test('check:pipelines печатает итог по каждому пайпла
   assert.equal(await run('http://127.0.0.1:9', repoPipelines, (s) => down.push(s)), 1)
   assert.equal(down.filter((l) => l.includes("ComfyUI не отвечает")).length, repoPipelineCount)
 })
+
+// ── большие файлы: срок на тишину, а не на всё тело; 413 — ясная причина ──────────────────────────
+import { createServer } from 'node:http'
+import { ComfyClient, ComfyError, ComfyUnreachable } from '../src/providers/comfy.ts'
+
+const listen = async (h: Parameters<typeof createServer>[1]) => {
+  const s = createServer(h)
+  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r))
+  return { url: `http://127.0.0.1:${(s.address() as { port: number }).port}`, close: () => { s.closeAllConnections(); return new Promise<void>((r) => s.close(() => r())) } }
+}
+
+test('загрузка: медленная, но живая — не обрыв (срок на тишину); multipart с именем и подпапкой', async () => {
+  let got = ''
+  const srv = await listen(async (req, res) => {
+    for await (const c of req) { got += (c as Buffer).toString('latin1'); await new Promise((r) => setTimeout(r, 2)) } // всё тело идёт дольше срока тишины, но байты не замолкают
+    res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"name":"f.png","subfolder":"sepia"}')
+  })
+  try {
+    const big = new Uint8Array(24 * 1024 * 1024) // крупнее буферов сокета: отправка идёт вровень с чтением сервера
+    const c = new ComfyClient(srv.url, 10, 400)
+    assert.equal(await c.upload(big, 'f.png'), 'sepia/f.png')
+    assert.match(got.slice(0, 600), /name="subfolder"[\s\S]*sepia/)
+    assert.match(got.slice(0, 600), /name="image"; filename="f\.png"/)
+  } finally { await srv.close() }
+})
+
+test('загрузка: тишина дольше срока — ComfyUnreachable; 413 — понятная ошибка без повтора', async () => {
+  const hang = await listen(() => { /* не отвечает */ })
+  const big = await listen((req, res) => { req.resume(); req.on('end', () => { res.writeHead(413); res.end() }) })
+  try {
+    await assert.rejects(new ComfyClient(hang.url, 10, 100).upload(new Uint8Array(10), 'f.png'), ComfyUnreachable)
+    const e = await new ComfyClient(big.url, 10, 1000).upload(new Uint8Array(10), 'f.png').catch((x) => x)
+    assert.ok(e instanceof ComfyError && !(e instanceof ComfyUnreachable))
+    assert.match(e.message, /файл больше, чем принимает ComfyUI: --max-upload-size/)
+  } finally { await hang.close(); await big.close() }
+})
+
+test('скачивание: тело идёт дольше срока, но без пауз — целиком; замолчало посреди — ComfyUnreachable', async () => {
+  const slow = await listen(async (_req, res) => {
+    res.writeHead(200)
+    for (let i = 0; i < 8; i++) { res.write(Buffer.alloc(10, i)); await new Promise((r) => setTimeout(r, 30)) }
+    res.end()
+  })
+  const stall = await listen((_req, res) => { res.writeHead(200); res.write('x') })
+  const f = { filename: 'a.png', subfolder: '', type: 'output' }
+  try {
+    assert.equal((await new ComfyClient(slow.url, 10, 150).download(f)).length, 80)
+    await assert.rejects(new ComfyClient(stall.url, 10, 100).download(f), ComfyUnreachable)
+  } finally { await slow.close(); await stall.close() }
+})

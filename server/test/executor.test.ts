@@ -138,7 +138,7 @@ test('воркер: пока gate жив, берёт прогон при ready �
   }
 })
 
-test('воркер: gate молчит — прежняя прямая проверка ComfyUI; пауза без gate не действует', async (t) => {
+test('воркер: gate молчит — прежняя прямая проверка ComfyUI; пауза «играю до» действует и без gate', async (t) => {
   if (!db) return t.skip(SKIP_NO_DB)
   await resetRow()
   await publish(db.pool, NAME, ok('held', 'пауза'))
@@ -148,7 +148,7 @@ test('воркер: gate молчит — прежняя прямая прове
   assert.deepEqual(await gateReadiness(db.pool, NAME, STALE, async () => { asked++; return false }), { ok: false, reason: 'не отвечает' })
   assert.deepEqual(await gateReadiness(db.pool, NAME, STALE, async () => { asked++; return true }), { ok: true, reason: 'не отвечает' })
   assert.equal(asked, 2)
-  assert.equal(await gateHold(db.pool, NAME, STALE), null)
+  assert.match((await gateHold(db.pool, NAME, STALE))!, /^пауза до /, '«играю до …» — слово самого сервера: молчащий gate его не отменяет')
   assert.deepEqual(await gateReadiness({ query: async () => { throw new Error('база') } } as never, NAME, STALE, async () => true), { ok: true, reason: 'не отвечает' }, 'база не ответила — как без gate')
 })
 
@@ -235,8 +235,15 @@ test('маршруты: /executor, desired, hold с проверками, сня
   ex = (await bad({ until: null })).json()
   assert.equal(ex.desired, 'auto')
   assert.equal(ex.holdUntil, null)
-  // «Запустить» во время паузы снимает паузу: явное слово побеждает
+  // «Запустить» во время паузы её не снимает: 409, пауза и desired на месте; снимает только hold {until: null}
   await bad({ until })
+  const refused = await app.inject({ method: 'POST', url: '/executor/desired', payload: { desired: 'up' } })
+  assert.equal(refused.statusCode, 409)
+  assert.match(refused.json().message, /^пауза до \d\d:\d\d — сначала сними паузу$/)
+  ex = (await app.inject({ url: '/executor' })).json()
+  assert.equal(ex.desired, 'hold')
+  assert.equal(ex.holdUntil, until)
+  await bad({ until: null })
   ex = (await app.inject({ method: 'POST', url: '/executor/desired', payload: { desired: 'up' } })).json()
   assert.equal(ex.desired, 'up')
   assert.equal(ex.holdUntil, null)
@@ -287,7 +294,7 @@ test('поток процентов: gate → NOTIFY → сервер слуша
   if (!db) return t.skip(SKIP_NO_DB)
   const hub = new LiveHub()
   const sub = listenProgress(db.url, hub, () => {})
-  const app = buildApp({ config: cfg(), catalog, pool: db.pool, live: hub })
+  const app = buildApp({ config: cfg({ SEPIA_ALLOWED_HOSTS: '127.0.0.1' }), catalog, pool: db.pool, live: hub })
   await app.listen({ host: '127.0.0.1', port: 0 })
   const port = (app.server.address() as { port: number }).port
   const ctl = new AbortController()

@@ -70,11 +70,19 @@ async function sizeOf(root: Root, rel: string): Promise<{ width: number; height:
 
 const q = (root: string, path: string) => new URLSearchParams({ root, path }).toString()
 
+/** Курсор страницы: «мс|путь». Одних мс мало: у файлов из разных папок mtime бывает ровно одинаковым, и строгое `<` теряло их навсегда. */
+export function parseCursor(raw: string): { ms: number; rel: string | null } | null {
+  const i = raw.indexOf('|')
+  const ms = Number(i < 0 ? raw : raw.slice(0, i))
+  if (!Number.isFinite(ms) || raw.trim() === '') return null
+  return { ms, rel: i < 0 ? null : raw.slice(i + 1) }
+}
+
 /**
  * Страница ленты: до `limit` файлов старше `before` (мс), потом доберём файлы той же папки, что идут с разрывом ≤ 30 с,
  * чтобы пачка не рвалась на границе страниц. `next` — курсор для следующей страницы.
  */
-export async function comfyPage(root: Root, limit: number, before: number | null): Promise<ComfyResultsPage> {
+export async function comfyPage(root: Root, limit: number, before: { ms: number; rel: string | null } | null): Promise<ComfyResultsPage> {
   let all: Found[]
   try {
     all = await scanComfy(root)
@@ -82,7 +90,7 @@ export async function comfyPage(root: Root, limit: number, before: number | null
     return { available: false, batches: [], next: null } // корня на диске нет
   }
   all.sort((a, b) => b.mtimeMs - a.mtimeMs || a.rel.localeCompare(b.rel))
-  const older = before === null ? all : all.filter((f) => f.mtimeMs < before)
+  const older = before === null ? all : all.filter((f) => f.mtimeMs < before.ms || (before.rel !== null && f.mtimeMs === before.ms && f.rel.localeCompare(before.rel) > 0))
   let take = older.slice(0, limit)
   const last = take[take.length - 1]
   if (last && older.length > take.length) {
@@ -105,7 +113,7 @@ export async function comfyPage(root: Root, limit: number, before: number | null
       thumb: `/fs/thumb?${q(root.id, f.rel)}&size=320`, file: `/fs/file?${q(root.id, f.rel)}`,
     })),
   }))
-  return { available: true, batches, next: more ? String(take[take.length - 1]!.mtimeMs) : null }
+  return { available: true, batches, next: more ? `${take[take.length - 1]!.mtimeMs}|${take[take.length - 1]!.rel}` : null }
 }
 
 // ── PNG: текстовые блоки ────────────────────────────────────────────────────────────────────────
