@@ -3,7 +3,11 @@
   "title": "Krea 2 — с лицами",
   "description": "То же, что «Krea 2 — реализм и стили», и сразу после — FaceDetailer: находит лица и перерисовывает каждое отдельно в большем размере. По графу PN KR2 i2i FaceDetailer.",
   "kind": "image",
-  "group": { "id": "krea2", "label": "Krea 2", "order": 1 },
+  "group": {
+    "id": "krea2",
+    "label": "Krea 2",
+    "order": 1
+  },
   "variant": "с лицами",
   "params": [
     {
@@ -233,7 +237,7 @@
         "prompt": "Soft watercolor painting, delicate washes, paper texture.",
         "style_lora": "krea2/krea2_softwatercolor.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.6",
+        "denoise": "0.5",
         "style_lora_clip": "1"
       }
     },
@@ -244,7 +248,7 @@
         "prompt": "Retro 1990s anime cel, hand-painted background, film grain.",
         "style_lora": "krea2/krea2_retroanime.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.6",
+        "denoise": "0.5",
         "style_lora_clip": "1"
       }
     },
@@ -255,7 +259,7 @@
         "prompt": "Dark expressive brush painting, heavy strokes, dramatic shadows.",
         "style_lora": "krea2/krea2_darkbrush.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.6",
+        "denoise": "0.5",
         "style_lora_clip": "1"
       }
     },
@@ -277,7 +281,7 @@
         "prompt": "Vintage tarot card illustration, ornate border, aged paper.",
         "style_lora": "krea2/krea2_vintagetarot.safetensors",
         "style_lora_strength": "1",
-        "denoise": "0.65",
+        "denoise": "0.5",
         "style_lora_clip": "1"
       }
     },
