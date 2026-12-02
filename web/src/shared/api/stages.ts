@@ -27,6 +27,9 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   fsList: { live: true, stage: '1д' },
   fsMkdir: { live: true, stage: '1д' },
   fsThumbUrl: { live: true, stage: '1д' },
+  // Результаты ComfyUI в ленте (дизайн 02.12, п. 7): корень comfy только для чтения.
+  comfyResults: { live: true, stage: 6 },
+  comfyMeta: { live: true, stage: 6 },
   listPlaces: { live: true, stage: '1д' },
   addPlace: { live: true, stage: '1д' },
   deletePlace: { live: true, stage: '1д' },
