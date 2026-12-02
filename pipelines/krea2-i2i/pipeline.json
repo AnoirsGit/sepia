@@ -1,7 +1,7 @@
 {
   "id": "krea2-i2i",
   "title": "Krea 2 — реализм и стили",
-  "description": "Перерисовка картинки поверх неё же (img2img) на Krea 2 Turbo: доводит до фото или переводит в стиль по официальной LoRA Krea. Денойз — насколько сильно менять: 0,3–0,4 бережно, 0,6–0,7 сильно. По образцу графа PornMaster KR2 i2i.",
+  "description": "Перерисовка картинки поверх неё же (img2img) на Krea 2 Turbo: доводит до фото или переводит в стиль по официальной LoRA Krea. Денойз — насколько сильно менять: 0,3–0,4 бережно, 0,6–0,7 сильно. По образцу графа PN KR2 i2i.",
   "kind": "image",
   "params": [
     {
@@ -30,10 +30,10 @@
       "default": "krea2_turbo_int8_convrot.safetensors",
       "options": [
         "krea2_turbo_int8_convrot.safetensors",
-        "krea2/krea2_pornmaster_fp8.safetensors"
+        "krea2/krea2_pn_fp8.safetensors"
       ],
       "compare": true,
-      "hint": "Krea 2 Turbo — базовая; PornMaster — дообученная на реализм (людях и коже), fp8"
+      "hint": "Krea 2 Turbo — базовая; PN — дообученная на реализм (людях и коже), fp8"
     },
     {
       "name": "negative",
