@@ -26,7 +26,7 @@
       "input": "unet_name",
       "default": "krea2/krea2_pn_fp8.safetensors",
       "compare": true,
-      "hint": "Файлы из models/diffusion_models и unet. Krea 2 Turbo — базовая; PN — дообученная на реализм (людях и коже), fp8",
+      "hint": "Файлы из models/diffusion_models и unet. PN — Krea 2, дообученная на реализм (люди и кожа), fp8. Базовая Turbo удалена 03.12",
       "kind": "diffusion",
       "family": "krea2"
     },
@@ -178,7 +178,7 @@
   "vramGb": 14,
   "estSeconds": 20,
   "models": [
-    "diffusion_models/krea2_turbo_int8_convrot.safetensors",
+    "diffusion_models/krea2/krea2_pn_fp8.safetensors",
     "text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
     "vae/qwen_image_vae.safetensors",
     "ultralytics/bbox/face_yolov9c.pt",
