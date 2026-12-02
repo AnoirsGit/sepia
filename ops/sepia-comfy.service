@@ -17,14 +17,14 @@ StartLimitBurst=3
 [Service]
 Type=simple
 WorkingDirectory=@COMFY@
-Environment="COMFY_FLAGS=--preview-method auto --enable-manager"
+Environment="COMFY_FLAGS=--preview-method auto --enable-manager --max-upload-size 4096"
 Environment=COMFY_PORT=8188
 EnvironmentFile=-%h/.config/sepia/comfy.env
 # Нет видеокарты (драйвер не загружен, карта отвалилась) — отказываемся сразу и с понятной причиной, а не после минуты загрузки.
 ExecStartPre=/usr/bin/nvidia-smi -L
 ExecStart=@COMFY@/venv/bin/python main.py $COMFY_FLAGS
 # Служба считается запущенной, когда ComfyUI ответил на /system_stats: после этого gate и воркер ему верят.
-ExecStartPost=@REPO@/ops/comfy-wait.sh
+ExecStartPost=@REPO@/ops/comfy-wait.sh $MAINPID
 TimeoutStartSec=330
 Restart=on-failure
 RestartSec=10

@@ -149,7 +149,9 @@ systemd (`systemdUnit`, `:15`), кто слушает порт (`listenerPid`, `
 
 - `ops/sepia-comfy.service` — без `[Install]`; `ExecStartPre` проверяет `nvidia-smi -L`; `ExecStart` — python из
   venv с флагами из `~/.config/sepia/comfy.env` (умолчание повторяет алиас `comfy`: `--preview-method auto
-  --enable-manager`; `auto` вместо `none` — ради процентов и превью); `ExecStartPost` — `ops/comfy-wait.sh`;
+  --enable-manager`; `auto` вместо `none` — ради процентов и превью; плюс `--max-upload-size 4096` — иначе ComfyUI
+  не примет большие видео из `fs:`, лимит по умолчанию мал); `ExecStartPost` — `ops/comfy-wait.sh $MAINPID`: скрипт
+  ждёт не только 200 на `/system_stats`, но и что порт слушает именно главный процесс нашей службы;
   `Restart=on-failure`, `RestartSec=10`, не больше трёх запусков за 10 минут, `KillSignal=SIGINT`.
 - `ops/sepia-gate.service` — часть `sepia.target`.
 - `ops/install.sh` ставит всё это; `--dry-run` печатает шаги и ничего не делает. **Я его не запускал.**
@@ -219,3 +221,14 @@ gate → NOTIFY → SSE); фронт — `strip.test.ts`, `executor.mock.test.ts
    прогон sepia; пока не сделано.
 4. **Папка ComfyUI и флаги.** Умолчание — `~/Desktop/ComfyUI` (`COMFY_DIR=… ops/install.sh`) и флаги как в алиасе;
    свои флаги — в `~/.config/sepia/comfy.env` строкой `COMFY_FLAGS="…"`.
+
+
+### Поправки после ревью (02.12.2026)
+
+- Слушателя порта gate спрашивает всегда, даже когда `/system_stats` молчит, и ищет `main.py` с рабочей папкой ComfyUI
+  в `/proc` (папка — `COMFY_DIR`, по умолчанию родитель `MODELS_ROOT`). Чужой процесс на порту или поднимающийся
+  чужой `main.py` — состояние `external`, «ComfyUI запущен не нами и ещё не отвечает», запуска нет.
+- `reset-failed` — только по «Запустить» после неудачи и не чаще раза в 10 минут; повтор по кнопке не раньше 30 с
+  после неудачи. `desired: up` не снимает паузу: пока `hold_until` в будущем, gate его игнорирует.
+- Остановка (в паузе и по простою) не гасит ComfyUI, пока есть прогон с шагом `submitting`/`submitted`: иначе
+  история задач для несобранных шагов пропадёт.

@@ -293,3 +293,58 @@ test('ручной выбор семейства: приоритет, прове
   assert.equal(cleared.json().family, 'krea')
   assert.match((await run([{ name: 'krea/plain.safetensors', strength: 1 }])).json().message, /не из семейства/)
 })
+
+test('скачивание дольше срока на соединение доходит: срок только до заголовков', async () => {
+  const dir = await root()
+  const body = st({ ss_output_name: 'медленная' })
+  const fetchFn = (async (_u: URL | string, init?: RequestInit) => {
+    let i = 0
+    const half = Math.floor(body.length / 2)
+    const parts = [body.subarray(0, half), body.subarray(half)]
+    const rs = new ReadableStream({
+      async pull(c) {
+        if (init?.signal?.aborted) return c.error(new Error('abort'))
+        await new Promise((r) => setTimeout(r, 120)) // тело идёт дольше connectMs
+        if (init?.signal?.aborted) return c.error(new Error('abort'))
+        if (i < parts.length) c.enqueue(new Uint8Array(parts[i++]!)); else c.close()
+      },
+    })
+    init?.signal?.addEventListener('abort', () => { try { rs.cancel() } catch { /* уже закрыт */ } })
+    return new Response(rs)
+  }) as typeof fetch
+  const logs: string[] = []
+  await startFetch(dir, 'qwen', 'https://huggingface.co/a/b/resolve/x/slow.safetensors', { fetchFn, connectMs: 60, log: (m) => logs.push(m) })
+  await waitDownloads()
+  assert.deepEqual((await listLoras(dir, 'qwen')).map((f) => f.name), ['qwen/slow.safetensors'], logs.join('\n'))
+})
+
+test('тело молчит дольше idleMs — загрузка обрывается, .part убран', async () => {
+  const dir = await root()
+  const fetchFn = (async () => new Response(new ReadableStream({ pull: () => new Promise(() => {}) }))) as typeof fetch
+  const logs: string[] = []
+  await startFetch(dir, 'qwen', 'https://huggingface.co/a/b/resolve/x/stuck.safetensors', { fetchFn, idleMs: 80, log: (m) => logs.push(m) })
+  await waitDownloads()
+  assert.match(logs.join('\n'), /не скачалась/)
+  assert.deepEqual((await readdir(join(dir, 'qwen'))).filter((n) => n.startsWith('.')), [])
+})
+
+test('settle не затирает файл: одновременные загрузки одного имени получают -2, -3', async () => {
+  const { storeLora } = await import('../src/loras.ts')
+  const dir = await root()
+  const mk = (tag: string) => storeLora(dir, 'qwen', 'same.safetensors', Readable.from([st({ ss_output_name: tag })]))
+  const got = await Promise.all([mk('a'), mk('b'), mk('c')])
+  assert.deepEqual(got.map((f) => f.name).sort(), ['qwen/same-2.safetensors', 'qwen/same-3.safetensors', 'qwen/same.safetensors'])
+  assert.deepEqual(new Set(got.map((f) => f.title)), new Set(['a', 'b', 'c']))
+})
+
+test('listLoras удаляет .part старше суток и не трогает свежий', async () => {
+  const { utimes } = await import('node:fs/promises')
+  const dir = await root()
+  await mkdir(join(dir, 'qwen'))
+  const old = join(dir, 'qwen', '.fetch-old.part'), fresh = join(dir, 'qwen', '.fetch-new.part')
+  await writeFile(old, 'x'); await writeFile(fresh, 'x')
+  const t = new Date(Date.now() - 25 * 3600_000)
+  await utimes(old, t, t)
+  await listLoras(dir)
+  assert.deepEqual((await readdir(join(dir, 'qwen'))).sort(), ['.fetch-new.part'])
+})

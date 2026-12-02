@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { assignTitles, buildPipeline, cleanGraph, familyOf, ImportError, sanitizeGraph } from '../server/src/importer.ts'
+import { assignTitles, buildPipeline, cleanGraph, familyOf, ImportError, isSettingsWrite, sanitizeGraph } from '../server/src/importer.ts'
 import { checkAgainstWorkflow, pipelineSchema } from '../server/src/pipelines.ts'
 import { run as checkPipelines } from '../server/src/cli/check-pipelines.ts'
 
@@ -53,6 +53,9 @@ async function toApi(wf) {
   const browser = await chromium.launch({ executablePath: a.browser, headless: true, args: ['--no-sandbox'] })
   try {
     const page = await browser.newPage()
+    // Фронтенд ComfyUI при загрузке может писать настройки (/api/settings) и userdata (/api/userdata): это
+    // состояние владельца, не наше. Все такие записи обрываем, чтение пропускаем.
+    await page.route('**/*', (route) => (isSettingsWrite(route.request().method(), route.request().url()) ? route.abort() : route.continue()))
     await page.goto(a.comfy)
     await page.waitForFunction(() => window.app && window.app.graph, null, { timeout: 60000 })
     // patchright по умолчанию исполняет в изолированном мире, а app живёт в основном: четвёртый аргумент — false.
@@ -62,6 +65,16 @@ async function toApi(wf) {
     }, wf, undefined, false)
   } finally {
     await browser.close()
+  }
+}
+
+async function objectInfo() {
+  // Полный object_info: по нему отличаем список вариантов от свободной строки. Нет — работает список разрешённых имён.
+  try {
+    const r = await fetch(`${a.comfy}/object_info`, { signal: AbortSignal.timeout(20000) })
+    return r.ok ? await r.json() : null
+  } catch {
+    return null
   }
 }
 
@@ -83,7 +96,7 @@ try {
   const loraName = await loraFile(typeof firstUnet === 'string' ? firstUnet : undefined)
   const { graph: cleaned, report: c } = cleanGraph(api, { output: a.output, loraName })
   const { graph: titled } = assignTitles(cleaned)
-  const { graph, report: s } = sanitizeGraph(titled, a.id)
+  const { graph, report: s } = sanitizeGraph(titled, a.id, { objectInfo: await objectInfo(), loraName })
   const { pipeline, notes } = buildPipeline(graph, {
     id: a.id, title: a.title, ...(a.group ? { group: { id: a.group, ...(a['group-label'] ? { label: a['group-label'] } : {}) }, variant: a.variant } : {}),
     ...(a.vram ? { vramGb: Number(a.vram) } : {}), ...(a.est ? { estSeconds: Number(a.est) } : {}),
@@ -102,8 +115,11 @@ try {
   list('Обойдено проходных нод', c.passthrough)
   list('LoRA Manager → обычный LoraLoader, сила 0', c.loraManager)
   list('Слито одинаковых загрузчиков', c.merged)
-  list('Заменены тексты на нейтральные (ваши в репозиторий не попали)', s.prompts)
+  list('Заменены тексты промптов на нейтральные', s.prompts)
+  list('Стёрты прочие строковые входы', s.blanked)
   list('Заменены личные имена файлов', s.files)
+  list('Строковые входы оставлены как есть (значения не печатаю; просмотрите глазами)', s.untouched)
+  say('Импортированный граф лежит в data/pipelines — вне git, и так задумано. В pipelines/ его не переносите, пока не прочитали workflow.api.json целиком.')
   say(`Параметры (${pipeline.params.length}):`)
   for (const p of pipeline.params) say(`  - ${p.name}: «${p.node}».${p.input}${p.type === 'model' ? ` [${p.kind}${p.family ? `, ${p.family}` : ''}]` : ''}${p.default !== undefined && p.type !== 'text' ? ` = ${p.default}` : ''}`)
   say(`Модели (${pipeline.models.length}):`)

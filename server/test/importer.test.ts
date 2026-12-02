@@ -167,3 +167,67 @@ test('каталог: свои пайплайны читаются вторым 
   assert.ok(d.items.has('krea2-i2i'))
   assert.equal(d.problems.length, 1)
 })
+
+// ——— правки после ревью: чистка всех строк ———
+
+import { isSettingsWrite } from '../src/importer.ts'
+
+const secretGraph = (): Workflow => ({
+  '1': { class_type: 'CLIPLoader', inputs: { clip_name: 'krea2/te.safetensors', type: 'qwen' }, _meta: { title: 'SECRET title' } },
+  '2': { class_type: 'CLIPTextEncodeFlux', inputs: { clip: ['1', 0], clip_l: 'SECRET clip_l', t5xxl: 'SECRET t5', guidance: 3.5 }, _meta: { title: 'Positive' } },
+  '3': { class_type: 'CLIPTextEncodeSDXL', inputs: { clip: ['1', 0], text_g: 'SECRET g', text_l: 'SECRET l' }, _meta: { title: 'Negative' } },
+  '4': { class_type: 'ImpactWildcardEncode', inputs: { clip: ['1', 0], wildcard_text: 'SECRET wild', populated_text: 'SECRET pop' }, _meta: { title: 'Face prompt' } },
+  '5': { class_type: 'PrimitiveStringMultiline', inputs: { value: 'SECRET linked' }, _meta: { title: 'str' } },
+  '6': { class_type: 'CLIPTextEncode', inputs: { clip: ['1', 0], text: ['5', 0] }, _meta: { title: 'Positive 2' } },
+  '7': { class_type: 'LoraLoaderModelOnly', inputs: { model: ['9', 0], lora_name: 'SECRET_lora.safetensors', strength_model: 1 }, _meta: { title: 'Style LoRA' } },
+  '8': { class_type: 'KSampler', inputs: { sampler_name: 'euler', scheduler: 'simple', seed: 7, note: 'SECRET note' }, _meta: { title: 'KSampler' } },
+  '9': { class_type: 'UNETLoader', inputs: { unet_name: 'krea2/m.safetensors', weight_dtype: 'default' }, _meta: { title: 'Model' } },
+})
+
+test('чистка: ни одна строка, кроме перечислений, не остаётся; отчёт без значений', () => {
+  for (const objectInfo of [null, undefined]) {
+    const { graph, report } = sanitizeGraph(assignTitles(secretGraph()).graph, 'x', { objectInfo, loraName: 'krea2/stub.safetensors' })
+    assert.ok(!JSON.stringify(graph).includes('SECRET'), 'нашли личное: ' + JSON.stringify(graph).match(/SECRET[^"]*/g))
+    assert.equal(graph['7']!.inputs.lora_name, 'krea2/stub.safetensors')
+    assert.equal(graph['9']!.inputs.unet_name, 'krea2/m.safetensors')
+    assert.equal(graph['8']!.inputs.sampler_name, 'euler')
+    assert.ok(report.untouched.some((u) => u.endsWith('.unet_name')))
+    assert.ok(!JSON.stringify(report).includes('SECRET'), 'в отчёте значений нет')
+  }
+})
+
+test('чистка: с object_info свободный STRING стирается, список вариантов остаётся (структурное правило)', () => {
+  const objectInfo = { MyNode: { input: { required: { mood: [['a', 'b']], memo: ['STRING', {}], kind: ['COMBO', { options: ['x'] }] } } } }
+  const g: Workflow = { '1': { class_type: 'MyNode', inputs: { mood: 'a', memo: 'SECRET', kind: 'x' }, _meta: { title: 'MyNode' } } }
+  const { graph, report } = sanitizeGraph(g, 'x', { objectInfo })
+  assert.deepEqual(graph['1']!.inputs, { mood: 'a', memo: '', kind: 'x' })
+  assert.deepEqual(report.untouched.sort(), ['1 «MyNode».kind', '1 «MyNode».mood'])
+})
+
+test('заголовки: чужой заголовок латиницей не сохраняется', () => {
+  const { graph } = assignTitles({ '1': { class_type: 'ShowText', inputs: {}, _meta: { title: 'my secret prompt about X' } } })
+  assert.equal(graph['1']!._meta!.title, 'ShowText')
+})
+
+test('параметры: текст кодировщика по связи — литерал источника или нейтральная фраза, не «12,0»', () => {
+  const g: Workflow = {
+    '1': { class_type: 'PrimitiveStringMultiline', inputs: { value: 'literal from node' }, _meta: { title: 'a' } },
+    '2': { class_type: 'CLIPTextEncode', inputs: { text: ['1', 0] }, _meta: { title: 'Positive' } },
+    '3': { class_type: 'StringConcatenate', inputs: { string_a: ['1', 0], string_b: 'x' }, _meta: { title: 'c' } },
+    '4': { class_type: 'CLIPTextEncode', inputs: { text: ['3', 0] }, _meta: { title: 'Negative' } },
+    '5': { class_type: 'KSampler', inputs: { positive: ['2', 0], negative: ['4', 0], steps: 20 }, _meta: { title: 'KSampler' } },
+    '6': { class_type: 'SaveImage', inputs: { images: ['5', 0], filename_prefix: 'x' }, _meta: { title: 'Save' } },
+  }
+  const { pipeline } = buildPipeline(g, { id: 'x', title: 'X' })
+  const d = (n: string) => String(pipeline.params.find((p) => p.name === n)!.default)
+  assert.equal(d('prompt'), 'literal from node')
+  assert.ok(!/12,0|,/.test(d('negative').slice(0, 5)) && d('negative') !== '3,0')
+})
+
+test('перехват настроек: запись в /api/settings, /api/userdata и /settings обрывается, чтение — нет', () => {
+  assert.equal(isSettingsWrite('POST', 'http://127.0.0.1:8188/api/settings/Comfy.X'), true)
+  assert.equal(isSettingsWrite('PUT', 'http://127.0.0.1:8188/api/userdata/workflows%2Fa.json'), true)
+  assert.equal(isSettingsWrite('POST', 'http://127.0.0.1:8188/settings'), true)
+  assert.equal(isSettingsWrite('GET', 'http://127.0.0.1:8188/api/settings'), false)
+  assert.equal(isSettingsWrite('POST', 'http://127.0.0.1:8188/api/prompt'), false)
+})
