@@ -49,7 +49,11 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
   switch (type) {
     case 'run.queued': return 'прогон поставлен в очередь'
     case 'run.claimed': return 'прогон взят в работу'
-    case 'run.waiting_comfy': return `жду ComfyUI: ${payload.reason ?? 'не отвечает'}`
+    case 'run.waiting_comfy': {
+      // Причина от gate («пауза до 03:00», «жду ComfyUI: запускается…») — готовая фраза; прежняя «не отвечает» — с приставкой.
+      const why = typeof payload.reason === 'string' ? payload.reason : ''
+      return !why || why === 'не отвечает' || why.startsWith('ComfyUI не отвечает') ? `жду ComfyUI: ${why || 'не отвечает'}` : why
+    }
     case 'run.comfy_back': return 'ComfyUI снова отвечает'
     case 'run.reclaimed': return 'воркер упал, прогон подобрал другой'
     case 'step.submitted': return `шаг ${seq} отправлен`

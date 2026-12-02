@@ -14,3 +14,4 @@
 | 1в | [01c-wait-not-fail.md](01c-wait-not-fail.md) | ✅ 02.12.2026 |
 | 1г | [01d-paths-guard.md](01d-paths-guard.md) | ✅ 02.12.2026 |
 | 2 | [02-no-duplicates.md](02-no-duplicates.md) | ✅ 02.12.2026 |
+| 3 из дизайна 02.12 | [03-gate-and-comfy-lifecycle.md](03-gate-and-comfy-lifecycle.md) — запуск ComfyUI по требованию, «Играю до …», «Карта» | ✅ 02.12.2026 (живой запуск службы ждёт слова владельца) |

@@ -12,7 +12,8 @@
     "test": "node --test --test-concurrency=2 test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "check:pipelines": "node src/cli/check-pipelines.ts",
-    "worker": "node src/worker-main.ts"
+    "worker": "node src/worker-main.ts",
+    "gate": "node src/gate-main.ts"
   },
   "dependencies": {
     "fastify": "^5.0.0",

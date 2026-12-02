@@ -21,6 +21,8 @@ import { sendFile } from './files.ts'
 import { GuardError, readablePath, resolveIn, takenIn } from './guard.ts'
 import { publicRoots } from './roots.ts'
 import { gpuStatus } from './comfy.ts'
+import { executorView, setDesired, setHold, viewOf } from './executor.ts'
+import type { LiveHub } from './live.ts'
 import { ping, schemaReady } from './db.ts'
 import { planOutputs } from './naming.ts'
 import { makeQuote, validateParams } from './quote.ts'
@@ -36,6 +38,7 @@ export interface Deps {
   pool: pg.Pool | null // null — базу не подключали (тесты)
   info?: ObjectInfo // типы входов нод от ComfyUI с кэшем в data/; тесты подставляют свой
   families?: FamilyStore // ручной выбор семейства; без него — файл из config.familiesFile
+  live?: LiveHub // проценты задач ComfyUI из NOTIFY gate; без него /comfy/live молчит, а в очереди нет процентов
 }
 
 function fail(reply: FastifyReply, status: number, error: string, message: string, stage?: number) {
@@ -159,6 +162,64 @@ export function buildApp(deps: Deps): FastifyInstance {
     })
 
     r.get('/gpu', async () => gpuStatus(config.comfyUrl))
+
+    // Исполнитель (шаг 3). Сервер ComfyUI не зовёт и не запускает: он читает строку, которую пишет sepia-gate,
+    // и пишет в неё только желание владельца (`desired`, `hold_until`) — gate исполняет его на своём круге.
+    const viewNow = async () => (pool ? executorView(pool, config.executorName, Date.now(), config.gate.staleMs) : viewOf(null, config.executorName, Date.now(), config.gate.staleMs))
+    const exposed = ({ gate: _g, queue: _q, queueAt: _a, ...ex }: Awaited<ReturnType<typeof viewNow>>) => ex
+    const execNeedsDb = (reply: FastifyReply) => fail(reply, 503, 'not_ready', 'База не подключена: состояние исполнителя хранится в ней.')
+
+    r.get('/executor', async () => exposed(await viewNow()))
+
+    r.post<{ Body: { desired?: unknown } }>('/executor/desired', async (req, reply) => {
+      const d = req.body?.desired
+      if (d !== 'up' && d !== 'auto') return fail(reply, 400, 'bad_params', 'desired — «up» (запустить) или «auto» (автоматика, снять паузу).')
+      if (!pool) return execNeedsDb(reply)
+      await setDesired(pool, config.executorName, d)
+      return exposed(await viewNow())
+    })
+
+    r.post<{ Body: { until?: unknown } }>('/executor/hold', async (req, reply) => {
+      const until = req.body?.until
+      if (until !== null && typeof until !== 'string') return fail(reply, 400, 'bad_params', 'until — время конца паузы (ISO) или null, чтобы снять паузу.')
+      let at: Date | null = null
+      if (typeof until === 'string') {
+        at = new Date(until)
+        if (Number.isNaN(at.getTime())) return fail(reply, 400, 'bad_params', 'until не похоже на время.')
+        if (at.getTime() <= Date.now()) return fail(reply, 400, 'bad_params', 'Время конца паузы уже прошло.')
+        if (at.getTime() > Date.now() + 7 * 24 * 3600_000) return fail(reply, 400, 'bad_params', 'Пауза — не дольше недели.')
+      }
+      if (!pool) return execNeedsDb(reply)
+      await setHold(pool, config.executorName, at)
+      return exposed(await viewNow())
+    })
+
+    // Снимок очереди ComfyUI, который сделал gate: идущая и ждущие, у каждой — наша или чужая. Проценты — только нашим:
+    // ComfyUI шлёт их лишь тому, кто поставил задачу.
+    r.get('/comfy/queue', async () => {
+      const v = await viewNow()
+      const running = v.queue.filter((j) => j.status === 'running').map((j) => {
+        const p = j.source === 'sepia' ? deps.live?.progressOf(j.id) : null
+        return p ? { ...j, progress: p } : j
+      })
+      return { state: v.state, at: v.queueAt, running, pending: v.queue.filter((j) => j.status === 'pending') }
+    })
+
+    // Живой поток процентов (SSE). Событие `progress`: { id, value, max, percent }; `done`: { id, ok }.
+    r.get('/comfy/live', (req, reply) => {
+      reply.hijack()
+      const res = reply.raw
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' })
+      res.write(': sepia\n\n')
+      const hub = deps.live
+      const send = (m: import('./gate.ts').LiveMsg) => {
+        if (m.t === 'progress') res.write(`event: progress\ndata: ${JSON.stringify({ id: m.id, value: m.v, max: m.m, percent: Math.max(0, Math.min(100, Math.round((m.v / m.m) * 100))) })}\n\n`)
+        else if (m.t === 'done') res.write(`event: done\ndata: ${JSON.stringify({ id: m.id, ok: m.ok })}\n\n`)
+      }
+      hub?.on('msg', send)
+      const beat = setInterval(() => res.write(': жив\n\n'), 15_000)
+      req.raw.on('close', () => { clearInterval(beat); hub?.off('msg', send) })
+    })
 
     // Быстрые сверху: первым идёт то, что запускают чаще и что дешевле по времени карты (апскейл).
     r.get('/pipelines', async () =>

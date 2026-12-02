@@ -14,6 +14,11 @@ export type Stage = 0 | 1 | '1б' | 2 | 3 | 4 | 5 | 6
 export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   health: { live: true, stage: 0 },
   gpu: { live: true, stage: 0 },
+  // Шаг 3: исполнитель и «Карта» — строка executors и снимок очереди, которые пишет sepia-gate.
+  executor: { live: true, stage: 3 },
+  setDesired: { live: true, stage: 3 },
+  setHold: { live: true, stage: 3 },
+  comfyQueue: { live: true, stage: 3 },
   listPipelines: { live: true, stage: 0 },
   getPipeline: { live: true, stage: 0 },
   upload: { live: true, stage: 0 },
@@ -64,5 +69,5 @@ export function stageInfo(method: keyof Api): { live: boolean; locked: boolean; 
 /** Идёт ли хоть что-то на подделке: тогда сверху полоса «демо-данные». */
 // «Демо-данные» — только если на экране есть то, что правда с подделки. Кнопки «Стоп» и «согласие» данных не показывают,
 // поэтому полоса в рабочей сборке (VITE_API=http) исчезает, пока все методы, отдающие данные, живые.
-const DATA_METHODS: Array<keyof Api> = ['gpu', 'listPipelines', 'getPipeline', 'listRuns', 'getRun', 'recentRuns', 'resultsFor', 'listOutputDirs']
+const DATA_METHODS: Array<keyof Api> = ['gpu', 'executor', 'comfyQueue', 'listPipelines', 'getPipeline', 'listRuns', 'getRun', 'recentRuns', 'resultsFor', 'listOutputDirs']
 export const isDemo: boolean = apiMode === 'mock' || DATA_METHODS.some((m) => !stages[m].live)

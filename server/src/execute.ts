@@ -23,6 +23,7 @@ import { imageSize } from './imagesize.ts'
 import { probeVideo } from './probe.ts'
 import { ComfyJobLost, ComfyUnreachable, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
+import { RunPaused } from './executor.ts'
 
 export interface ExecDeps {
   pool: pg.Pool
@@ -30,6 +31,8 @@ export interface ExecDeps {
   catalog: Catalog
   comfy: ComfyClient
   log?: (m: string) => void
+  /** Проверка на границе шагов: фраза — владелец играет, прогон надо отпустить; null — работаем дальше. */
+  pause?: () => Promise<string | null>
 }
 
 /**
@@ -82,6 +85,9 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
     if (s.status === 'succeeded') continue // готовое не трогаем; остальное — через сверку в doStep
     if (s.status === 'unknown') { unknown++; continue } // исход не выяснен: сам не решаю, решает человек (правило 2)
     if (!alive()) return
+    // «Играю до …»: текущий шаг дошёл до конца, новый не начинаем. RunPaused воркер превращает в release с этой причиной.
+    const why = await d.pause?.()
+    if (why) throw new RunPaused(why)
     const { item, variant } = itemOf(input, s.seq)
     try {
       await doStep(d, lp, input, lease, s.seq, item, variant, plan.files[s.seq - 1]!.path, alive)

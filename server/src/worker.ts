@@ -11,7 +11,7 @@ export interface WorkerOptions {
   exclusive?: boolean // одна карта — один прогон: не брать новый, пока жив другой
   /** Работа над прогоном. `alive()` — не забрали ли аренду: долгая работа проверяет её между кусками. */
   /** Готова ли карта принять работу. Нет — прогон не берётся, воркер ждёт с нарастающей паузой. */
-  ready?: () => Promise<boolean>
+  ready?: () => Promise<boolean | { ok: boolean; reason?: string }>
   /** Ошибка работы — «нет связи»? Тогда причина (текст), и прогон отпускается назад в очередь, а не падает. */
   waiting?: (e: unknown) => string | null
   work: (lease: Lease, alive: () => boolean) => Promise<void>
@@ -59,15 +59,23 @@ export async function runOne(pool: pg.Pool, lease: Lease, o: WorkerOptions): Pro
 export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void> {
   const log = o.log ?? (() => {})
   let downSince: Date | null = null // не null — карта недоступна; одна строка в лог на смену состояния, не на тик
+  let downReason = ''
   let pause = o.idleMs
   while (!o.stop?.aborted) {
     if (o.ready) {
       let ok = false
-      try { ok = await o.ready() } catch { /* проверка упала — считаем, что карта не готова */ }
+      let why: string | undefined
+      try {
+        const r = await o.ready()
+        ok = typeof r === 'boolean' ? r : r.ok
+        why = typeof r === 'boolean' ? undefined : r.reason
+      } catch { /* проверка упала — считаем, что карта не готова */ }
       if (!ok) {
         try {
-          if (!downSince) { downSince = new Date(); log('ComfyUI не отвечает — прогоны не беру, жду') }
-          await markWaitingComfy(pool, downSince)
+          if (!downSince) downSince = new Date()
+          const reason = why || 'не отвечает'
+          if (reason !== downReason) { downReason = reason; log(reason === 'не отвечает' ? 'ComfyUI не отвечает — прогоны не беру, жду' : `прогоны не беру: ${reason}`) }
+          await markWaitingComfy(pool, downSince, reason)
         } catch (e) {
           log(`не смог записать причину ожидания: ${e instanceof Error ? e.message : e}`)
         }
@@ -79,6 +87,7 @@ export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void>
       if (downSince) {
         log('ComfyUI снова отвечает')
         downSince = null
+        downReason = ''
         try { await markComfyBack(pool) } catch (e) { log(`не смог снять причину ожидания: ${e instanceof Error ? e.message : e}`) }
       }
     }
