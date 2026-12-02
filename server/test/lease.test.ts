@@ -108,7 +108,7 @@ test('вопрос 2: воркер убит kill -9 посреди работы 
   const run = await newRun()
   // Настоящий процесс воркера: аренда 2 с, «работа» 30 с — убьём его посреди.
   const child = spawn(process.execPath, [new URL('../src/worker-main.ts', import.meta.url).pathname], {
-    env: { ...process.env, DATABASE_URL: db.url, LEASE_SECONDS: '2', WORK_MS: '30000', WORKER_NAME: 'doomed' },
+    env: { ...process.env, DATABASE_URL: db.url, LEASE_SECONDS: '2', WORK_MS: '30000', WORKER_NAME: 'doomed', EXCLUSIVE: '0' },
     stdio: 'ignore',
   })
   try {

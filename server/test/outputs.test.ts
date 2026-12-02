@@ -83,11 +83,9 @@ test('/outputs/plan и /quote отвергают плохой save; хэш за�
   assert.equal((await post(app, '/outputs/plan', { pipelineId: 'нет', params: {} })).statusCode, 404)
 })
 
-test('/results — заглушка этапа 1б; ApiError.stage — число, поэтому stage 1 и «1б» в тексте', async () => {
+test('/results без базы — 503 not_ready', async () => {
   const { app } = await appWithRoot()
   const res = await app.inject({ url: '/results?item=a.png' })
-  assert.equal(res.statusCode, 501)
-  assert.equal(res.json().stage, 1)
-  assert.match(res.json().message, /1б/)
-  assert.equal((await app.inject({ url: '/api/results' })).statusCode, 501)
+  assert.equal(res.statusCode, 503)
+  assert.equal(res.json().error, 'not_ready')
 })

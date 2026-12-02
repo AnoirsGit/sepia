@@ -22,7 +22,7 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   // Папки и имена результатов сервер считает уже сейчас; сравнение по файлу появится вместе с настоящими результатами (1б).
   listOutputDirs: { live: true, stage: 0 },
   planOutputs: { live: true, stage: 0 },
-  resultsFor: { live: false, stage: '1б' },
+  resultsFor: { live: true, stage: '1б' },
   createRun: { live: true, stage: 1 },
   listRuns: { live: true, stage: 1 },
   getRun: { live: true, stage: 1 },

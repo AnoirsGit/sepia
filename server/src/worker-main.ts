@@ -1,31 +1,38 @@
-// Запуск воркера отдельным процессом: `npm run worker -w server`.
+// Запуск воркера отдельным процессом: `npm run worker`.
 // Отдельный процесс нарочно: его убивают в тестах (kill -9), а сервер при этом продолжает отвечать.
 import { hostname } from 'node:os'
 import { createPool, migrateUntilReady } from './db.ts'
 import { loadConfig } from './config.ts'
+import { loadPipelines } from './pipelines.ts'
+import { executeRun } from './execute.ts'
+import { ComfyClient } from './providers/comfy.ts'
 import { workerLoop } from './worker.ts'
 
 const config = loadConfig()
 const pool = createPool(config.databaseUrl)
 pool.on('error', (e) => console.warn('соединение с базой оборвалось:', e.message))
 await migrateUntilReady(pool)
+const catalog = await loadPipelines(config.pipelinesDir)
 
 const owner = process.env.WORKER_NAME ?? `${hostname()}:${process.pid}`
-// Шаг 1: шаги ещё не выполняются. WORK_MS — сколько «работает» прогон: тестам нужно время, чтобы убить воркер посреди.
-const workMs = Number(process.env.WORK_MS ?? 0)
+// WORK_MS — «работа-заглушка» шага 1: тестам очереди нужен воркер, который не ходит в ComfyUI.
+const stubMs = process.env.WORK_MS === undefined ? null : Number(process.env.WORK_MS)
+const log = (m: string) => console.log(`[${owner}] ${m}`)
 
 const stop = new AbortController()
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => stop.abort())
 
-console.log(`воркер ${owner}: аренда ${config.leaseSeconds} с`)
+console.log(`воркер ${owner}: аренда ${config.leaseSeconds} с, ${stubMs === null ? `ComfyUI ${config.comfyUrl}` : `заглушка ${stubMs} мс`}`)
 await workerLoop(pool, {
   owner,
   leaseSeconds: config.leaseSeconds,
   idleMs: 1000,
+  exclusive: process.env.EXCLUSIVE !== '0', // одна карта — один прогон; 0 — только для тестов очереди
   stop: stop.signal,
-  log: (m) => console.log(`[${owner}] ${m}`),
-  work: async () => {
-    if (workMs) await new Promise((r) => setTimeout(r, workMs))
-  },
+  log,
+  work:
+    stubMs === null
+      ? (lease, alive) => executeRun({ pool, config, catalog, comfy: new ComfyClient(config.comfyUrl), log }, lease, alive)
+      : async () => { if (stubMs) await new Promise((r) => setTimeout(r, stubMs)) },
 })
 await pool.end()

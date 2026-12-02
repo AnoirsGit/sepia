@@ -1,5 +1,5 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
-import { createRun, getRun, listRuns } from './runs.ts'
+import { createRun, getRun, listRuns, resultsFor } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -32,7 +32,6 @@ function fail(reply: FastifyReply, status: number, error: string, message: strin
 
 // Заглушки: адрес из контракта есть, настоящая работа — на этапе из таблицы контракта.
 const STUBS: Array<{ method: 'GET' | 'POST'; url: string; stage: number; note?: string }> = [
-  { method: 'GET', url: '/results', stage: 1, note: ' (этап 1б)' }, // ApiError.stage — число, поэтому «1б» говорим словами
   { method: 'POST', url: '/runs/:id/cancel', stage: 4 },
   { method: 'POST', url: '/runs/:id/approve', stage: 5 },
   { method: 'GET', url: '/runs/:id/events', stage: 4 },
@@ -208,6 +207,12 @@ export function buildApp(deps: Deps): FastifyInstance {
     })
 
     r.get('/runs', async (_req, reply) => needDb(reply) ?? listRuns(pool!))
+
+    r.get<{ Querystring: { item?: string } }>('/results', async (req, reply) => {
+      if (needDb(reply)) return reply
+      if (!req.query.item) return fail(reply, 400, 'bad_params', 'Нужен ?item=<имя загруженного файла>.')
+      return resultsFor(pool!, req.query.item)
+    })
 
     r.get<{ Params: { id: string } }>('/runs/:id', async (req, reply) => {
       if (needDb(reply)) return reply

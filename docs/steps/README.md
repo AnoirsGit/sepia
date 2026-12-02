@@ -10,3 +10,4 @@
 | Шаг | Файл | Статус |
 |---|---|---|
 | 1 | [01-queue-and-lease.md](01-queue-and-lease.md) | ✅ 02.12.2026 |
+| 1б | [01b-first-real-upscale.md](01b-first-real-upscale.md) | ✅ 02.12.2026 |

@@ -109,6 +109,21 @@ function toRun(r: RunRow): Run {
   }
 }
 
+/**
+ * Все готовые результаты одного исходного файла — из любых прогонов и пайплайнов (сравнение «по файлу»).
+ * Файл шага считается из номера (itemOf), поэтому сначала находим прогоны, где этот файл есть, потом шаги.
+ */
+export async function resultsFor(pool: pg.Pool, item: string): Promise<Array<{ run: Run; step: Step }>> {
+  const { rows } = await pool.query<{ id: string }>(
+    "SELECT id FROM runs WHERE input->'items' ? $1 ORDER BY created_at DESC LIMIT 50", [item])
+  const out: Array<{ run: Run; step: Step }> = []
+  for (const { id } of rows) {
+    const d = await getRun(pool, id)
+    for (const step of d?.steps ?? []) if (step.item === item && step.status === 'succeeded' && step.result) out.push({ run: d!.run, step })
+  }
+  return out
+}
+
 /** Свежие сверху; сто последних — на экране очереди больше не нужно. */
 export async function listRuns(pool: pg.Pool): Promise<Run[]> {
   const { rows } = await pool.query<RunRow>(`${RUN_SELECT} ORDER BY r.created_at DESC LIMIT 100`)

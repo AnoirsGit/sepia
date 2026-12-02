@@ -7,6 +7,7 @@ export interface WorkerOptions {
   owner: string // имя воркера: видно в базе в lease_owner и в событиях
   leaseSeconds: number // сколько живёт аренда без пульса
   idleMs: number // пауза, когда брать нечего
+  exclusive?: boolean // одна карта — один прогон: не брать новый, пока жив другой
   /** Работа над прогоном. `alive()` — не забрали ли аренду: долгая работа проверяет её между кусками. */
   work: (lease: Lease, alive: () => boolean) => Promise<void>
   log?: (m: string) => void
@@ -49,7 +50,7 @@ export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void>
   while (!o.stop?.aborted) {
     let lease: Lease | null = null
     try {
-      lease = await claim(pool, o.owner, o.leaseSeconds)
+      lease = await claim(pool, o.owner, o.leaseSeconds, { exclusive: o.exclusive })
     } catch (e) {
       log(`не смог взять прогон: ${e instanceof Error ? e.message : e}`)
     }

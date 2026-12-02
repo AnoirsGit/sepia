@@ -23,14 +23,21 @@ export interface Lease {
  *
  * Возвращает null, если брать нечего.
  */
-export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number): Promise<Lease | null> {
+export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number, opts: { exclusive?: boolean } = {}): Promise<Lease | null> {
   const c = await pool.connect()
   try {
     await c.query('BEGIN')
+    if (opts.exclusive) {
+      // Одна карта — один прогон (шаг 1б). Замок на всё «посмотреть, нет ли живого, и взять»: без него два
+      // воркера одновременно увидят «живых нет» и возьмут два разных прогона. Замок снимается с концом транзакции.
+      await c.query('SELECT pg_advisory_xact_lock(7140)')
+    }
     const { rows } = await c.query<{ id: string; attempt: number; was: string }>(
       `WITH picked AS (
          SELECT id, status AS was FROM runs
-         WHERE status = 'queued' OR (status IN ('running', 'cancelling') AND lease_until < now())
+         WHERE (status = 'queued' OR (status IN ('running', 'cancelling') AND lease_until < now()))
+           AND ($3::boolean IS NOT TRUE OR NOT EXISTS (
+             SELECT 1 FROM runs live WHERE live.status IN ('running', 'cancelling') AND live.lease_until >= now()))
          ORDER BY created_at
          FOR UPDATE SKIP LOCKED
          LIMIT 1)
@@ -42,7 +49,7 @@ export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number):
          updated_at = now()
        FROM picked WHERE r.id = picked.id
        RETURNING r.id, r.attempt, picked.was`,
-      [owner, leaseSeconds],
+      [owner, leaseSeconds, opts.exclusive ?? false],
     )
     const row = rows[0]
     if (row) {
@@ -83,6 +90,48 @@ export async function finish(pool: pg.Pool, lease: Lease, outcome: { status: 'su
       [lease.runId, lease.owner, lease.attempt, outcome.status, outcome.error ?? null],
     )
     if (r.rowCount === 1) await addEvent(c, lease.runId, outcome.status === 'succeeded' ? 'run.succeeded' : 'run.failed', { owner: lease.owner, attempt: lease.attempt, ...(outcome.error ? { error: outcome.error } : {}) })
+    await c.query('COMMIT')
+    return r.rowCount === 1
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+/**
+ * Записать шаг — тоже под ограждающим номером. Сначала строка прогона (условно, по аренде), потом шаг, потом
+ * событие — в одной транзакции. Аренду забрали — ничего не пишется, возвращается false.
+ */
+export async function writeStep(
+  pool: pg.Pool,
+  lease: Lease,
+  seq: number,
+  set: { status: string; providerJobId?: string | null; result?: unknown; error?: string | null },
+  event: { type: Parameters<typeof addEvent>[2]; payload?: Record<string, unknown> },
+  spentSeconds = 0,
+): Promise<boolean> {
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const r = await c.query(
+      `UPDATE runs SET spent_credits = spent_credits + $4, updated_at = now()
+       WHERE id = $1 AND lease_owner = $2 AND attempt = $3`,
+      [lease.runId, lease.owner, lease.attempt, Math.ceil(spentSeconds)], // 1 кредит = 1 секунда карты, вверх
+    )
+    if (r.rowCount === 1) {
+      await c.query(
+        `UPDATE steps SET status = $3,
+           provider_job_id = COALESCE($4, provider_job_id),
+           result = COALESCE($5, result),
+           error = $6,
+           updated_at = now()
+         WHERE run_id = $1 AND seq = $2`,
+        [lease.runId, seq, set.status, set.providerJobId ?? null, set.result === undefined ? null : JSON.stringify(set.result), set.error ?? null],
+      )
+      await addEvent(c, lease.runId, event.type, { seq, ...(event.payload ?? {}) })
+    }
     await c.query('COMMIT')
     return r.rowCount === 1
   } catch (e) {
