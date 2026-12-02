@@ -26,6 +26,7 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   // Лента: один ответ со всеми шагами (GET /runs/recent).
   recentRuns: { live: true, stage: '1б' },
   listLoras: { live: true, stage: '1б' },
+  getNodes: { live: true, stage: '1б' },
   listModels: { live: true, stage: '1б' },
   setModelFamily: { live: true, stage: '1б' },
   loraFamilies: { live: true, stage: '1б' },

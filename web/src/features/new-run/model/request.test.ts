@@ -11,24 +11,24 @@ const S = scene as unknown as Pipeline
 
 describe('форма → запрос', () => {
   it('апскейл: каждая картинка — шаг, модель — в params', () => {
-    const r = buildRequest(U, { values: defaultValues(U), uploads: { image: [up('a.png'), up('b.png')] }, seedCount: 1, vary: null, preset: null, loras: [], save: { dir: '', pattern: '' } })
+    const r = buildRequest(U, { values: defaultValues(U), uploads: { image: [up('a.png'), up('b.png')] }, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: { dir: '', pattern: '' } })
     expect(r.items).toEqual(['a.png', 'b.png'])
     expect(r.params).toEqual({ model: '4x-UltraSharp.pth' })
   })
   it('товар в сцене: картинка одна, а шаги — по сидам подряд', () => {
-    const d = { values: { ...defaultValues(S), prompt: 'мрамор', seed: 100 }, uploads: { image: [up('jar.png')] }, seedCount: 3, vary: null, preset: null, loras: [], save: { dir: '', pattern: '' } }
+    const d = { values: { ...defaultValues(S), prompt: 'мрамор', seed: 100 }, uploads: { image: [up('jar.png')] }, seedCount: 3, vary: null, preset: null, loras: [], nodes: {}, save: { dir: '', pattern: '' } }
     const r = buildRequest(S, d)
     expect(r.items).toEqual([100, 101, 102])
     expect(r.params).toMatchObject({ image: 'jar.png', prompt: 'мрамор' })
     expect(r.params.seed).toBeUndefined()
   })
   it('число вариантов не больше max пайплайна', () => {
-    const r = buildRequest(S, { values: { seed: 1 }, uploads: {}, seedCount: 99, vary: null, preset: null, loras: [], save: { dir: '', pattern: '' } })
+    const r = buildRequest(S, { values: { seed: 1 }, uploads: {}, seedCount: 99, vary: null, preset: null, loras: [], nodes: {}, save: { dir: '', pattern: '' } })
     expect(r.items).toHaveLength(8)
   })
   it('называет, чего не хватает', () => {
-    expect(missingFields(S, { values: defaultValues(S), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], save: { dir: '', pattern: '' } })).toEqual(['Фото товара', 'Сцена'])
-    expect(missingFields(U, { values: {}, uploads: { image: [up('a.png')] }, seedCount: 1, vary: null, preset: null, loras: [], save: { dir: '', pattern: '' } })).toEqual([])
+    expect(missingFields(S, { values: defaultValues(S), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: { dir: '', pattern: '' } })).toEqual(['Фото товара', 'Сцена'])
+    expect(missingFields(U, { values: {}, uploads: { image: [up('a.png')] }, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: { dir: '', pattern: '' } })).toEqual([])
   })
   it('int зажимается в границы', () => {
     const w = S.params.find((p) => p.name === 'width')!
@@ -39,7 +39,7 @@ describe('форма → запрос', () => {
 
   describe('сравнение вариантов', () => {
     const models = ['4x-UltraSharp.pth', '4x_NMKD-Siax_200k.pth', '4xLSDIR.pth', 'RealESRGAN_x4plus.pth']
-    const draft = (n: number) => ({ values: defaultValues(U), uploads: { image: Array.from({ length: n }, (_, i) => up(`f${i}.png`)) }, seedCount: 1, preset: null, loras: [], save: { dir: '', pattern: '' }, vary: { param: 'model', values: models } })
+    const draft = (n: number) => ({ values: defaultValues(U), uploads: { image: Array.from({ length: n }, (_, i) => up(`f${i}.png`)) }, seedCount: 1, preset: null, loras: [], nodes: {}, save: { dir: '', pattern: '' }, vary: { param: 'model', values: models } })
     it('параметр сравнения находится по метке compare', () => expect(compareParam(U)?.name).toBe('model'))
     it('модель уходит в vary, а не в params', () => {
       const r = buildRequest(U, draft(5))
@@ -61,7 +61,7 @@ describe('форма → запрос', () => {
   })
 
   describe('куда сохранить', () => {
-    const d = (save: { dir: string; pattern: string }) => ({ values: defaultValues(U), uploads: { image: [up('a.png')] }, seedCount: 1, vary: null, preset: null, loras: [], save })
+    const d = (save: { dir: string; pattern: string }) => ({ values: defaultValues(U), uploads: { image: [up('a.png')] }, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save })
     it('пусто — save в запрос не попадает', () => expect(buildRequest(U, d({ dir: '', pattern: '' })).save).toBeUndefined())
     it('вписано — уходит только заполненное', () => {
       expect(buildRequest(U, d({ dir: ' клиент/баннеры ', pattern: '' })).save).toEqual({ dir: 'клиент/баннеры' })
@@ -78,7 +78,7 @@ describe('форма → запрос', () => {
 
   describe('стили (пресеты)', () => {
     const ST = styleEdit as unknown as Pipeline
-    const base = (): Draft => ({ values: defaultValues(ST), uploads: { image: [up('p.png')] }, seedCount: 1, vary: null, preset: null, loras: [], save: { dir: '', pattern: '' } })
+    const base = (): Draft => ({ values: defaultValues(ST), uploads: { image: [up('p.png')] }, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: { dir: '', pattern: '' } })
     it('выбранный стиль уходит как params.preset, его поля в params не дублируются', () => {
       const d = selectPreset(ST, base(), 'watercolor')
       expect(d.values.style_lora_strength).toBe(ST.presets!.find((x) => x.id === 'watercolor')!.values.style_lora_strength)

@@ -109,7 +109,7 @@ export function makeQuote(p: Pipeline, req: NewRun): Quote {
   const steps = Math.max(1, req.items?.length ?? 0) * (req.vary?.values.length ?? 1)
   const seconds = p.estSeconds * steps
   const paramsHash = createHash('sha256')
-    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}), ...(req.loras?.length ? { loras: req.loras } : {}) }))
+    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}), ...(req.loras?.length ? { loras: req.loras } : {}), ...(req.nodes && Object.keys(req.nodes).length ? { nodes: req.nodes } : {}) }))
     .digest('hex')
   return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash }
 }

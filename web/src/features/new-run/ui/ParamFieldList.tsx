@@ -4,6 +4,7 @@ import { compareParam, editValue, presetKeys, type Draft } from '../model/reques
 import { MediaField } from './MediaField'
 import { LoraSection } from './LoraSection'
 import { ModelField } from './ModelField'
+import { NodesSection } from './NodesSection'
 import { CompareSelectField, FieldFrame, IntField, SeedField, SelectField, TextField } from './ParamFields'
 
 /**
@@ -83,6 +84,7 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
       )}
 
       <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />
+      <NodesSection pipeline={pipeline} draft={draft} setDraft={setDraft} />
     </>
   )
 }

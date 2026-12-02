@@ -1,4 +1,6 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
+import { classesOf, listNodeInputs, validateNodes } from './nodes.ts'
+import { openObjectInfo, type ObjectInfo } from './objectinfo.ts'
 import { checkModelValue, listModels, MODEL_KINDS } from './models.ts'
 import type { ModelKind } from '../../shared/types.ts'
 import { familyLabel, openFamilyStore, type FamilyStore } from './families.ts'
@@ -32,6 +34,7 @@ export interface Deps {
   config: Config
   catalog: Catalog
   pool: pg.Pool | null // null — базу не подключали (тесты)
+  info?: ObjectInfo // типы входов нод от ComfyUI с кэшем в data/; тесты подставляют свой
   families?: FamilyStore // ручной выбор семейства; без него — файл из config.familiesFile
 }
 
@@ -67,6 +70,7 @@ async function listDirs(root: string, depth: number, prefix = ''): Promise<strin
 
 export function buildApp(deps: Deps): FastifyInstance {
   const { config, catalog, pool } = deps
+  const info = deps.info ?? openObjectInfo(join(config.dataDir, 'object-info'))
   const families = deps.families ?? openFamilyStore(config.familiesFile)
   /** Семейства, которые объявили загруженные пайплайны: ими ограничен ручной выбор. */
   const knownFamilies = () => [...new Set([...catalog.items.values()].flatMap((x) => [x.pipeline.lora?.family, ...x.pipeline.params.map((q) => q.family)]).filter((f): f is string => !!f))].sort()
@@ -139,6 +143,7 @@ export function buildApp(deps: Deps): FastifyInstance {
       return bad('vary должен быть вида { param, values: [...] }.')
     }
     const errors = validateParams(found.pipeline, body, { loraFamily: (n) => familyOfSync(config.loraRoot, n, families), models: (spec, v, label) => checkModelValue(config.modelsRoot, families, spec, v, label) })
+    errors.push(...validateNodes(found, body.nodes, info))
     return errors.length ? bad(errors.join('; ') + '.') : found
   }
 
@@ -159,6 +164,13 @@ export function buildApp(deps: Deps): FastifyInstance {
     r.get('/pipelines', async () =>
       [...catalog.items.values()].map((x) => x.pipeline).sort((p, q) => p.estSeconds - q.estSeconds || p.id.localeCompare(q.id)),
     )
+
+    r.get<{ Params: { id: string }; Querystring: { all?: string } }>('/pipelines/:id/nodes', async (req, reply) => {
+      const found = catalog.items.get(req.params.id)
+      if (!found) return fail(reply, 404, 'not_found', `Нет пайплайна «${req.params.id}».`)
+      await info.refresh(config.comfyUrl, classesOf(found)).catch(() => false) // ComfyUI выключен — остаётся кэш
+      return listNodeInputs(found, info, req.query.all === '1')
+    })
 
     r.get<{ Params: { id: string } }>('/pipelines/:id', async (req, reply) => {
       const found = catalog.items.get(req.params.id)

@@ -1,7 +1,7 @@
 // Прогоны в базе: создать (вместе со всеми шагами), прочитать список и один прогон.
 // Здесь нет ничего про аренду — это lease.ts. Здесь только «что лежит в таблицах и как это показать».
 import type pg from 'pg'
-import type { LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
+import type { NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
 
 /** Учётных записей нет (docs/contract.md): все прогоны — владельца. Колонки tenant/user есть в схеме курса. */
 export const OWNER = '00000000-0000-0000-0000-000000000001'
@@ -14,6 +14,7 @@ export interface RunInput {
   vary: Vary | null
   save: SaveOptions | null
   loras?: LoraUse[] // у старых прогонов поля нет
+  nodes?: NodeEdits // и этого тоже
 }
 
 /**
@@ -48,6 +49,7 @@ export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, 
     vary: req.vary ?? null,
     save: req.save ?? null,
     loras: req.loras ?? [],
+    nodes: req.nodes ?? {},
   }
   const c = await pool.connect()
   try {
@@ -114,6 +116,7 @@ function toRun(r: RunRow): Run {
     vary: r.input.vary,
     save: r.input.save,
     loras: r.input.loras ?? [],
+    nodes: r.input.nodes ?? {},
     itemNames: {}, // имена заполняет слой API: диск и базу тут не мешаем (app.ts, withNames)
     steps: r.steps_total,
     doneSteps: r.steps_done,

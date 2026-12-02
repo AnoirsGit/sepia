@@ -295,6 +295,26 @@ describe('семейство LoRA в подделке', () => {
   })
 })
 
+describe('ноды графа в подделке', () => {
+  it('входы по смыслу; «всё остальное» — по запросу; правки проверяются и попадают в прогон', async () => {
+    const api = fresh()
+    const r = await api.getNodes('style-edit')
+    expect(r.groups.map((g) => g.id)).toEqual(['models', 'lora', 'sampler', 'size', 'prompts'])
+    expect((await api.getNodes('style-edit', true)).groups.at(-1)!.id).toBe('other')
+    expect((await api.getNodes('upscale')).groups).toEqual([])
+    await expect(api.getNodes('нет')).rejects.toMatchObject({ error: 'not_found' })
+    const base = { pipelineId: 'style-edit', params: {}, items: ['a.png'] }
+    const ok = { ...base, nodes: { 21: { steps: 6 }, 2: { strength_model: 0 } } }
+    const q = await api.quote(ok)
+    expect(q.paramsHash).not.toBe((await api.quote(base)).paramsHash)
+    await expect(api.quote({ ...base, nodes: { 999: { steps: 1 } } })).rejects.toMatchObject({ error: 'bad_params' })
+    await expect(api.quote({ ...base, nodes: { 21: { seed: 1 } } })).rejects.toMatchObject({ message: expect.stringContaining('уже задаёт параметр') })
+    await expect(api.quote({ ...base, nodes: { 21: { sampler_name: 'нет' } } })).rejects.toMatchObject({ error: 'bad_params' })
+    const run = await api.createRun(ok)
+    expect(run.nodes).toEqual(ok.nodes)
+  })
+})
+
 describe('модели в подделке', () => {
   it('список по видам; семейство вручную и снятие; запрос со сравнением моделей проходит', async () => {
     const api = fresh()

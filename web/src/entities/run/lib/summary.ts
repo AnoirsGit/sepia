@@ -21,6 +21,12 @@ export function lorasText(run: Pick<Run, 'loras'>): string {
   return `+ LoRA: ${l.map((x) => `${(x.name.split('/').pop() ?? x.name).replace(/\.safetensors$/i, '')} ${ruNumber(x.strength)}`).join(', ')}`
 }
 
+/** «изменено в нодах: 3» — сколько входов графа правили руками (у запуска без правок пусто). */
+export function nodesText(run: Pick<Run, 'nodes'>): string {
+  const n = Object.values(run.nodes ?? {}).reduce((s, e) => s + Object.keys(e).length, 0)
+  return n ? `изменено в нодах: ${n}` : ''
+}
+
 export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: string; who: string; extra: string; loras: string } {
   const what = pipeline?.title ?? run.pipelineId
   const eachParam = pipeline?.each ? pipeline.params.find((x) => x.name === pipeline.each!.param) : undefined
@@ -33,7 +39,7 @@ export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: st
     const label = p === 'preset' || p === 'model' ? '' : `${pipeline?.params.find((x) => x.name === p)?.label ?? p} `
     extra = `${label}× ${varyWord(p, run.vary.values.length)}`.trim()
   } else extra = singleChoice(run, pipeline)
-  return { what, who, extra, loras: lorasText(run) }
+  return { what, who, extra, loras: [lorasText(run), nodesText(run)].filter(Boolean).join(' · ') }
 }
 
 /** «Апскейл · cafe.png × 4 модели» одной строкой. */

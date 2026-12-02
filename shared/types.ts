@@ -95,6 +95,7 @@ export interface Run {
   items: Array<string | number> // значения параметра `each`
   vary: Vary | null // сравнение вариантов, если прогон его просил
   loras: LoraUse[]
+  nodes: NodeEdits // правки литералов графа; у прогонов без них — {}
   /** Имя на диске → как файл назывался у человека. Чтобы показывать «cafe.png», а не uuid. */
   itemNames: Record<string, string>
   save: SaveOptions | null
@@ -184,8 +185,39 @@ export interface NewRun {
   save?: SaveOptions
   /** Свои LoRA по порядку; сила от -2 до 2. Встраиваются после ноды `pipeline.lora.after`. */
   loras?: LoraUse[]
+  /** Правки литералов графа: только существующие литеральные входы существующих нод (проверяется по графу и типам ComfyUI). */
+  nodes?: NodeEdits
   budgetCredits?: number
 }
+
+/** Значение входа ноды, которое можно поменять: число, строка или переключатель. */
+export type NodeValue = string | number | boolean
+/** Правки литералов графа: номер ноды → вход → значение. */
+export type NodeEdits = Record<string, Record<string, NodeValue>>
+
+/** Смысловые группы входов графа (то, что влияет на результат); `other` — остальное, по кнопке «показать всё остальное». */
+export type NodeGroupId = 'models' | 'lora' | 'sampler' | 'size' | 'prompts' | 'video' | 'other'
+
+/** Один литеральный вход ноды графа. */
+export interface NodeInput {
+  nodeId: string
+  title: string // заголовок ноды (`_meta.title`)
+  classType: string
+  input: string
+  value: NodeValue // значение, записанное в графе
+  type: 'select' | 'int' | 'float' | 'text' | 'bool'
+  typed: boolean // тип и варианты взяты у ComfyUI (`/object_info`) или из его кэша; иначе угаданы по значению
+  options?: string[]
+  min?: number
+  max?: number
+  step?: number
+  kind?: ModelKind // для входов-файлов моделей: список — `GET /models`, с семейством
+  /** Вход уже задаёт параметр пайплайна с таким именем: менять там, а не здесь. */
+  curatedBy?: string
+}
+export interface NodeGroup { id: NodeGroupId; label: string; inputs: NodeInput[] }
+/** Ответ `GET /pipelines/:id/nodes`. */
+export interface PipelineNodes { groups: NodeGroup[]; typed: boolean }
 
 export interface LoraUse {
   name: string // путь от models/loras: `qwen/anime.safetensors`
@@ -298,6 +330,8 @@ export interface Api {
   loraFamilies(): Promise<FamilyInfo[]>
   /** Выбрать семейство LoRA вручную; `null` снимает выбор (дальше — запись в файле, потом папка). Отдаёт обновлённую LoRA. */
   setLoraFamily(name: string, family: string | null): Promise<LoraFile>
+  /** Входы графа пайплайна, которые влияют на результат, по группам; `all` — ещё и остальные. */
+  getNodes(pipelineId: string, all?: boolean): Promise<PipelineNodes>
   /** Файлы моделей у ComfyUI (только чтение); `family` — только это семейство. */
   listModels(kind?: ModelKind, family?: string): Promise<ModelFile[]>
   /** Выбрать семейство файла модели вручную; `null` снимает выбор. Отдаёт обновлённый файл. */

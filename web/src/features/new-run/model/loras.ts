@@ -68,5 +68,5 @@ export function carryDraft(from: Pipeline, to: Pipeline, d: Draft, lora: string,
   }
   let loras: LoraUse[] = d.loras.filter((l) => l.name !== lora && familyOf(l.name) === to.lora?.family)
   loras = addLora(loras, lora)
-  return { ...d, values: { ...defaultValues(to), ...values }, uploads, vary: null, preset: null, loras }
+  return { ...d, values: { ...defaultValues(to), ...values }, uploads, vary: null, preset: null, loras, nodes: {} }
 }

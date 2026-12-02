@@ -41,6 +41,7 @@ export const api: Api = {
   listRuns: () => pick('listRuns').listRuns(),
   recentRuns: (n) => pick('recentRuns').recentRuns(n),
   listLoras: (f) => pick('listLoras').listLoras(f),
+  getNodes: (id, all) => pick('getNodes').getNodes(id, all),
   listModels: (k, f) => pick('listModels').listModels(k, f),
   setModelFamily: (k, n, f) => pick('setModelFamily').setModelFamily(k, n, f),
   loraFamilies: () => pick('loraFamilies').loraFamilies(),

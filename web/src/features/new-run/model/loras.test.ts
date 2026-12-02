@@ -54,7 +54,7 @@ describe('смена пайплайна из-за LoRA другого семей
   const krea = p('krea2-i2i', 'krea2', [text, img, { name: 'mode', type: 'select', label: 'Режим', node: 'c', input: 'm', options: ['x', 'y'], default: 'x' }, { name: 'steps', type: 'int', label: 'Шаги', node: 'd', input: 's', default: 20 }])
   const upload = { name: 'cat.png', url: '/u/cat.png' } as never
   const draft = { values: { prompt: 'кот в шляпе', mode: 'b' }, uploads: { image: [upload] }, seedCount: 3, vary: { param: 'mode', values: ['a', 'b'] }, preset: 'watercolor',
-    loras: [{ name: 'qwen/old.safetensors', strength: 0.5 }, { name: 'krea/other.safetensors', strength: 0.7 }], save: { dir: 'клиент', pattern: '' } }
+    loras: [{ name: 'qwen/old.safetensors', strength: 0.5 }, { name: 'krea/other.safetensors', strength: 0.7 }], nodes: { 21: { steps: 6 } }, save: { dir: 'клиент', pattern: '' } }
   const fam: Record<string, string> = { 'qwen/old.safetensors': 'qwen', 'krea/other.safetensors': 'krea2' }
 
   it('подсказка, файлы и «куда сохранить» остаются, чужие значения и стиль — нет, LoRA нужного семейства добавлена', () => {

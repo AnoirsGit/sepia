@@ -11,6 +11,7 @@ import brandBanner from '@pipelines/brand-banner/pipeline.json'
 import upscaleVideo from '@pipelines/upscale-video/pipeline.json'
 import styleEdit from '@pipelines/style-edit/pipeline.json'
 import krea2 from '@pipelines/krea2-i2i/pipeline.json'
+import { mockNodes } from './mock-nodes'
 import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
 import { useUploadProgress } from './uploadProgress'
@@ -75,7 +76,8 @@ export function paramsHash(req: NewRun): string {
   const p = Object.keys(req.params).sort().map((k) => `${k}=${String(req.params[k])}`).join('&')
   const v = req.vary ? `${req.vary.param}:${req.vary.values.join(',')}` : ''
   const l = (req.loras ?? []).map((x) => `${x.name}@${x.strength}`).join(',')
-  return fnv(`${req.pipelineId}|${p}|${(req.items ?? []).join(',')}|${v}|${l}`)
+  const n = Object.entries(req.nodes ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([id, e]) => `${id}{${Object.keys(e).sort().map((k) => `${k}=${String(e[k])}`).join(',')}}`).join(';')
+  return fnv(`${req.pipelineId}|${p}|${(req.items ?? []).join(',')}|${v}|${l}${n ? `|${n}` : ''}`)
 }
 
 /** Картинка-заглушка вместо настоящего результата: градиент от «зерна» + подпись. */
@@ -223,6 +225,21 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     return list
   }
 
+  /** Правки нод: как на сервере — только существующие входы существующих нод, и не те, что уже задал параметр. */
+  function checkNodes(req: NewRun, p: Pipeline) {
+    if (!req.nodes) return
+    const known = new Map(mockNodes(p.id, true).groups.flatMap((g) => g.inputs).map((i) => [`${i.nodeId}\0${i.input}`, i]))
+    for (const [id, edits] of Object.entries(req.nodes)) {
+      for (const [input, value] of Object.entries(edits)) {
+        const i = known.get(`${id}\0${input}`)
+        if (!i) throw new ApiFail({ error: 'bad_params', message: `Нода «${id}», вход «${input}»: такого входа нет.` })
+        if (i.curatedBy) throw new ApiFail({ error: 'bad_params', message: `Нода «${i.title}» (${id}), вход «${input}»: его уже задаёт параметр «${i.curatedBy}», меняйте параметр.` })
+        if ((i.type === 'int' || i.type === 'float') && typeof value !== 'number') throw new ApiFail({ error: 'bad_params', message: `Нода «${i.title}», вход «${input}»: нужно число.` })
+        if (i.type === 'select' && i.options && !i.options.includes(String(value))) throw new ApiFail({ error: 'bad_params', message: `Нода «${i.title}», вход «${input}»: значение не из списка.` })
+      }
+    }
+  }
+
   function varyOf(req: NewRun, p: Pipeline): Vary | null {
     if (!req.vary) return null
     if (req.vary.param === 'preset') {
@@ -256,6 +273,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       throw new ApiFail({ error: 'bad_params', message: `Нет стиля «${req.params.preset}» у пайплайна «${p.title}».` })
     }
     checkLoras(req, p)
+    checkNodes(req, p)
     const steps = items.length * (varyOf(req, p)?.values.length ?? 1)
     const seconds = steps * p.estSeconds
     return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash: paramsHash({ ...req, items }) }
@@ -274,7 +292,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const id = `run_${hex(8)}`
     const p = pipelineOf(pipelineId)
     const run: Run = {
-      id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, i])), loras: [], steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
+      id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, i])), loras: [], nodes: {}, steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
       attempt: 0, cancelRequested: false, error: null, position: null, reason: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
@@ -615,6 +633,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
     async listLoras(family) { return loras.filter((l) => !family || l.family === family).map((l) => ({ ...l })) },
 
+    async getNodes(pipelineId, all = false) {
+      pipelineOf(pipelineId)
+      return structuredClone(mockNodes(pipelineId, all))
+    },
+
     async listModels(kind?: ModelKind, family?: string) { return models.filter((m) => (!kind || m.kind === kind) && (family === undefined || m.family === family)).map((m) => ({ ...m })) },
 
     async setModelFamily(kind, name, family) {
@@ -686,7 +709,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const over = q.credits > budget
       let rec: Rec
       try { rec = makeRec(req.pipelineId, req.params, items, now(), over ? 'waiting_approval' : 'queued', varyOf(req, p), req.save ?? null) } catch (e) { throw toApiFail(e) }
-      rec.run.loras = req.loras ?? []
+      rec.run.loras = req.loras ?? []; rec.run.nodes = req.nodes ?? {}
       rec.run.budgetCredits = budget
       emit(rec, 'run.queued')
       if (over) emit(rec, 'run.waiting_approval', { credits: q.credits, budget })

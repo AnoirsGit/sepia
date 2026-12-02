@@ -13,6 +13,7 @@ import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
 import { writeStep, type Lease } from './lease.ts'
 import { itemOf, type RunInput } from './runs.ts'
 import { insertLoras } from './loras.ts'
+import { applyNodes } from './nodes.ts'
 import { mergeValues } from './effective.ts'
 import { openUnique, readablePath, takenIn } from './guard.ts'
 import { planOutputs } from './naming.ts'
@@ -49,6 +50,8 @@ export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Recor
   byTitle.get(lp.pipeline.output.node)!.inputs[lp.pipeline.output.input] = outputPrefix
   // Свои LoRA — цепочкой после ноды из описания пайплайна (проверено при загрузке и в запросе).
   if (lp.pipeline.lora && input.loras?.length) insertLoras(wf, lp.pipeline.lora.after, input.loras)
+  // Правки литералов — последними: они перекрывают всё, кроме входов, которые уже задают параметры (их запрос не пропускает).
+  applyNodes(wf, input.nodes)
   return wf
 }
 
