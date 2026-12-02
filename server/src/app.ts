@@ -12,7 +12,7 @@ import { addFavourite, deleteFavourite, listPlaces } from './places.ts'
 import { createRun, getRun, hideRun, listRuns, recentRuns, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
-import { COMFY_ROOT, comfyMeta, comfyPage } from './comfyfeed.ts'
+import { COMFY_ROOT, comfyMeta, comfyPage, parseCursor } from './comfyfeed.ts'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 import Fastify from 'fastify'
@@ -24,8 +24,9 @@ import type { Catalog } from './pipelines.ts'
 import { sendFile } from './files.ts'
 import { GuardError, readablePath, resolveIn, takenIn } from './guard.ts'
 import { publicRoots, type Root } from './roots.ts'
+import { hostAllowed } from './hosts.ts'
 import { gpuStatus } from './comfy.ts'
-import { executorView, setDesired, setHold, viewOf } from './executor.ts'
+import { clockOf, executorView, readRow, setDesired, setHold, viewOf } from './executor.ts'
 import type { LiveHub } from './live.ts'
 import { ping, schemaReady } from './db.ts'
 import { planOutputs } from './naming.ts'
@@ -82,6 +83,14 @@ export function buildApp(deps: Deps): FastifyInstance {
   /** Семейства, которые объявили загруженные пайплайны: ими ограничен ручной выбор. */
   const knownFamilies = () => [...new Set([...catalog.items.values()].flatMap((x) => [x.pipeline.lora?.family, ...x.pipeline.params.map((q) => q.family)]).filter((f): f is string => !!f))].sort()
   const app = Fastify({ logger: false })
+
+  // Host вне списка — 403: иначе чужая страница достучится до API через DNS rebinding (докум.: docs/remote.md).
+  // Тесты: app.inject шлёт Host localhost:80 — их скрипт `npm test` разрешает через SEPIA_ALLOWED_HOSTS.
+  const extraHosts = [...config.allowedHosts, ...(process.env.SEPIA_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean)]
+  app.addHook('onRequest', async (req, reply) => {
+    if (hostAllowed(req.headers.host, { port: config.port, hosts: config.hosts, extra: extraHosts })) return
+    return fail(reply, 403, 'host_not_allowed', 'Это имя хоста не разрешено: откройте sepia по адресу из настроек или добавьте имя в SEPIA_ALLOWED_HOSTS')
+  })
 
   // Тело запроса, кроме JSON, не читаем в память: хендлер получает сам поток и решает, куда его лить.
   // Поэтому видео на гигабайты не раздувают сервер. Лимиты считает uploads.ts.
@@ -214,6 +223,12 @@ export function buildApp(deps: Deps): FastifyInstance {
       const d = req.body?.desired
       if (d !== 'up' && d !== 'auto') return fail(reply, 400, 'bad_params', 'desired — «up» (запустить) или «auto» (автоматика, снять паузу).')
       if (!pool) return execNeedsDb(reply)
+      // «Запустить» паузу не снимает: «играю до …» — слово владельца, снять её можно только явно (hold {until:null}).
+      if (d === 'up') {
+        const row = await readRow(pool, config.executorName)
+        const until = row?.desired === 'hold' ? row.hold_until?.getTime() ?? 0 : 0
+        if (until > Date.now()) return fail(reply, 409, 'on_hold', `пауза до ${clockOf(until)} — сначала сними паузу`)
+      }
       await setDesired(pool, config.executorName, d)
       return exposed(await viewNow())
     })
@@ -396,8 +411,8 @@ export function buildApp(deps: Deps): FastifyInstance {
       const root = rootById(COMFY_ROOT)
       if (!root) return { available: false, batches: [], next: null }
       const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit ?? 60)) || 60))
-      const before = req.query.before === undefined ? null : Number(req.query.before)
-      if (before !== null && !Number.isFinite(before)) return fail(reply, 400, 'bad_params', 'before — число (мс) из прошлой страницы.')
+      const before = req.query.before === undefined ? null : parseCursor(req.query.before)
+      if (req.query.before !== undefined && !before) return fail(reply, 400, 'bad_params', 'before — курсор из прошлой страницы (поле next).')
       return comfyPage(root, limit, before)
     })
 

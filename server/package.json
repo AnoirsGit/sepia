@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "node --watch src/main.ts",
     "start": "node src/main.ts",
-    "test": "node --test --test-concurrency=2 test/*.test.ts",
+    "test": "SEPIA_ALLOWED_HOSTS=localhost:80 node --test --test-concurrency=2 test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "check:pipelines": "node src/cli/check-pipelines.ts",
     "worker": "node src/worker-main.ts",

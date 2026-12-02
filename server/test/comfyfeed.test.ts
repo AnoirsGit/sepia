@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { buildApp } from '../src/app.ts'
 import { loadConfig } from '../src/config.ts'
 import { loadPipelines } from '../src/pipelines.ts'
-import { extractMeta, groupBatches, isOwnFolder, readPngText } from '../src/comfyfeed.ts'
+import { comfyPage, extractMeta, groupBatches, isOwnFolder, parseCursor, readPngText } from '../src/comfyfeed.ts'
 import { repoPipelines } from './helpers.ts'
 
 const chunk = (type: string, data: Buffer) => {
@@ -172,4 +172,26 @@ test('корня comfy нет в roots.json — пустая лента, а не
   const config = loadConfig({ SEPIA_ROOTS: rootsFile, DATA_DIR: join(base, 'data'), PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9', WEB_DIST: join(base, 'nodist') })
   const a2 = buildApp({ config, catalog: await loadPipelines(repoPipelines), pool: null })
   assert.deepEqual((await a2.inject({ method: 'GET', url: '/comfy/results' })).json(), { available: false, batches: [], next: null })
+})
+
+test('курсор: файлы из разных папок с одинаковым mtime на границе страницы не теряются', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sepia-cursor-'))
+  const same = new Date(Date.now() - 3_600_000)
+  for (const f of ['x/a.png', 'y/b.png', 'z/c.png']) {
+    await mkdir(join(dir, f.split('/')[0]!), { recursive: true })
+    await writeFile(join(dir, f), png())
+    await utimes(join(dir, f), same, same)
+  }
+  const root = { id: 'comfy', label: 'c', path: dir, mode: 'ro' } as Parameters<typeof comfyPage>[0]
+  const seen: string[] = []
+  let cur: string | null = null
+  for (let i = 0; i < 6; i++) {
+    const page: Awaited<ReturnType<typeof comfyPage>> = await comfyPage(root, 1, cur === null ? null : parseCursor(cur))
+    seen.push(...page.batches.flatMap((b) => b.items.map((x) => x.name)))
+    if (!page.next) break
+    cur = page.next
+  }
+  assert.deepEqual(seen.sort(), ['a.png', 'b.png', 'c.png'])
+  assert.equal(parseCursor('abc'), null)
+  assert.deepEqual(parseCursor('12|x/a.png'), { ms: 12, rel: 'x/a.png' })
 })

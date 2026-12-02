@@ -30,6 +30,7 @@ export interface Config {
   port: number
   host: string // как задано: может быть списком через запятую
   hosts: string[] // адреса, на которых слушаем
+  allowedHosts: string[] // SEPIA_ALLOWED_HOSTS: дополнительные имена в заголовке Host (защита от DNS rebinding)
   databaseUrl: string
   comfyUrl: string
   dataDir: string
@@ -67,6 +68,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port: Number(env.PORT ?? 8801),
     host,
     hosts: host.split(',').map((h) => h.trim()).filter(Boolean),
+    allowedHosts: (env.SEPIA_ALLOWED_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean),
     databaseUrl: env.DATABASE_URL ?? 'postgres://sepia:sepia@127.0.0.1:55432/sepia',
     comfyUrl: env.COMFY_URL ?? 'http://127.0.0.1:8188',
     dataDir,

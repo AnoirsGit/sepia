@@ -137,8 +137,8 @@ test('без ответов ComfyUI: числа проверяются по ти
   const errs = (nodes: unknown) => validateNodes(lp, nodes, none)
   assert.deepEqual(errs({ 2: { strength_model: 0.5 } }), [])
   assert.match(errs({ 2: { strength_model: 'x' } })[0]!, /нужно число/)
-  assert.match(errs({ 2: { lora_name: '../../etc/passwd' } })[0]!, /без списка вариантов от ComfyUI/)
-  assert.match(errs({ 5: { device: 'cpu' } })[0]!, /без списка вариантов/)
+  assert.match(errs({ 2: { lora_name: '../../etc/passwd' } })[0]!, /без списка вариантов от ComfyUI|только в промптах/)
+  assert.match(errs({ 5: { device: 'cpu' } })[0]!, /без списка вариантов|только в промптах/)
   assert.match(errs({ 31: { image: '../../../etc/passwd' } })[0]!, /уже задаёт параметр|без списка/)
 })
 
@@ -185,4 +185,26 @@ test('маршруты: GET /pipelines/:id/nodes и запрос с nodes', asyn
   c.state.up = false
   assert.equal((await app.inject({ url: '/api/pipelines/style-edit/nodes' })).statusCode, 200, 'ComfyUI выключен — отвечаем по кэшу')
   await c.close()
+})
+
+test('правки: чужой префикс, пути и код отклоняются на любой ноде, свободный текст — только в промптах и не длиннее 10 000', async () => {
+  const lp = structuredClone((await loadPipelines(repoPipelines)).items.get('style-edit')!)
+  // Вторая нода сохранения и «опасные» входы у импортированных нод.
+  lp.workflow['900'] = { class_type: 'SaveImage', inputs: { filename_prefix: 'x', images: ['1', 0] }, _meta: { title: 'Второй Save' } } as never
+  lp.workflow['901'] = { class_type: 'VHS_LoadVideoPath', inputs: { video: 'a.mp4' } } as never
+  lp.workflow['902'] = { class_type: 'SomeEval', inputs: { expression: 'a+b', note: 'ok' } } as never
+  const typed = { lookup: (cls: string, input: string) => (cls === 'CLIPTextEncode' || cls === 'SaveImage' || cls === 'VHS_LoadVideoPath' || cls === 'SomeEval' ? { type: 'text' as const } : undefined), refresh: async () => true }
+  for (const info of [typed, none]) {
+    const errs = (nodes: unknown) => validateNodes(lp, nodes, info)
+    assert.match(errs({ 900: { filename_prefix: 'sepia/другой-прогон/1' } })[0]!, /не принимаются/)
+    assert.match(errs({ 901: { video: '/etc/passwd' } })[0]!, /не принимаются|только в промптах|без списка/)
+    assert.match(errs({ 902: { expression: '__import__("os")' } })[0]!, /не принимаются/)
+    assert.match(errs({ 902: { note: 'любой текст' } })[0]!, /только в промптах|без списка/)
+  }
+  lp.workflow['903'] = { class_type: 'CLIPTextEncode', inputs: { text: 'x' }, _meta: { title: 'Мой промпт' } } as never
+  const prompt = '903'
+  const ok = (info: typeof none, v: string) => validateNodes(lp, { [prompt]: { text: v } }, info)
+  assert.deepEqual(ok(typed as never, 'новый промпт'), [])
+  assert.match(ok(typed as never, 'я'.repeat(10_001))[0]!, /длиннее 10000/)
+  assert.match(ok(none, 'я'.repeat(900_000))[0]!, /длиннее 10000|без списка/)
 })

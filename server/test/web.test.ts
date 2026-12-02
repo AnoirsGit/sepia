@@ -46,7 +46,7 @@ test('нет web/dist: только API, неизвестный адрес — n
 })
 
 test('HOST списком: рабочий адрес поднялся, недоступный пропущен с сообщением', async () => {
-  const config = loadConfig({ HOST: '127.0.0.1, 203.0.113.9', PIPELINES_DIR: repoPipelines })
+  const config = loadConfig({ HOST: '127.0.0.1, 203.0.113.9', PIPELINES_DIR: repoPipelines, SEPIA_ALLOWED_HOSTS: '127.0.0.1' })
   assert.deepEqual(config.hosts, ['127.0.0.1', '203.0.113.9'])
   const app = buildApp({ config, catalog: await loadPipelines(repoPipelines), pool: null })
   const logs: string[] = []

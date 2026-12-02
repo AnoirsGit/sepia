@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { claim, finish, release } from '../src/lease.ts'
 import { createRun, getRun } from '../src/runs.ts'
-import { executeRun, buildWorkflow } from '../src/execute.ts'
+import { executeRun, buildWorkflow, outputExts } from '../src/execute.ts'
 import { loadPipelines, type Catalog } from '../src/pipelines.ts'
 import { loadConfig } from '../src/config.ts'
 import { ComfyClient, ComfyUnreachable } from '../src/providers/comfy.ts'
@@ -346,4 +346,64 @@ test('наборы: два набора — два графа с разной и
   } finally {
     await comfy.close()
   }
+})
+
+test('потеря аренды: запись шага не прошла — воркер останавливается сразу, а не ведёт устаревший список шагов', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const comfy = await fakeComfyRun({ ms: 50 })
+  try {
+    const { run, first, d } = await twoStepRun(comfy)
+    const logs: string[] = []
+    const real = d.comfy
+    // Сразу после отправки первого шага аренду перехватывает другой воркер: запись «submitted» первого пройти не может.
+    const comfyTaken = Object.assign(Object.create(real), {
+      submit: async (...a: Parameters<ComfyClient['submit']>) => { const r = await real.submit(...a); await takeOver(run.id); return r },
+    }) as ComfyClient
+    await executeRun({ ...d, comfy: comfyTaken, log: (m) => logs.push(m) }, first, () => true)
+    assert.ok(logs.some((m) => /аренда прогона потеряна/.test(m)), 'остановка названа словами: ' + logs.join('|'))
+    assert.equal(comfy.prompts.length, 1, 'второй шаг не тронут')
+  } finally {
+    await comfy.close()
+  }
+})
+
+test('потеря аренды после скачивания: в папку результатов ничего не пишется (нет осиротевшего -2)', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const comfy = await fakeComfyRun({ ms: 30 })
+  try {
+    await clearLive()
+    const run = await createRun(db.pool, upscale(), { pipelineId: 'upscale', params: {}, items: ['a.png'], save: { dir: 'сирота' } }, 600)
+    const lease = (await claim(db.pool, 'w', 30, { exclusive: true }))!
+    let lost = false
+    const d = deps(comfy.url)
+    const real = d.comfy
+    const dl = Object.assign(Object.create(real), { download: async (f: Parameters<ComfyClient['download']>[0]) => { const b = await real.download(f); lost = true; return b } }) as ComfyClient
+    await executeRun({ ...d, comfy: dl }, lease, () => !lost)
+    assert.deepEqual(await readdir(join(dataDir, 'outputs', 'сирота')).catch(() => []), [], 'файл не записан')
+    assert.equal((await getRun(db.pool, run.id))!.steps[0]!.status, 'submitted', 'шаг остался не завершённым')
+  } finally {
+    await comfy.close()
+  }
+})
+
+test('расширение результата берётся по выходной ноде пайплайна, а не по любой ноде сохранения', async () => {
+  const lp = structuredClone(catalog.items.get('upscale')!)
+  const wf = structuredClone(lp.workflow)
+  const outTitle = lp.pipeline.output.node
+  const outNode = Object.values(wf).find((n) => n._meta?.title === outTitle)!
+  assert.deepEqual(outputExts(lp, wf), ['png'])
+  // В графе появилась ещё одна нода сохранения видео — раньше из-за неё ждали бы mp4 только при отсутствии SaveImage.
+  wf['990'] = { class_type: 'SaveVideo', inputs: {}, _meta: { title: 'Другой' } } as never
+  assert.deepEqual(outputExts(lp, wf), ['png'])
+  outNode.class_type = 'VHS_VideoCombine'
+  outNode.inputs.format = 'video/webm'
+  assert.deepEqual(outputExts(lp, wf), ['webm'])
+  outNode.inputs.format = 'video/h264-mp4'
+  assert.deepEqual(outputExts(lp, wf), ['mp4'])
+  outNode.inputs.format = 'image/gif'
+  assert.deepEqual(outputExts(lp, wf), ['gif'])
+  outNode.class_type = 'SaveAnimatedWEBP'
+  assert.deepEqual(outputExts(lp, wf), ['webp'])
+  outNode.class_type = 'Незнакомая'
+  assert.equal(outputExts(lp, wf), null)
 })
