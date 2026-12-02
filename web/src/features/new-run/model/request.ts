@@ -12,6 +12,8 @@ export interface Draft {
   seedCount: number
   /** «Сравнить варианты»: параметр с `compare` и выбранные для сравнения значения; null — обычный прогон. */
   vary: { param: string; values: string[] } | null
+  /** Выбранный стиль (пресет пайплайна) или null — «свой»: поля заполнены руками. */
+  preset: string | null
   /** «Куда сохранить»: пустая папка — корень, пустой шаблон — по умолчанию (в запрос не попадают). */
   save: { dir: string; pattern: string }
 }
@@ -37,7 +39,7 @@ export function missingFields(p: Pipeline, d: Draft): string[] {
     .map((prm) => prm.label)
   // Сравнивать одно значение с самим собой незачем: нужно хотя бы два.
   const cp = compareParam(p)
-  if (d.vary && cp && d.vary.values.length < 2) gaps.push(`${cp.label}: выбери хотя бы два`)
+  if (d.vary && d.vary.values.length < 2) gaps.push(`${d.vary.param === 'preset' ? 'Стиль' : (cp?.label ?? 'Вариант')}: выбери хотя бы два`)
   return gaps
 }
 
@@ -47,10 +49,15 @@ export function missingFields(p: Pipeline, d: Draft): string[] {
  */
 export function buildRequest(p: Pipeline, d: Draft): NewRun {
   const params: Record<string, string | number> = {}
+  // Значения набора на сервере перекрывают `params` (docs/contract.md, «Пресеты»), поэтому поля, которые задаёт
+  // стиль, в params не кладём: иначе в запросе лежало бы то, что всё равно будет проигнорировано.
+  const owned = new Set(presetKeys(p, d))
+  if (d.preset && d.vary?.param !== 'preset') params.preset = d.preset
   let items: Array<string | number> | undefined
   for (const prm of p.params) {
     const isEach = p.each?.param === prm.name
     if (d.vary && d.vary.param === prm.name) continue // значение идёт в `vary`, а не в общие параметры
+    if (owned.has(prm.name)) continue // это поле задаёт стиль
     if (prm.type === 'image' || prm.type === 'video') {
       const ups = d.uploads[prm.name] ?? []
       if (isEach) items = ups.map((u) => u.name)
@@ -122,3 +129,41 @@ export function saveErrorField(message: string): 'dir' | 'pattern' | null {
 export function saveErrorText(message: string): string {
   return message.replace(/^save\.(dir|pattern):\s*/, '')
 }
+
+// ── Стили (пресеты) ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Какие поля сейчас задаёт стиль: у выбранного набора — его ключи, при сравнении стилей — ключи всех наборов.
+ * Именно их форма помечает «из стиля».
+ */
+export function presetKeys(p: Pipeline, d: Pick<Draft, 'preset' | 'vary'>): string[] {
+  const presets = p.presets ?? []
+  if (d.vary?.param === 'preset') return [...new Set(presets.flatMap((x) => Object.keys(x.values)))]
+  const one = presets.find((x) => x.id === d.preset)
+  return one ? Object.keys(one.values) : []
+}
+
+/** Выбрать стиль: его значения ложатся в поля (их можно править). `null` — «свой»: поля остаются как есть. */
+export function selectPreset(p: Pipeline, d: Draft, id: string | null): Draft {
+  const one = id ? p.presets?.find((x) => x.id === id) : undefined
+  return { ...d, preset: one ? one.id : null, vary: d.vary?.param === 'preset' ? null : d.vary, values: one ? { ...d.values, ...one.values } : d.values }
+}
+
+/**
+ * Правка поля. Честное и простое поведение: правишь поле, которое задаёт стиль, — стиль «снимается» (preset → null),
+ * а значения остаются в полях и уходят в запрос как обычные параметры. Иначе сервер перекрыл бы правку набором,
+ * а человек думал бы, что она сработала.
+ */
+export function editValue(p: Pipeline, d: Draft, name: string, v: string | number): Draft {
+  const owned = presetKeys(p, d).includes(name) && d.vary?.param !== 'preset'
+  return { ...d, values: { ...d.values, [name]: v }, preset: owned ? null : d.preset }
+}
+
+/** Сравнение стилей: все выбранные стили, по шагу на каждый. Вместо одного выбранного набора. */
+export function setPresetVary(d: Draft, ids: string[] | null): Draft {
+  return { ...d, preset: null, vary: ids ? { param: 'preset', values: ids } : d.vary?.param === 'preset' ? null : d.vary }
+}
+
+/** Подпись стиля по id: в сравнении и в листе показываем её, а не ключ. */
+export const presetLabel = (p: Pipeline | undefined, id: string | number | null): string | null =>
+  p?.presets?.find((x) => x.id === String(id))?.label ?? null

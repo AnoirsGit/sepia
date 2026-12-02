@@ -8,6 +8,7 @@ export function eachWord(param: 'image' | 'video' | 'seed' | string, n: number):
 }
 
 export function varyWord(paramName: string, n: number): string {
+  if (paramName === 'preset') return countWord(n, 'стиль', 'стиля', 'стилей')
   return paramName === 'model' ? countWord(n, 'модель', 'модели', 'моделей') : countWord(n, 'вариант', 'варианта', 'вариантов')
 }
 

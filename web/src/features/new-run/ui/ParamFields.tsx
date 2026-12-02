@@ -148,3 +148,17 @@ export function CompareSelectField({
     </div>
   )
 }
+
+/**
+ * Рамка поля: метка «из стиля», если значение пришло из выбранного набора. При сравнении стилей такие поля
+ * недоступны: у каждого стиля они свои, и править одно значение для всех было бы обманом.
+ */
+export function FieldFrame({ fromStyle, locked, children }: { fromStyle: boolean; locked: boolean; children: React.ReactNode }) {
+  if (!fromStyle) return <>{children}</>
+  return (
+    <div>
+      <div className="mb-1 flex justify-end"><span className="rounded-full border border-accent px-2 text-[11px] text-accent">{locked ? 'свой у каждого стиля' : 'из стиля'}</span></div>
+      <fieldset disabled={locked} className={`m-0 border-0 p-0 ${locked ? 'opacity-60' : ''}`}>{children}</fieldset>
+    </div>
+  )
+}

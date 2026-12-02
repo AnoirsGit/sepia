@@ -228,3 +228,18 @@ describe('папка и имена результатов в подделке', 
     expect(res.every((r) => r.step.result!.kind === 'video')).toBe(true)
   })
 })
+
+describe('стили в подделке', () => {
+  it('сравнение стилей: шаги по стилям, неизвестный стиль — bad_params; сид-данные: 1 × 8 с настоящими файлами', async () => {
+    const api = createMockApi({ chaos: quiet })
+    const ids = ['photo', 'anime', 'watercolor']
+    const req = { pipelineId: 'style-edit', params: {}, items: ['portrait.png'], vary: { param: 'preset', values: ids } }
+    expect((await api.quote(req)).steps).toBe(3)
+    expect((await api.planOutputs(req)).files.map((f) => f.path)).toEqual(['portrait__photo-2.png', 'portrait__anime-2.png', 'portrait__watercolor-2.png']) // первые имена заняты готовым прогоном
+    await expect(api.quote({ ...req, vary: { param: 'preset', values: ['nope'] } })).rejects.toMatchObject({ error: 'bad_params' })
+    await expect(api.quote({ ...req, vary: undefined, params: { preset: 'nope' } })).rejects.toMatchObject({ error: 'bad_params' })
+    const res = await api.resultsFor('portrait.png')
+    expect(res).toHaveLength(8)
+    expect(new Set(res.map((r) => r.step.result!.url)).size).toBe(8)
+  })
+})

@@ -100,5 +100,68 @@
   "height": 192,
   "seconds": null,
   "bytes": 66100
+ },
+ "portrait-3d.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 75719
+ },
+ "portrait-anime.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 203388
+ },
+ "portrait-comic.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 185486
+ },
+ "portrait-cyberpunk.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 119654
+ },
+ "portrait-oil.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 60282
+ },
+ "portrait-orig.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 105928
+ },
+ "portrait-photo.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 79209
+ },
+ "portrait-sketch.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 94392
+ },
+ "portrait-watercolor.jpg": {
+  "kind": "image",
+  "width": 768,
+  "height": 768,
+  "seconds": null,
+  "bytes": 46845
  }
 }

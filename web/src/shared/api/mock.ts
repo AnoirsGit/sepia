@@ -9,6 +9,7 @@ import upscale from '@pipelines/upscale/pipeline.json'
 import productScene from '@pipelines/product-scene/pipeline.json'
 import brandBanner from '@pipelines/brand-banner/pipeline.json'
 import upscaleVideo from '@pipelines/upscale-video/pipeline.json'
+import styleEdit from '@pipelines/style-edit/pipeline.json'
 import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
 import { NamingError, planNames } from '../lib/naming'
@@ -40,12 +41,13 @@ export interface MockApi extends Api {
 }
 
 // Апскейл идёт первым: он главный сценарий (docs/ui.md), остальные — как лежат в pipelines/.
-const pipelines = [upscale, upscaleVideo, productScene, brandBanner] as unknown as Pipeline[]
+const pipelines = [upscale, upscaleVideo, styleEdit, productScene, brandBanner] as unknown as Pipeline[]
 
 // Что показывает страница «Пайплайны» в отметке проверки: одна на месте, одна не проверена, у одной нет модели.
 const CHECKS: Record<string, Pipeline['check']> = {
   upscale: { ok: true, missing: [], at: '2026-11-29T09:12:00Z' },
   'upscale-video': { ok: true, missing: [], at: '2026-11-29T09:12:00Z' },
+  'style-edit': { ok: true, missing: [], at: '2026-11-29T09:12:00Z' },
   'product-scene': null,
   'brand-banner': { ok: false, missing: ['loras/qwen/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors'], at: '2026-11-29T09:12:00Z' },
 }
@@ -186,6 +188,13 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
   function varyOf(req: NewRun, p: Pipeline): Vary | null {
     if (!req.vary) return null
+    if (req.vary.param === 'preset') {
+      // Сравнение стилей: значения — id наборов пайплайна; неизвестный id — bad_params, как на сервере.
+      const bad = req.vary.values.find((v) => !p.presets?.some((x) => x.id === v))
+      if (!p.presets?.length || bad !== undefined) throw new ApiFail({ error: 'bad_params', message: `Нет стиля «${bad ?? 'preset'}» у пайплайна «${p.title}».` })
+      if (req.vary.values.length < 1) throw new ApiFail({ error: 'bad_params', message: 'Для сравнения нужно хотя бы одно значение.' })
+      return req.vary
+    }
     const prm = p.params.find((x) => x.name === req.vary!.param)
     if (!prm || !(prm.compare || prm.type === 'select' || prm.type === 'int' || prm.type === 'seed')) {
       throw new ApiFail({ error: 'bad_params', message: `Параметр «${req.vary.param}» нельзя сравнивать.` })
@@ -205,6 +214,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const items = itemsOf(req, p)
     if (p.each && items.length > p.each.max) {
       throw new ApiFail({ error: 'bad_params', message: `Слишком много значений: у этого пайплайна не больше ${p.each.max}.` })
+    }
+    if (req.params.preset !== undefined && !p.presets?.some((x) => x.id === req.params.preset)) {
+      throw new ApiFail({ error: 'bad_params', message: `Нет стиля «${req.params.preset}» у пайплайна «${p.title}».` })
     }
     const steps = items.length * (varyOf(req, p)?.values.length ?? 1)
     const seconds = steps * p.estSeconds
@@ -335,6 +347,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const m = demoMedia(`${n}-orig.png`)!
       uploads.set(`${n}.png`, { ...m, name: `${n}.png`, original: `${n}.png`, url: `/demo/${n}-orig.png`, bytes: m.bytes! })
     }
+    const pm = demoMedia('portrait-orig.jpg')!
+    uploads.set('portrait.png', { ...pm, name: 'portrait.png', original: 'portrait.png', url: '/demo/portrait-orig.jpg', bytes: pm.bytes! })
     const vm = demoMedia('clip-orig.mp4')!
     uploads.set('clip.mp4', { ...vm, name: 'clip.mp4', original: 'clip.mp4', url: '/demo/clip-orig.mp4', bytes: vm.bytes! })
     const finished = (pid: string, items: string[], vary: Vary, at: number) => {
@@ -354,6 +368,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     }
     const models = (pipelines.find((x) => x.id === 'upscale')!.params.find((x) => x.name === 'model')!.options ?? []).filter((m) => m !== 'RealESRGAN_x2plus.pth')
     finished('upscale', ['fractal.png', 'chart.png'], { param: 'model', values: models }, t - 12 * min)
+    finished('style-edit', ['portrait.png'], { param: 'preset', values: ['photo', 'anime', '3d', 'oil', 'watercolor', 'comic', 'cyberpunk', 'sketch'] }, t - 20 * min)
     finished('upscale-video', ['clip.mp4'], { param: 'model', values: ['RealESRGAN_x2plus.pth', '4x-UltraSharp.pth'] }, t - 8 * min)
     // Тот же ролик, прогнанный вчера другой моделью: окно «по файлу» показывает результаты из двух разных прогонов.
     const old = makeRec('upscale-video', { model: '4x_NMKD-Siax_200k.pth' }, ['clip.mp4'], t - 26 * 60 * min, 'succeeded', null, null, new Date(t - 26 * 60 * min))
@@ -400,7 +415,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
    */
   function resultFor(rec: Rec, step: Step): NonNullable<Step['result']> {
     const p = pipelineOf(rec.run.pipelineId)
-    const model = String(step.variant ?? rec.run.params.model ?? '').replace(/\.pth$/, '')
+    const model = String(step.variant ?? rec.run.params.preset ?? rec.run.params.model ?? '').replace(/\.pth$/, '')
     const base = String(step.item).replace(/\.[a-z0-9]+$/i, '')
     const ext = p.kind === 'video' ? 'mp4' : 'jpg'
     const file = `${base}-${model}.${ext}`

@@ -150,6 +150,13 @@ describe('по файлу: результаты из разных прогоно
     expect(new Set(f.candidates.map((c) => c.id)).size).toBe(3)
     expect(f.candidates[0]!.url).toBe('/up/clip.mp4')
   })
+  it('для стилей — подпись набора, а не ключ', () => {
+    const pl = [{ id: 'style-edit', title: 'Смена стиля', presets: [{ id: 'watercolor', label: 'Акварель', values: {} }] }] as unknown as Pipeline[]
+    expect(variantLabel('watercolor', pl[0]!.presets)).toBe('Акварель')
+    expect(variantLabel('unknown', pl[0]!.presets)).toBe('unknown')
+    const f = buildFileResults('p.png', [row('r1', 'style-edit', {}, 'watercolor', '2026-11-30T10:05:00')] as never, pl, (n) => n)!
+    expect(f.candidates[1]!.label).toBe('Смена стиля · Акварель · 30.11 10:05')
+  })
   it('нет готовых результатов — нет и файла', () => {
     expect(buildFileResults('x', [], pipelines, (n) => n)).toBeNull()
   })
