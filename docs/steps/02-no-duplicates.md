@@ -75,7 +75,7 @@
 
 | Урок | Здесь |
 |---|---|
-| п. 3: ключ один на действие, создаётся до первой попытки | `idempotency_key = <run_id>:<seq>` из шага 1; номер — `stepPromptId` (`server/src/stepid.ts:26`) |
+| п. 3: ключ один на действие, создаётся до первой попытки | `idempotency_key = <run_id>:<seq>` из шага 1; номер — `stepPromptId` (`server/src/stepid.ts:25`) |
 | п. 5: запись намерения `submitting` до вызова | `server/src/execute.ts:167` — отдельная зафиксированная запись |
 | п. 5: три окна | окно 1–2: в базе `submitting` с номером; окно 3: `submitted` — оба разбирает `startOrReconcile` (`execute.ts:139`) |
 | п. 6: сверка `find_by_key` | `ComfyClient.job()` (`providers/comfy.ts:98`) и `findOutput()` (`:112`) |
