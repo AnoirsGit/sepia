@@ -1,9 +1,9 @@
 // Провайдер «настоящий ComfyUI»: загрузить файл, поставить граф, дождаться, забрать результат.
 //
-// Шаг 1б — нарочно наивно: `submit` каждый раз ставит НОВУЮ задачу, своего номера (prompt_id) не передаёт,
-// перед отправкой ничего не спрашивает. Если воркер умрёт между «поставил» и «записал готово», следующий
-// воркер поставит ту же картинку ещё раз — карта посчитает дважды. Это и надо увидеть своими глазами;
-// чинится на шаге 2 (ключ шага → prompt_id, сверка перед отправкой).
+// Шаг 2 («Дубля не будет»): `submit` принимает свой номер задачи (prompt_id) — его считает execute.ts из ключа
+// шага. ComfyUI дубль по номеру НЕ отсекает (проверено по server.py v0.46: одинаковый prompt_id ставится в очередь
+// дважды), поэтому защита — не в номере, а в сверке до отправки: `job()` спрашивает, что с этим номером,
+// `findOutput()` — не лежит ли уже файл результата. Сверку и решение «слать ли» ведёт execute.ts.
 //
 // Чужие задачи в очереди ComfyUI не трогаем: ни /interrupt, ни /free, ни удаления (контракт, правило 8).
 
@@ -19,6 +19,12 @@ export interface ComfyOutcome {
 }
 
 export class ComfyError extends Error {}
+
+/** Задача, которую мы ждали, пропала из очереди и истории ComfyUI (перезапуск, чистка истории). Это повод сверить, не повод ждать вечно. */
+export class ComfyJobLost extends ComfyError {}
+
+/** Что ComfyUI знает о задаче: ждёт, считается, закончилась (успех/ошибка/отмена) или о ней нет ничего. */
+export type JobState = 'pending' | 'in_progress' | 'completed' | 'failed' | 'cancelled' | 'absent'
 
 /**
  * Связи с ComfyUI нет: отказ соединения, обрыв, сам HTTP-вызов не уложился во время. Это НЕ ошибка ComfyUI:
@@ -67,12 +73,15 @@ export class ComfyClient {
     return j.subfolder ? `${j.subfolder}/${j.name}` : j.name
   }
 
-  /** Поставить граф в очередь ComfyUI. Возвращает номер задачи, который выдал сам ComfyUI. */
-  async submit(workflow: unknown): Promise<string> {
+  /**
+   * Поставить граф в очередь ComfyUI под нашим номером (`promptId` — UUID из ключа шага). Без номера ComfyUI выдаст свой.
+   * Повторный вызов с тем же номером поставит вторую задачу — звать его можно только после сверки (`job`, `findOutput`).
+   */
+  async submit(workflow: unknown, promptId?: string): Promise<string> {
     const res = await call(`${this.base}/prompt`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: workflow, client_id: 'sepia' }),
+      body: JSON.stringify({ prompt: workflow, client_id: 'sepia', ...(promptId ? { prompt_id: promptId } : {}) }),
     })
     const j = (await res.json().catch(() => ({}))) as { prompt_id?: string; error?: { message?: string }; node_errors?: unknown }
     if (!res.ok || !j.prompt_id) {
@@ -82,11 +91,45 @@ export class ComfyClient {
   }
 
   /**
+   * Что с задачей: один запрос `/api/jobs/{id}` — ComfyUI смотрит очередь, исполнение и историю разом, так что
+   * задача не проскочит между двумя проверками. «Нет такой» — только ответ 404 с текстом «Job not found»: любой
+   * другой ответ (404 от старой версии без этого пути, 500) — не «нет», а «не знаем», и это ошибка, а не absent.
+   */
+  async job(promptId: string): Promise<JobState> {
+    const res = await call(`${this.base}/api/jobs/${promptId}`)
+    const j = (await res.json().catch(() => ({}))) as { status?: string; error?: string }
+    if (res.status === 404 && j.error === 'Job not found') return 'absent'
+    if (!res.ok || !j.status) throw new ComfyError(`спросить задачу ${promptId}: ответ ${res.status}`)
+    if (['pending', 'in_progress', 'completed', 'failed', 'cancelled'].includes(j.status)) return j.status as JobState
+    throw new ComfyError(`ComfyUI назвал задачу неизвестным словом «${j.status}»`)
+  }
+
+  /**
+   * Лежит ли в output ComfyUI файл результата шага. ComfyUI не отдаёт список вложенных папок, а имя файла
+   * предсказуемо: `<префикс>_<номер из пяти цифр>_.<расширение>`, номер растёт с каждым файлом префикса.
+   * Спрашиваем HEAD по `/view` для первых `tries` номеров. Нашли — отдаём файл; нет — null.
+   */
+  async findOutput(prefix: string, exts: string[], tries: number): Promise<ComfyFile | null> {
+    const slash = prefix.lastIndexOf('/')
+    const subfolder = prefix.slice(0, slash)
+    const base = prefix.slice(slash + 1)
+    for (let k = 1; k <= tries; k++) {
+      for (const ext of exts) {
+        const f: ComfyFile = { filename: `${base}_${String(k).padStart(5, '0')}_.${ext}`, subfolder, type: 'output' }
+        const res = await call(`${this.base}/view?${new URLSearchParams({ ...f })}`, { method: 'HEAD' })
+        if (res.ok) return f
+        if (res.status !== 404) throw new ComfyError(`проверить файл ${f.filename}: ответ ${res.status}`)
+      }
+    }
+    return null
+  }
+
+  /**
    * Ждать, пока задача появится в истории ComfyUI. Задача там появляется, только когда закончилась.
    * `alive()` — не забрали ли у воркера аренду: тогда ждать нечего, выходим.
    */
   async wait(promptId: string, alive: () => boolean): Promise<ComfyOutcome> {
-    for (;;) {
+    for (let polls = 1; ; polls++) {
       if (!alive()) throw new ComfyError('аренду забрали, пока ждали ComfyUI')
       const res = await call(`${this.base}/history/${promptId}`)
       if (res.ok) {
@@ -94,6 +137,8 @@ export class ComfyClient {
         const entry = all[promptId]
         if (entry?.status?.completed || entry?.status?.status_str === 'error') return parse(entry)
       }
+      // Раз в десять опросов проверяем, что задача вообще ещё есть: ComfyUI могли перезапустить, и ждать больше нечего.
+      if (polls % 10 === 0 && (await this.job(promptId)) === 'absent') throw new ComfyJobLost(`задача ${promptId} пропала из очереди и истории ComfyUI`)
       await new Promise((r) => setTimeout(r, this.pollMs))
     }
   }

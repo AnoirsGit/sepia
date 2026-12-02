@@ -1,8 +1,9 @@
-// Исполнитель прогона (шаг 1б): шаг за шагом — файл в ComfyUI, граф в очередь, ждать, забрать результат.
+// Исполнитель прогона: шаг за шагом — файл в ComfyUI, граф в очередь, ждать, забрать результат.
 //
-// Наивно нарочно. Воркер берёт шаги, которые ещё не «готово», и делает их с нуля. Шаг, который умер в
-// состоянии «отправлен», будет отправлен снова — и карта посчитает его второй раз. На шаге 2 это лечится
-// ключом шага и сверкой, на шаге 3 — продолжением с правильного места. Сейчас — только увидеть.
+// Шаг 2 («Дубля не будет»): граф уходит в ComfyUI под номером, посчитанным из ключа шага, а перед отправкой, если
+// шаг уже отправляли, мы СНАЧАЛА спрашиваем ComfyUI (сверка) и шлём заново, только когда доказано, что результата
+// нет и не будет. Не доказали — шаг `unknown`, решает человек (контракт, правила 1 и 2). Продолжение прогона с
+// правильного места (не пересчитывать готовое, не терять частичное) — шаг 3.
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
@@ -20,7 +21,8 @@ import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
 import { probeVideo } from './probe.ts'
-import { ComfyUnreachable, type ComfyClient } from './providers/comfy.ts'
+import { ComfyJobLost, ComfyUnreachable, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
+import { stepPromptId } from './stepid.ts'
 
 export interface ExecDeps {
   pool: pg.Pool
@@ -63,7 +65,7 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
   if (!lp) throw new Error(`нет пайплайна «${input.pipeline}»`)
 
   // Куда класть результаты. План считается заново при каждом взятии прогона: файлы, которые положил прошлый
-  // воркер, теперь «заняты» — и повтор получит имя с -2. Это тоже часть наивности шага 1б.
+  // воркер, теперь «заняты» — и повтор получит имя с -2. Это уберёт шаг 3 (продолжение с правильного места).
   const originals = new Map<string, string>()
   for (const it of input.items) if (typeof it === 'string') originals.set(it, (await readOriginal(d.config.dataDir, it)) ?? it)
   const req: NewRun = { pipelineId: input.pipeline, params: input.params, items: input.items, ...(input.vary ? { vary: input.vary } : {}), ...(input.save ? { save: input.save } : {}) }
@@ -75,8 +77,10 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
 
   const steps = await d.pool.query<{ seq: number; status: string }>('SELECT seq, status FROM steps WHERE run_id = $1 ORDER BY seq', [lease.runId])
   let failed = 0
+  let unknown = 0
   for (const s of steps.rows) {
-    if (s.status === 'succeeded') continue // готовое не трогаем; всё остальное — с нуля (наивно)
+    if (s.status === 'succeeded') continue // готовое не трогаем; остальное — через сверку в doStep
+    if (s.status === 'unknown') { unknown++; continue } // исход не выяснен: сам не решаю, решает человек (правило 2)
     if (!alive()) return
     const { item, variant } = itemOf(input, s.seq)
     try {
@@ -84,6 +88,13 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
     } catch (e) {
       // Связи нет — это не провал шага: шаг остаётся как был, прогон отпускает воркер (worker.ts → release).
       if (e instanceof ComfyUnreachable) throw e
+      if (e instanceof StepUnknown) {
+        unknown++
+        log(`шаг ${s.seq}: исход неизвестен: ${e.message}`)
+        if (!alive()) return
+        await writeStep(d.pool, lease, s.seq, { status: 'unknown', error: e.message }, { type: 'step.unknown', payload: { reason: e.message } })
+        continue
+      }
       failed++
       const msg = e instanceof Error ? e.message : String(e)
       log(`шаг ${s.seq} упал: ${msg}`)
@@ -91,7 +102,72 @@ export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean
       await writeStep(d.pool, lease, s.seq, { status: 'failed', error: msg }, { type: 'step.failed', payload: { error: msg } })
     }
   }
-  if (failed) throw new Error(`упало шагов: ${failed} из ${steps.rows.length}`)
+  if (failed || unknown) {
+    throw new Error([failed ? `упало шагов: ${failed} из ${steps.rows.length}` : '', unknown ? `шагов с неизвестным исходом: ${unknown} — сверьте с ComfyUI вручную` : ''].filter(Boolean).join('; '))
+  }
+}
+
+/** Исход шага выяснить не удалось: слать заново нельзя (может выйти дубль), считать успехом — нечем. Причина — по-русски, её увидит человек. */
+class StepUnknown extends Error {}
+
+/** Сколько раз подряд готовы слать шаг заново после «доказанного отсутствия»: если и это не помогло, что-то не так, и это человеку. */
+const MAX_SUBMISSIONS = 3
+
+/** Расширения файла результата по ноде сохранения графа; null — ноду не знаем, и «файла нет» доказать нечем. */
+function outputExts(wf: Workflow): string[] | null {
+  const kinds = new Set(Object.values(wf).map((n) => n.class_type))
+  if (kinds.has('SaveImage')) return ['png']
+  if (kinds.has('SaveVideo')) return ['mp4']
+  return null
+}
+
+type Tracked = { outcome: ComfyOutcome } | { lost: true }
+
+/**
+ * Довести шаг до «задача у ComfyUI и мы знаем её номер» и дождаться её. Здесь вся защита от дубля.
+ *
+ *  1. В строке шага уже есть номер (прошлый воркер успел записать намерение) → СПРАШИВАЕМ ComfyUI, не шлём:
+ *     - в очереди, считается или в истории (успех, ошибка, отмена) → шлём ничего, просто ждём/забираем;
+ *     - нигде нет → смотрим, нет ли файла результата в output (ComfyUI мог перезапуститься и забыть историю):
+ *       файл есть → забираем его, не считаем заново; файла нет → можно слать заново с новым номером;
+ *       проверить нечем (неизвестная нода сохранения) или повторов уже слишком много → `unknown`.
+ *  2. Записываем намерение (`submitting`, номер, счётчик) ДО отправки, отдельной зафиксированной записью:
+ *     умрёт воркер посреди вызова — следующий увидит номер и сверится, а не пошлёт вслепую.
+ *  3. Шлём. Ответ потерялся (ComfyUnreachable) — шаг остаётся `submitting`, прогон отпускается, а при следующем
+ *     взятии работает п. 1.
+ */
+async function startOrReconcile(
+  d: ExecDeps, lease: Lease, seq: number, wf: Workflow, prefix: string, alive: () => boolean,
+): Promise<Tracked | { recovered: ComfyFile }> {
+  const log = d.log ?? (() => {})
+  const { rows } = await d.pool.query<{ status: string; provider_job_id: string | null; submissions: number; idempotency_key: string }>(
+    'SELECT status, provider_job_id, submissions, idempotency_key FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, seq])
+  const row = rows[0]!
+  if (row.provider_job_id) {
+    const state = await d.comfy.job(row.provider_job_id)
+    if (state !== 'absent') {
+      log(`шаг ${seq}: задача ${row.provider_job_id} у ComfyUI (${state}) — не шлю, жду`)
+      if (row.status === 'submitting' && !(await writeStep(d.pool, lease, seq, { status: 'submitted' }, { type: 'step.reconciled', payload: { promptId: row.provider_job_id, state } }))) return { lost: true }
+      return { outcome: await d.comfy.wait(row.provider_job_id, alive) }
+    }
+    // ComfyUI о задаче ничего не знает: не принял, перезапускался и забыл историю, или история обрезана. Различить нельзя —
+    // поэтому смотрим на единственное, что переживает перезапуск: файл результата.
+    const exts = outputExts(wf)
+    if (!exts) throw new StepUnknown(`ComfyUI не помнит задачу ${row.provider_job_id}, а проверить, лежит ли результат, нечем: нода сохранения графа незнакома`)
+    const found = await d.comfy.findOutput(prefix, exts, row.submissions + 1)
+    if (found) {
+      log(`шаг ${seq}: ComfyUI забыл задачу, но файл ${found.filename} лежит — забираю его, заново не считаю`)
+      return { recovered: found }
+    }
+    if (row.submissions >= MAX_SUBMISSIONS) throw new StepUnknown(`шаг отправлялся ${row.submissions} раза, и каждый раз задача пропадала без результата — слать в четвёртый раз не буду`)
+    log(`шаг ${seq}: задачи ${row.provider_job_id} у ComfyUI нет и файла нет — результата не будет, отправляю заново`)
+  }
+  const n = row.submissions + 1
+  const promptId = stepPromptId(row.idempotency_key, n)
+  if (!(await writeStep(d.pool, lease, seq, { status: 'submitting', providerJobId: promptId, submissions: n }, null))) return { lost: true }
+  await d.comfy.submit(wf, promptId)
+  if (!(await writeStep(d.pool, lease, seq, { status: 'submitted', providerJobId: promptId }, { type: 'step.submitted', payload: { promptId, submission: n } }))) return { lost: true }
+  return { outcome: await d.comfy.wait(promptId, alive) }
 }
 
 async function doStep(
@@ -113,14 +189,36 @@ async function doStep(
   }
   if (p.each && typeof item === 'number') values[p.each.param] = item // сиды
 
-  const wf = buildWorkflow(lp, input, values, `sepia/${lease.runId}/${seq}`)
-  const promptId = await d.comfy.submit(wf) // ← наивно: новая задача при каждом вызове
-  if (!(await writeStep(d.pool, lease, seq, { status: 'submitted', providerJobId: promptId }, { type: 'step.submitted', payload: { promptId } }))) return
-
-  const done = await d.comfy.wait(promptId, alive)
-  const file = done.files[0]
+  // Префикс файла результата — из номера прогона и шага: по нему находят файл шага, даже если ComfyUI забыл историю.
+  const prefix = `sepia/${lease.runId}/${seq}`
+  const wf = buildWorkflow(lp, input, values, prefix)
+  let tracked: Awaited<ReturnType<typeof startOrReconcile>>
+  for (let pass = 1; ; pass++) {
+    try {
+      tracked = await startOrReconcile(d, lease, seq, wf, prefix, alive)
+      break
+    } catch (e) {
+      // Задача пропала, пока ждали (перезапуск): сверяемся заново, а не ждём вечно и не шлём вслепую.
+      if (e instanceof ComfyJobLost && pass < MAX_SUBMISSIONS + 1) { d.log?.(`шаг ${seq}: ${e.message} — сверяюсь`); continue }
+      throw e
+    }
+  }
+  if ('lost' in tracked) return
+  let file: ComfyFile | undefined
+  let gpuSeconds = 0
+  let recovered = false
+  if ('recovered' in tracked) {
+    file = tracked.recovered
+    recovered = true // время карты неизвестно: история пропала вместе с отметками ComfyUI
+  } else {
+    file = tracked.outcome.files[0]
+    gpuSeconds = tracked.outcome.gpuSeconds
+  }
   if (!file) throw new Error('ComfyUI закончил, но файла результата нет')
   const bytes = await d.comfy.download(file)
+  // Подобранный файл мог дописаться не до конца (карту выключили посреди записи): картинку проверяем, не берём битую.
+  if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)
+  const done = { gpuSeconds }
   // Через guard: wx — готовое не затирается (имя заняли между планом и записью — станет -2), симлинк наружу не пройдёт.
   const created = await openUnique(d.config.outputRoot, outPath)
   try {
@@ -133,7 +231,7 @@ async function doStep(
 
   const media = await mediaOf(p.kind, abs, bytes)
   const result = { url: `/api/files/outputs/${outPath.split('/').map(encodeURIComponent).join('/')}`, path: outPath, gpuSeconds: Math.round(done.gpuSeconds * 10) / 10, ...media }
-  await writeStep(d.pool, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~') } }, done.gpuSeconds)
+  await writeStep(d.pool, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~'), ...(recovered ? { recovered: true } : {}) } }, done.gpuSeconds)
 }
 
 async function mediaOf(kind: string, abs: string, bytes: Uint8Array): Promise<Media> {

@@ -137,8 +137,8 @@ export async function writeStep(
   pool: pg.Pool,
   lease: Lease,
   seq: number,
-  set: { status: string; providerJobId?: string | null; result?: unknown; error?: string | null },
-  event: { type: Parameters<typeof addEvent>[2]; payload?: Record<string, unknown> },
+  set: { status: string; providerJobId?: string | null; submissions?: number; result?: unknown; error?: string | null },
+  event: { type: Parameters<typeof addEvent>[2]; payload?: Record<string, unknown> } | null, // null — запись без события (намерение отправить)
   spentSeconds = 0,
 ): Promise<boolean> {
   const c = await pool.connect()
@@ -155,11 +155,12 @@ export async function writeStep(
            provider_job_id = COALESCE($4, provider_job_id),
            result = COALESCE($5, result),
            error = $6,
+           submissions = COALESCE($7, submissions),
            updated_at = now()
          WHERE run_id = $1 AND seq = $2`,
-        [lease.runId, seq, set.status, set.providerJobId ?? null, set.result === undefined ? null : JSON.stringify(set.result), set.error ?? null],
+        [lease.runId, seq, set.status, set.providerJobId ?? null, set.result === undefined ? null : JSON.stringify(set.result), set.error ?? null, set.submissions ?? null],
       )
-      await addEvent(c, lease.runId, event.type, { seq, ...(event.payload ?? {}) })
+      if (event) await addEvent(c, lease.runId, event.type, { seq, ...(event.payload ?? {}) })
     }
     await c.query('COMMIT')
     return r.rowCount === 1

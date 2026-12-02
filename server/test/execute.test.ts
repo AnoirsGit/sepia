@@ -5,57 +5,95 @@ import { createServer, type Server } from 'node:http'
 import { mkdtemp, mkdir, writeFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { claim, finish } from '../src/lease.ts'
+import { claim, finish, release } from '../src/lease.ts'
 import { createRun, getRun } from '../src/runs.ts'
 import { executeRun, buildWorkflow } from '../src/execute.ts'
 import { loadPipelines, type Catalog } from '../src/pipelines.ts'
 import { loadConfig } from '../src/config.ts'
-import { ComfyClient } from '../src/providers/comfy.ts'
+import { ComfyClient, ComfyUnreachable } from '../src/providers/comfy.ts'
 import { repoPipelines } from './helpers.ts'
 import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
 
 // Картинка 1×1 PNG: чтобы размер результата читался по-настоящему.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 
-/** Подставной ComfyUI: принимает файлы и графы, «считает» каждый граф за `ms`, отдаёт PNG. */
+/**
+ * Подставной ComfyUI: принимает файлы и графы, «считает» каждый граф за `ms`, отдаёт PNG.
+ * Как настоящий (server.py v0.46): берёт `prompt_id` от клиента, но дубль по номеру НЕ отсекает — ставит вторую задачу;
+ * отвечает на `/api/jobs/{id}`, `/history/{id}`, `/view` (HEAD и GET); файл результата лежит на «диске» и переживает
+ * `restart()`, а очередь и история — нет. `dropResponse` — принять задачу и оборвать соединение (ответ потерян).
+ */
 async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   const prompts: Array<{ id: string; prompt: any }> = []
-  const done = new Map<string, number>() // prompt_id → когда «досчитается»
+  const queued = new Map<string, { at: number; prompt: any }>() // в очереди или считается
+  const history = new Map<string, any>() // закончено; стирается restart()
+  const disk = new Set<string>() // «subfolder/filename» в output; перезапуск не стирает
+  const flags = { dropResponse: 0, ms: opts.ms ?? 30 }
+  const bad = { on: false } // отдавать вместо PNG мусор: файл дописан не до конца
   let n = 0
+  const settle = () => {
+    for (const [id, q] of [...queued]) {
+      if (Date.now() < q.at) continue
+      queued.delete(id)
+      const [saveId, save] = Object.entries<any>(q.prompt).find(([, x]) => x.class_type === 'SaveImage')! // у пайплайнов номер ноды «Save» разный
+      const prefix: string = save.inputs.filename_prefix
+      const subfolder = prefix.slice(0, prefix.lastIndexOf('/'))
+      const filename = `${prefix.slice(prefix.lastIndexOf('/') + 1)}_00001_.png`
+      const status = opts.fail
+        ? { status_str: 'error', completed: false, messages: [['execution_error', { exception_message: 'нет памяти карты' }]] }
+        : { status_str: 'success', completed: true, messages: [['execution_start', { timestamp: q.at - 2500 }], ['execution_success', { timestamp: q.at }]] }
+      if (!opts.fail) disk.add(`${subfolder}/${filename}`)
+      history.set(id, { status, outputs: { [saveId]: { images: [{ filename, subfolder, type: 'output' }] } } })
+    }
+  }
   const server: Server = createServer(async (req, res) => {
     const chunks: Buffer[] = []
     for await (const c of req) chunks.push(c as Buffer)
     const body = Buffer.concat(chunks)
     const url = new URL(req.url!, 'http://x')
     const json = (code: number, v: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)) }
+    settle()
     if (url.pathname === '/upload/image') {
       const name = /filename="([^"]+)"/.exec(body.toString('latin1'))?.[1] ?? 'x.png'
       return json(200, { name, subfolder: 'sepia', type: 'input' })
     }
     if (url.pathname === '/prompt') {
-      const id = `p${++n}`
-      prompts.push({ id, prompt: JSON.parse(body.toString()).prompt })
-      done.set(id, Date.now() + (opts.ms ?? 30))
+      const parsed = JSON.parse(body.toString())
+      const id: string = parsed.prompt_id ?? `p${++n}`
+      prompts.push({ id, prompt: parsed.prompt }) // одинаковый id — вторая запись: ComfyUI дубль не отсекает
+      queued.set(id, { at: Date.now() + flags.ms, prompt: parsed.prompt })
+      if (flags.dropResponse > 0) { flags.dropResponse--; return req.socket.destroy() } // принял, а ответ не дошёл
       return json(200, { prompt_id: id })
+    }
+    if (url.pathname.startsWith('/api/jobs/')) {
+      const id = url.pathname.slice(10)
+      const h = history.get(id)
+      if (h) return json(200, { id, status: h.status.status_str === 'error' ? 'failed' : 'completed' })
+      const q = queued.get(id)
+      if (q) return json(200, { id, status: 'pending' })
+      return json(404, { error: 'Job not found' })
     }
     if (url.pathname.startsWith('/history/')) {
       const id = url.pathname.slice(9)
-      const at = done.get(id)
-      if (!at || Date.now() < at) return json(200, {}) // ещё считается — в истории нет
-      const status = opts.fail
-        ? { status_str: 'error', completed: false, messages: [['execution_error', { exception_message: 'нет памяти карты' }]] }
-        : { status_str: 'success', completed: true, messages: [['execution_start', { timestamp: at - 2500 }], ['execution_success', { timestamp: at }]] }
-      const graph = prompts.find((p) => p.id === id)!.prompt
-      const [saveId, save] = Object.entries<any>(graph).find(([, n]) => n.class_type === 'SaveImage')! // у пайплайнов номер ноды «Save» разный
-      const prefix = save.inputs.filename_prefix
-      return json(200, { [id]: { status, outputs: { [saveId]: { images: [{ filename: `${id}.png`, subfolder: prefix, type: 'output' }] } } } })
+      return json(200, history.has(id) ? { [id]: history.get(id) } : {}) // ещё считается или забыта — в истории нет
     }
-    if (url.pathname === '/view') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(PNG) }
+    if (url.pathname === '/view') {
+      const key = `${url.searchParams.get('subfolder')}/${url.searchParams.get('filename')}`
+      if (!disk.has(key)) { res.writeHead(404); return res.end() }
+      res.writeHead(200, { 'content-type': 'image/png' })
+      return res.end(req.method === 'HEAD' ? undefined : bad.on ? Buffer.from('обрыв') : PNG)
+    }
     json(404, {})
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-  return { url, prompts, close: () => new Promise<void>((r) => server.close(() => r())) }
+  return {
+    url, prompts, disk, flags,
+    set corrupt(v: boolean) { bad.on = v },
+    /** Перезапуск ComfyUI: очередь и история пропали, файлы на диске остались. */
+    restart: () => { settle(); queued.clear(); history.clear() },
+    close: () => new Promise<void>((r) => server.close(() => r())),
+  }
 }
 
 let db: TestDb | null = null
@@ -116,28 +154,129 @@ test('два файла × два варианта: четыре шага гот
   }
 })
 
-test('НАИВНОСТЬ ШАГА 1б: воркер умер после «поставил» — следующий ставит ту же картинку второй раз', async (t) => {
-  if (!db) return t.skip(SKIP_NO_DB)
+/** Прогон из двух файлов, который взял воркер `first`; общий запуск для тестов шага 2. */
+async function twoStepRun(comfy: Awaited<ReturnType<typeof fakeComfyRun>>) {
   await clearLive()
+  const run = await createRun(db!.pool, upscale(), { pipelineId: 'upscale', params: {}, items: ['a.png', 'b.png'] }, 600)
+  const first = (await claim(db!.pool, 'first', 30, { exclusive: true }))!
+  return { run, first, d: deps(comfy.url) }
+}
+/** Аренда прошлого воркера кончилась — прогон берёт следующий. */
+async function takeOver(runId: string, owner = 'second') {
+  await db!.pool.query("UPDATE runs SET lease_until = now() - interval '1 second' WHERE id = $1", [runId])
+  return (await claim(db!.pool, owner, 30, { exclusive: true }))!
+}
+const generationsOf = (comfy: { prompts: Array<{ prompt: any }> }, runId: string, seq: number) =>
+  comfy.prompts.filter((p) => p.prompt['1'].inputs.image.endsWith(`${runId}-${seq}-image.png`)).length
+
+test('ШАГ 2: воркер умер после «поставил» — следующий видит задачу в ComfyUI и не ставит вторую: 2 шага — 2 задачи', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
   const comfy = await fakeComfyRun({ ms: 200 })
   try {
-    const d = deps(comfy.url)
-    const run = await createRun(db.pool, upscale(), { pipelineId: 'upscale', params: {}, items: ['a.png', 'b.png'] }, 600)
-    // Первый воркер «умирает», пока карта считает первый шаг: alive() становится false после отправки.
-    const first = (await claim(db.pool, 'first', 30, { exclusive: true }))!
-    // Воркер «умирает» ровно тогда, когда задача ушла в ComfyUI: дальше аренда считается отнятой.
-    // По событию, а не по числу вызовов alive(): счёт вызовов зависел от скорости машины и тест падал под нагрузкой.
+    const { run, first, d } = await twoStepRun(comfy)
+    // Воркер «умирает» ровно тогда, когда задача ушла в ComfyUI (по событию, а не по числу вызовов alive(): оно зависело от скорости машины).
     await executeRun(d, first, () => comfy.prompts.length === 0)
     assert.equal(comfy.prompts.length, 1)
     assert.equal((await getRun(db.pool, run.id))!.steps[0]!.status, 'submitted', 'шаг остался «отправлен»')
-    // Аренда кончилась — прогон берёт второй и делает всё, что не «готово», с нуля.
-    await db.pool.query("UPDATE runs SET lease_until = now() - interval '1 second' WHERE id = $1", [run.id])
-    const second = (await claim(db.pool, 'second', 30, { exclusive: true }))!
+    const second = await takeOver(run.id)
     assert.equal(second.attempt, 2)
     await executeRun(d, second, () => true)
-    // Шагов два, а задач карта получила три: первый файл посчитан дважды. Шаг 2 пути должен сделать здесь 2.
-    assert.equal(comfy.prompts.length, 3)
-    assert.equal(comfy.prompts.filter((p) => p.prompt['1'].inputs.image.endsWith(`${run.id}-1-image.png`)).length, 2)
+    assert.equal(comfy.prompts.length, 2, 'шагов два — и задач две')
+    assert.equal(generationsOf(comfy, run.id, 1), 1)
+    const steps = (await getRun(db.pool, run.id))!.steps
+    assert.deepEqual(steps.map((s) => s.status), ['succeeded', 'succeeded'])
+    assert.equal(steps[0]!.providerJobId, comfy.prompts[0]!.id, 'номер задачи в базе — тот, что ушёл в ComfyUI (UUID из ключа шага)')
+    assert.match(comfy.prompts[0]!.id, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  } finally {
+    await comfy.close()
+  }
+})
+
+test('ШАГ 2: ответ на POST /prompt потерян, задача в очереди — повторный заход сверяется и не ставит вторую', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const comfy = await fakeComfyRun({ ms: 100 })
+  try {
+    const { run, first, d } = await twoStepRun(comfy)
+    comfy.flags.dropResponse = 1 // принял первую задачу, а соединение оборвал
+    await assert.rejects(executeRun(d, first, () => true), ComfyUnreachable) // связи нет → воркер отпустит прогон (1в)
+    assert.equal(comfy.prompts.length, 1)
+    const mid = (await getRun(db.pool, run.id))!.steps[0]!
+    assert.equal(mid.status, 'submitting', 'намерение записано до вызова, «отправлен» записать не успели')
+    assert.ok(mid.providerJobId, 'номер задачи уже в базе')
+    assert.equal(await release(db.pool, first, 'нет связи'), true)
+    const again = (await claim(db.pool, 'again', 30, { exclusive: true }))!
+    await executeRun(d, again, () => true)
+    assert.equal(comfy.prompts.length, 2, 'вторая задача — это шаг 2, а не повтор шага 1')
+    assert.equal(generationsOf(comfy, run.id, 1), 1)
+    assert.deepEqual((await getRun(db.pool, run.id))!.steps.map((s) => s.status), ['succeeded', 'succeeded'])
+    assert.ok((await getRun(db.pool, run.id))!.events.some((e) => e.type === 'step.reconciled'), 'в журнале видно, что сверка нашла задачу')
+  } finally {
+    await comfy.close()
+  }
+})
+
+test('ШАГ 2: ComfyUI перезапустили, файла результата нет — отправка заново, номер новый, счётчик 2', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const comfy = await fakeComfyRun({ ms: 300 })
+  try {
+    const { run, first, d } = await twoStepRun(comfy)
+    await executeRun(d, first, () => comfy.prompts.length === 0) // задача ушла и считается
+    const oldId = comfy.prompts[0]!.id
+    comfy.restart() // очередь и история пропали, файла нет
+    const second = await takeOver(run.id)
+    await executeRun(d, second, () => true)
+    assert.equal(generationsOf(comfy, run.id, 1), 2, 'первая задача пропала со всем перезапуском: пересчёт — не дубль, а единственная генерация')
+    const step = (await getRun(db.pool, run.id))!.steps[0]!
+    assert.equal(step.status, 'succeeded')
+    assert.notEqual(step.providerJobId, oldId, 'новый номер из счётчика 2')
+    const { rows } = await db.pool.query('SELECT submissions FROM steps WHERE run_id = $1 AND seq = 1', [run.id])
+    assert.equal(rows[0].submissions, 2)
+  } finally {
+    await comfy.close()
+  }
+})
+
+test('ШАГ 2: ComfyUI перезапустили, но файл результата уже лежит — не считаем заново, забираем файл', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const comfy = await fakeComfyRun({ ms: 20 })
+  try {
+    const { run, first, d } = await twoStepRun(comfy)
+    // Воркер умер, пока ComfyUI считал; ComfyUI досчитал (файл на диске), и его перезапустили: истории нет, файл есть.
+    await executeRun(d, first, () => comfy.prompts.length === 0)
+    await new Promise((r) => setTimeout(r, 60))
+    comfy.restart()
+    assert.equal(comfy.disk.size, 1, 'файл первого шага лежит в output')
+    const second = await takeOver(run.id)
+    await executeRun(d, second, () => true)
+    assert.equal(generationsOf(comfy, run.id, 1), 1, 'первый шаг не пересчитан')
+    const detail = (await getRun(db.pool, run.id))!
+    assert.deepEqual(detail.steps.map((s) => s.status), ['succeeded', 'succeeded'])
+    assert.equal(detail.steps[0]!.result!.gpuSeconds, 0, 'время карты неизвестно — история пропала')
+    assert.ok(detail.events.some((e) => e.type === 'step.succeeded' && (e.payload as any).recovered === true))
+  } finally {
+    await comfy.close()
+  }
+})
+
+test('ШАГ 2: файл в output есть, но битый — шаг unknown с причиной, прогон падает, повторный заход шаг не трогает', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const comfy = await fakeComfyRun({ ms: 20 })
+  try {
+    const { run, first, d } = await twoStepRun(comfy)
+    await executeRun(d, first, () => comfy.prompts.length === 0)
+    await new Promise((r) => setTimeout(r, 60))
+    comfy.restart()
+    comfy.corrupt = true
+    const second = await takeOver(run.id)
+    await assert.rejects(executeRun(d, second, () => true), /неизвестным исходом: 1/)
+    const step = (await getRun(db.pool, run.id))!.steps[0]!
+    assert.equal(step.status, 'unknown')
+    assert.match(step.error!, /не открывается как картинка/)
+    assert.equal(generationsOf(comfy, run.id, 1), 1, 'и здесь заново не посчитано')
+    const n = comfy.prompts.length
+    const third = await takeOver(run.id, 'third')
+    await assert.rejects(executeRun(d, third, () => true), /неизвестным исходом: 1/)
+    assert.equal(comfy.prompts.length, n, 'unknown сам не повторяется')
   } finally {
     await comfy.close()
   }
