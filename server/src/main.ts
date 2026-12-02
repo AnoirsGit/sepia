@@ -15,7 +15,7 @@ pool.on('error', (e) => console.warn('соединение с базой обо�
 // Схема применяется в фоне, пока база не ответит: сервер при этом уже отвечает, а /ready — 503.
 void migrateUntilReady(pool)
 
-const app = buildApp({ config, catalog, pool })
+const app = buildApp({ config, catalog, pool, civitaiToken: process.env.CIVITAI_TOKEN })
 const servers = await listenAll(app, config.hosts, config.port)
 if (servers.length === 0) {
   console.error('ни один адрес не поднялся, выхожу')

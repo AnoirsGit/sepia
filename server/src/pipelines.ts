@@ -36,6 +36,7 @@ const pipelineSchema = z.object({
   params: z.array(paramSchema),
   each: z.object({ param: z.string(), max: z.number().int().positive() }).optional(),
   presets: z.array(presetSchema).optional(),
+  lora: z.object({ family: z.string().regex(/^[a-z0-9_-]{1,40}$/), after: z.string().min(1) }).optional(),
   output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
   vramGb: z.number(),
   estSeconds: z.number(),
@@ -68,6 +69,7 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
   const out = titles.get(p.output.node)
   if (!out) errors.push(`output: в графе нет ноды с заголовком «${p.output.node}»`)
   else if (!(p.output.input in out.inputs)) errors.push(`output: у ноды «${p.output.node}» нет входа «${p.output.input}»`)
+  if (p.lora && !titles.has(p.lora.after)) errors.push(`lora: в графе нет ноды «${p.lora.after}», после которой встраивать`)
   // Наборы: id не повторяются, ключи — настоящие параметры, значения годны для этих параметров.
   const seen = new Set<string>()
   for (const preset of p.presets ?? []) {

@@ -19,6 +19,7 @@ export interface Config {
   comfyUrl: string
   dataDir: string
   pipelinesDir: string
+  loraRoot: string // папка LoRA у ComfyUI; `~` раскрыт
   outputRoot: string // куда кладём результаты; `~` в начале раскрыт
   webDist: string // собранный интерфейс; если index.html там нет — сервер отдаёт только API
   leaseSeconds: number // сколько живёт аренда прогона без пульса воркера
@@ -35,6 +36,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     databaseUrl: env.DATABASE_URL ?? 'postgres://sepia:sepia@127.0.0.1:55432/sepia',
     comfyUrl: env.COMFY_URL ?? 'http://127.0.0.1:8188',
     dataDir,
+    loraRoot: expandHome(env.LORA_ROOT ?? '~/Desktop/ComfyUI/models/loras'),
     outputRoot: expandHome(env.OUTPUT_ROOT ?? join(dataDir, 'outputs')),
     pipelinesDir: env.PIPELINES_DIR ?? join(repoRoot, 'pipelines'),
     webDist: env.WEB_DIST ?? join(repoRoot, 'web', 'dist'),

@@ -1,0 +1,267 @@
+// Свои LoRA: список из папки ComfyUI, загрузка файлом, скачивание по ссылке, встраивание в граф.
+import { createWriteStream } from 'node:fs'
+import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { join, relative, sep } from 'node:path'
+import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { LoraFile, LoraUse } from '../../shared/types.ts'
+import type { Workflow } from './pipelines.ts'
+import { BadSafetensors, metaFromHeader, metaFromSidecar, readHeader } from './safetensors.ts'
+import type { LoraMeta } from './safetensors.ts'
+
+export const MAX_LORA_BYTES = 2 * 1024 * 1024 * 1024
+export const MAX_LORAS = 6
+export const FAMILY_RE = /^[a-z0-9_-]{1,40}$/
+const EXT = '.safetensors'
+
+export class BadLora extends Error {}
+
+// ───── список ─────
+
+const cache = new Map<string, { sig: string; meta: LoraMeta }>() // путь → (размер+время изменения) и прочитанное
+
+async function metaOf(abs: string, sig: string): Promise<LoraMeta> {
+  const hit = cache.get(abs)
+  if (hit?.sig === sig) return hit.meta
+  let meta: LoraMeta = { triggers: [], title: null }
+  try {
+    meta = metaFromHeader(await readHeader(abs))
+  } catch { /* нет или битый заголовок — остаются пустые значения */ }
+  try {
+    const side = metaFromSidecar(JSON.parse(await readFile(abs.slice(0, -EXT.length) + '.metadata.json', 'utf8')))
+    meta = { triggers: side.triggers?.length ? side.triggers : meta.triggers, title: side.title ?? meta.title }
+  } catch { /* парного файла нет */ }
+  cache.set(abs, { sig, meta })
+  return meta
+}
+
+async function fileInfo(root: string, abs: string): Promise<LoraFile> {
+  const s = await stat(abs)
+  const name = relative(root, abs).split(sep).join('/')
+  const meta = await metaOf(abs, `${s.size}:${s.mtimeMs}`)
+  return { name, family: name.includes('/') ? name.split('/')[0]! : '', bytes: s.size, ...meta }
+}
+
+export async function listLoras(root: string, family?: string): Promise<LoraFile[]> {
+  const out: LoraFile[] = []
+  async function walk(dir: string) {
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      return // папки нет — LoRA нет
+    }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue // скрытое и недокачанное (.part)
+      const abs = join(dir, e.name)
+      if (e.isDirectory()) await walk(abs)
+      else if (e.isFile() && e.name.toLowerCase().endsWith(EXT)) out.push(await fileInfo(root, abs))
+    }
+  }
+  await walk(root)
+  const all = out.sort((a, b) => a.name.localeCompare(b.name))
+  return family === undefined ? all : all.filter((f) => f.family === family)
+}
+
+// ───── приём файла ─────
+
+/** Безопасное имя файла: только последняя часть, без опасных символов, с расширением .safetensors. */
+export function loraFileName(raw: string): string {
+  const last = (raw.split(/[\\/]/).pop() ?? '').trim()
+  if (!last.toLowerCase().endsWith(EXT)) throw new BadLora('Принимаются только файлы .safetensors (.ckpt и .pt могут выполнить код при загрузке).')
+  const base = last.slice(0, -EXT.length).replace(/[^\p{L}\p{N}._ -]/gu, '_').replace(/^[.\s]+|[\s.]+$/g, '').slice(0, 100)
+  if (!base) throw new BadLora('Пустое имя файла.')
+  return base + EXT
+}
+
+function checkFamily(family: string) {
+  if (!FAMILY_RE.test(family)) throw new BadLora('Семейство — латиница, цифры, «_» и «-», до 40 знаков (например qwen).')
+}
+
+function limiter(limit: number): Transform {
+  let seen = 0
+  return new Transform({
+    transform(chunk, _e, cb) {
+      seen += chunk.length
+      if (seen > limit) cb(new BadLora('LoRA больше 2 ГБ.'))
+      else cb(null, chunk)
+    },
+  })
+}
+
+/** Проверить недокачанный файл как safetensors и положить на место; занятое имя получает -2, -3. */
+async function settle(root: string, family: string, part: string, fileName: string): Promise<LoraFile> {
+  try {
+    await readHeader(part)
+  } catch (e) {
+    await rm(part, { force: true })
+    if (e instanceof BadSafetensors) throw new BadLora(e.message)
+    throw e
+  }
+  const dir = join(root, family)
+  const base = fileName.slice(0, -EXT.length)
+  let final = fileName
+  for (let n = 2; await exists(join(dir, final)); n++) final = `${base}-${n}${EXT}`
+  await rename(part, join(dir, final)) // rename внутри одной папки: файл появляется в списке уже целым
+  return fileInfo(root, join(dir, final))
+}
+
+const exists = (p: string) => stat(p).then(() => true, () => false)
+
+/** Загрузка файлом: поток → `.part` в папке семейства → проверка заголовка → на место. */
+export async function storeLora(root: string, family: string, rawName: string, source: Readable): Promise<LoraFile> {
+  checkFamily(family)
+  const fileName = loraFileName(rawName)
+  await mkdir(join(root, family), { recursive: true })
+  const part = join(root, family, `.upload-${randomUUID()}.part`)
+  try {
+    await pipeline(source, limiter(MAX_LORA_BYTES), createWriteStream(part, { flags: 'wx' }))
+  } catch (e) {
+    await rm(part, { force: true })
+    if (e instanceof BadLora) throw e
+    throw new BadLora('Загрузка оборвалась.')
+  }
+  return settle(root, family, part, fileName)
+}
+
+// ───── скачивание по ссылке ─────
+
+const hostIs = (h: string, ...names: string[]) => names.some((n) => h === n || h.endsWith('.' + n))
+
+/** Разрешённая стартовая ссылка; иначе текст ошибки. Ничего, кроме Hugging Face и Civitai. */
+export function checkFetchUrl(raw: string): URL {
+  let u: URL
+  try { u = new URL(raw) } catch { throw new BadLora('Ссылка не разобрана.') }
+  if (u.protocol !== 'https:' || u.username || u.password) throw new BadLora('Нужна ссылка https без логина.')
+  if (u.hostname === 'huggingface.co' && /^\/[^/]+\/[^/]+\/resolve\/.+/.test(u.pathname)) return u
+  if (u.hostname === 'civitai.com' && /^\/api\/download\/models\/\d+\/?$/.test(u.pathname)) return u
+  throw new BadLora('Принимаются ссылки вида https://huggingface.co/<автор>/<репо>/resolve/… и https://civitai.com/api/download/models/<номер>.')
+}
+
+/** Куда можно перейти по переадресации: CDN этих двух сайтов. */
+function redirectAllowed(from: URL, to: URL): boolean {
+  if (to.protocol !== 'https:') return false
+  if (hostIs(to.hostname, 'huggingface.co', 'hf.co')) return from.hostname.endsWith('huggingface.co') || hostIs(from.hostname, 'hf.co')
+  if (hostIs(to.hostname, 'civitai.com')) return hostIs(from.hostname, 'civitai.com')
+  // Civitai отдаёт файлы из хранилища Cloudflare R2; разрешено только как следующий шаг после civitai.com
+  if (hostIs(to.hostname, 'r2.cloudflarestorage.com')) return hostIs(from.hostname, 'civitai.com')
+  return false
+}
+
+function nameFromHeaders(res: Response, url: URL): string {
+  const cd = res.headers.get('content-disposition') ?? ''
+  const star = /filename\*=(?:UTF-8'')?([^;]+)/i.exec(cd)
+  const plain = /filename="?([^";]+)"?/i.exec(cd)
+  let raw = star ? decodeURIComponent(star[1]!.trim().replace(/^"|"$/g, '')) : plain?.[1]
+  if (!raw) {
+    raw = decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() ?? '')
+    if (url.hostname === 'civitai.com') raw = `civitai-${raw}${EXT}`
+  }
+  return raw
+}
+
+const pending = new Set<Promise<void>>()
+/** Дождаться всех фоновых скачиваний — нужно тестам. */
+export const waitDownloads = () => Promise.allSettled([...pending]).then(() => undefined)
+
+export interface FetchOpts {
+  fetchFn?: typeof fetch
+  token?: string // CIVITAI_TOKEN: уходит только на civitai.com и никуда не пишется
+  log?: (m: string) => void
+}
+
+/**
+ * Скачивание. Заголовки получаем сразу (ошибка ссылки видна в ответе), тело качается в фоне в `.part`.
+ * Возвращает имя будущего файла; в списке он появится, когда скачается и пройдёт проверку.
+ */
+export async function startFetch(root: string, family: string, rawUrl: string, opts: FetchOpts = {}): Promise<{ name: string }> {
+  checkFamily(family)
+  const fetchFn = opts.fetchFn ?? fetch
+  const log = opts.log ?? ((m: string) => console.warn(m))
+  let url = checkFetchUrl(rawUrl)
+  let res: Response | undefined
+  for (let hop = 0; hop < 6; hop++) {
+    const headers: Record<string, string> = {}
+    if (opts.token && url.hostname === 'civitai.com') headers.authorization = `Bearer ${opts.token}`
+    res = await fetchFn(url, { redirect: 'manual', headers, signal: AbortSignal.timeout(30_000) }).catch(() => undefined)
+    if (!res) throw new BadLora('Сайт не ответил.')
+    if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+      const next = new URL(res.headers.get('location')!, url)
+      if (!redirectAllowed(url, next)) throw new BadLora(`Переадресация на «${next.hostname}» не разрешена.`)
+      await res.body?.cancel()
+      url = next
+      continue
+    }
+    break
+  }
+  if (!res || (res.status >= 300 && res.status < 400)) throw new BadLora('Слишком много переадресаций.')
+  if (res.status === 401 || res.status === 403) throw new BadLora('Сайт не пускает без входа: для Civitai задайте CIVITAI_TOKEN.')
+  if (!res.ok || !res.body) throw new BadLora(`Сайт ответил ${res.status}.`)
+  const fileName = loraFileName(nameFromHeaders(res, url))
+  await mkdir(join(root, family), { recursive: true })
+  const part = join(root, family, `.fetch-${randomUUID()}.part`)
+  const body = Readable.fromWeb(res.body as never)
+  const job = (async () => {
+    try {
+      await pipeline(body, limiter(MAX_LORA_BYTES), createWriteStream(part, { flags: 'wx' }))
+      const file = await settle(root, family, part, fileName)
+      log(`LoRA скачана: ${file.name}`)
+    } catch (e) {
+      await rm(part, { force: true })
+      log(`LoRA «${fileName}» не скачалась: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  })()
+  pending.add(job)
+  void job.finally(() => pending.delete(job))
+  return { name: `${family}/${fileName}` }
+}
+
+// ───── запрос ─────
+
+/** Ошибки поля `loras` запроса. `exists` — есть ли файл (его даёт слой с диском). */
+export function validateLoras(lora: { family: string } | undefined, loras: unknown, exists?: (name: string) => boolean): string[] {
+  if (loras === undefined) return []
+  if (!Array.isArray(loras)) return ['loras должен быть списком { name, strength }']
+  if (loras.length === 0) return []
+  if (!lora) return ['этот пайплайн не принимает свои LoRA']
+  const errors: string[] = []
+  if (loras.length > MAX_LORAS) errors.push(`LoRA не больше ${MAX_LORAS}, а их ${loras.length}`)
+  for (const l of loras as LoraUse[]) {
+    const name = l?.name
+    if (typeof name !== 'string' || name.includes('..') || name.includes('\\') || name.startsWith('/') || !name.toLowerCase().endsWith(EXT)) {
+      errors.push(`LoRA «${String(name)}»: нужен путь вида ${lora.family}/имя${EXT}`)
+      continue
+    }
+    if (!name.startsWith(`${lora.family}/`)) errors.push(`LoRA «${name}» не из семейства «${lora.family}» этого пайплайна`)
+    else if (exists && !exists(name)) errors.push(`LoRA «${name}» не найдена`)
+    if (typeof l.strength !== 'number' || !Number.isFinite(l.strength) || l.strength < -2 || l.strength > 2) errors.push(`LoRA «${name}»: сила должна быть числом от -2 до 2`)
+  }
+  return errors
+}
+
+// ───── граф ─────
+
+/**
+ * Встроить цепочку загрузчиков LoRA после ноды с заголовком `afterTitle`: берём её выход MODEL (0),
+ * ведём через загрузчики по порядку и всех, кто читал этот выход, переключаем на последний загрузчик.
+ * Изменяет переданный граф (это копия шага). Пустой список — граф не трогаем.
+ */
+export function insertLoras(wf: Workflow, afterTitle: string, loras: LoraUse[]): void {
+  if (loras.length === 0) return
+  const after = Object.entries(wf).find(([, n]) => n._meta?.title === afterTitle)
+  if (!after) throw new Error(`в графе нет ноды «${afterTitle}»`)
+  const afterId = after[0]
+  // Потребители выхода — до вставки: новые загрузчики сами читают этот выход и не должны попасть в переключение.
+  const consumers: Array<[string, string]> = []
+  for (const [id, node] of Object.entries(wf)) {
+    for (const [input, v] of Object.entries(node.inputs)) if (Array.isArray(v) && String(v[0]) === afterId && v[1] === 0) consumers.push([id, input])
+  }
+  let prev = afterId
+  loras.forEach((l, i) => {
+    const id = `sepia_lora_${i + 1}`
+    wf[id] = { class_type: 'LoraLoaderModelOnly', inputs: { model: [prev, 0], lora_name: l.name, strength_model: l.strength }, _meta: { title: `Своя LoRA ${i + 1}` } }
+    prev = id
+  })
+  for (const [id, input] of consumers) wf[id]!.inputs[input] = [prev, 0]
+}

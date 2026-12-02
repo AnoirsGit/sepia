@@ -1,4 +1,5 @@
 // Сборка Fastify-приложения. Отдельная функция, чтобы тесты слали запросы через app.inject без порта.
+import { listLoras, startFetch, storeLora, BadLora } from './loras.ts'
 import { planZip, zipStream } from './zip.ts'
 import { createRun, getRun, hideRun, listRuns, recentRuns, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
@@ -21,6 +22,8 @@ import { BadUpload, readOriginal, storeUpload } from './uploads.ts'
 export const VERSION = '0.0.0'
 
 export interface Deps {
+  fetchFn?: typeof fetch // скачивание LoRA; тесты подставляют свою
+  civitaiToken?: string
   config: Config
   catalog: Catalog
   pool: pg.Pool | null // null — базу не подключали (тесты)
@@ -121,7 +124,7 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (body.vary !== undefined && (typeof body.vary !== 'object' || body.vary === null || typeof body.vary.param !== 'string' || !Array.isArray(body.vary.values))) {
       return bad('vary должен быть вида { param, values: [...] }.')
     }
-    const errors = validateParams(found.pipeline, body)
+    const errors = validateParams(found.pipeline, body, { loraExists: (n) => existsSync(join(config.loraRoot, ...n.split('/'))) })
     return errors.length ? bad(errors.join('; ') + '.') : found
   }
 
@@ -268,6 +271,32 @@ export function buildApp(deps: Deps): FastifyInstance {
       reply.header('content-type', 'application/zip')
       reply.header('content-disposition', `attachment; filename="${detail.run.pipelineId}-${detail.run.id.slice(0, 8)}.zip"`)
       return reply.send(zipStream(plan))
+    })
+
+    r.get<{ Querystring: { family?: string } }>('/loras', async (req) => listLoras(config.loraRoot, req.query.family))
+
+    r.post<{ Querystring: { family?: string; name?: string } }>('/loras/upload', async (req, reply) => {
+      const { family, name } = req.query
+      if (!family || !name) return fail(reply, 400, 'bad_params', 'Нужны ?family=<семейство>&name=<файл>.safetensors.')
+      try {
+        return await storeLora(config.loraRoot, family, name, req.raw)
+      } catch (e) {
+        if (!(e instanceof BadLora)) throw e
+        reply.header('connection', 'close')
+        return fail(reply, 400, 'bad_params', e.message)
+      }
+    })
+
+    r.post<{ Body: { url?: string; family?: string } }>('/loras/fetch', async (req, reply) => {
+      const b = req.body
+      if (!b || typeof b.url !== 'string' || typeof b.family !== 'string') return fail(reply, 400, 'bad_params', 'Нужно тело { url, family }.')
+      try {
+        const { name } = await startFetch(config.loraRoot, b.family, b.url, { fetchFn: deps.fetchFn, token: deps.civitaiToken })
+        return reply.code(202).send({ accepted: true, name })
+      } catch (e) {
+        if (!(e instanceof BadLora)) throw e
+        return fail(reply, 400, 'bad_params', e.message)
+      }
     })
 
     r.post<{ Body: NewRun }>('/quote', async (req, reply) => {
