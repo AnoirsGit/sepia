@@ -30,7 +30,7 @@ const presetSchema = z.object({
   values: z.record(z.string(), z.union([z.string(), z.number()])),
 })
 
-const pipelineSchema = z.object({
+export const pipelineSchema = z.object({
   id: z.string().min(1),
   title: z.string(),
   description: z.string(),
@@ -97,13 +97,13 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
   return errors
 }
 
-export async function loadPipelines(dir: string): Promise<Catalog> {
+async function loadDir(dir: string, optional: boolean): Promise<Catalog> {
   const catalog: Catalog = { items: new Map(), problems: [] }
   let names: string[]
   try {
     names = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort()
   } catch {
-    catalog.problems.push(`папка пайплайнов не читается: ${dir}`)
+    if (!optional) catalog.problems.push(`папка пайплайнов не читается: ${dir}`)
     return catalog
   }
   for (const name of names) {
@@ -124,5 +124,19 @@ export async function loadPipelines(dir: string): Promise<Catalog> {
       catalog.problems.push(`пайплайн «${name}» пропущен: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
+  return catalog
+}
+
+/**
+ * Каталог из двух источников: `dir` — встроенные (репозиторий), `mineDir` — свои, импортированные (вне git,
+ * решение 8 дизайна 02.12). Нет папки своих — не ошибка. При совпадении id побеждает свой, если он целый;
+ * сломанный свой не прячет встроенный.
+ */
+export async function loadPipelines(dir: string, mineDir?: string): Promise<Catalog> {
+  const catalog = await loadDir(dir, false)
+  if (!mineDir) return catalog
+  const mine = await loadDir(mineDir, true)
+  for (const [id, item] of mine.items) catalog.items.set(id, item)
+  catalog.problems.push(...mine.problems)
   return catalog
 }

@@ -20,6 +20,7 @@ export interface Config {
   comfyUrl: string
   dataDir: string
   pipelinesDir: string
+  minePipelinesDir: string // свои пайплайны (ops/import-workflow.mjs), вне git; побеждают встроенные с тем же id
   familiesFile: string // ручной выбор семейства LoRA и моделей (свой файл sepia, не папка ComfyUI)
   modelsRoot: string // models/ у ComfyUI (только чтение): diffusion_models, unet, text_encoders, clip, vae
   loraRoot: string // папка LoRA у ComfyUI; `~` раскрыт
@@ -48,6 +49,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     loraRoot: expandHome(env.LORA_ROOT ?? '~/Desktop/ComfyUI/models/loras'),
     outputRoot: roots.find((r) => r.id === 'outputs')!.path,
     pipelinesDir: env.PIPELINES_DIR ?? join(repoRoot, 'pipelines'),
+    minePipelinesDir: expandHome(env.MINE_PIPELINES_DIR ?? join(dataDir, 'pipelines')),
     webDist: env.WEB_DIST ?? join(repoRoot, 'web', 'dist'),
     // 30 с: пульс раз в 10 с, один пропуск не теряет аренду, а умерший воркер замечен меньше чем за минуту.
     leaseSeconds: Number(env.LEASE_SECONDS ?? 30),

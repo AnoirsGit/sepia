@@ -4,8 +4,8 @@ import { checkPipeline } from '../comfy.ts'
 import { loadPipelines } from '../pipelines.ts'
 
 /** Печатает по строке на пайплайн; возвращает код выхода (0 — всё на месте). */
-export async function run(comfyUrl: string, pipelinesDir: string, out: (s: string) => void = console.log): Promise<number> {
-  const catalog = await loadPipelines(pipelinesDir)
+export async function run(comfyUrl: string, pipelinesDir: string, out: (s: string) => void = console.log, minePipelinesDir?: string): Promise<number> {
+  const catalog = await loadPipelines(pipelinesDir, minePipelinesDir)
   for (const problem of catalog.problems) out(`✗ ${problem}`)
   let bad = catalog.problems.length
   for (const [id, { workflow }] of catalog.items) {
@@ -25,5 +25,5 @@ export async function run(comfyUrl: string, pipelinesDir: string, out: (s: strin
 // Запускаем только как программу, а не при импорте из теста.
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   const config = loadConfig()
-  process.exitCode = await run(config.comfyUrl, config.pipelinesDir)
+  process.exitCode = await run(config.comfyUrl, config.pipelinesDir, console.log, config.minePipelinesDir)
 }

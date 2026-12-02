@@ -12,7 +12,7 @@ const config = loadConfig()
 const pool = createPool(config.databaseUrl)
 pool.on('error', (e) => console.warn('соединение с базой оборвалось:', e.message))
 await migrateUntilReady(pool)
-const catalog = await loadPipelines(config.pipelinesDir)
+const catalog = await loadPipelines(config.pipelinesDir, config.minePipelinesDir)
 
 const owner = process.env.WORKER_NAME ?? `${hostname()}:${process.pid}`
 // WORK_MS — «работа-заглушка» шага 1: тестам очереди нужен воркер, который не ходит в ComfyUI.
