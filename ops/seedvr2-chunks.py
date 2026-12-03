@@ -34,6 +34,27 @@ def probe(video: Path) -> dict:
     return {'w': s['width'], 'h': s['height'], 'fps': float(num) / float(den), 'dur': float(j['format']['duration'])}
 
 
+def ensure_comfy(url: str, sepia: str = 'http://127.0.0.1:8801') -> None:
+    """ComfyUI выключен (привратник гасит его после простоя) — просим sepia поднять и ждём (03.12: проба упала на этом)."""
+    try:
+        comfy(url, '/system_stats'); return
+    except Exception:
+        pass
+    log('ComfyUI не отвечает — прошу sepia поднять его')
+    try:
+        urllib.request.urlopen(urllib.request.Request(sepia + '/api/executor/desired', json.dumps({'desired': 'up'}).encode(),
+                                                      {'content-type': 'application/json'}), timeout=10)
+    except Exception as e:
+        log(f'sepia не ответила ({e}); жду, вдруг ComfyUI поднимут руками')
+    for _ in range(60):
+        time.sleep(5)
+        try:
+            comfy(url, '/system_stats'); log('ComfyUI поднялся'); return
+        except Exception:
+            pass
+    raise RuntimeError('ComfyUI так и не поднялся за 5 минут')
+
+
 def run_chunk(a, src: Path, dest: Path, idx: int) -> float:
     """Один кусок через ComfyUI. Возвращает секунды работы карты по отметкам ComfyUI."""
     name = f'seedvr2-chunk-{a.job}-{idx:04d}.mp4'
@@ -47,9 +68,10 @@ def run_chunk(a, src: Path, dest: Path, idx: int) -> float:
     wf = json.loads(GRAPH.read_text())
     wf['1']['inputs']['file'] = f'sepia/{name}'
     wf['2']['inputs'].update(model=a.model, blocks_to_swap=a.blocks)
-    wf['4']['inputs'].update(resolution=a.resolution, batch_size=a.batch, seed=a.seed)
+    wf['4']['inputs'].update(resolution=a.resolution, batch_size=a.batch, seed=a.seed, temporal_overlap=a.overlap, uniform_batch_size=a.uniform)
     wf['3']['inputs'].update(encode_tile_size=a.tile, decode_tile_size=a.tile, encode_tile_overlap=a.tile // 8, decode_tile_overlap=a.tile // 8)
     wf['5']['inputs']['filename_prefix'] = f'sepia-chunks/{a.job}/{idx:04d}'
+    ensure_comfy(a.comfy)
     pid = str(uuid.uuid4())
     comfy(a.comfy, '/prompt', {'prompt': wf, 'prompt_id': pid, 'client_id': 'sepia-chunks'})
     while True:
@@ -80,7 +102,9 @@ def main() -> int:
     ap.add_argument('--model', default='seedvr2_ema_3b_fp8_e4m3fn.safetensors')
     ap.add_argument('--resolution', type=int, default=1440, help='короткая сторона результата (больше исходной)')
     ap.add_argument('--seconds', type=float, default=3, help='длина куска')
-    ap.add_argument('--batch', type=int, default=5); ap.add_argument('--blocks', type=int, default=16)
+    ap.add_argument('--batch', type=int, default=5, help='кадров в пачке, 4n+1; больше — плавнее (README ноды: 5 — минимум)')
+    ap.add_argument('--overlap', type=int, default=0, help='кадров перекрытия между пачками (0–16) — сглаживает стыки')
+    ap.add_argument('--uniform', action='store_true', help='добивать последнюю пачку до полного размера'); ap.add_argument('--blocks', type=int, default=16)
     ap.add_argument('--seed', type=int, default=42)
     ap.add_argument('--tile', type=int, default=768, help='плитка VAE: меньше — меньше видеопамяти (1024 на 1440p упирается в 16 ГБ)')
     ap.add_argument('--only', type=int, default=0, help='посчитать только первые N кусков (проба)')

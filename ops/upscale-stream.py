@@ -44,6 +44,20 @@ def target_size(w: int, h: int, tw: int, th: int) -> tuple[int, int]:
     return round(w * k / 2) * 2, round(h * k / 2) * 2
 
 
+def tiled(run, x, s: int, t: int, o: int = 16):
+    """Модель по плиткам t×t с перекрытием o: каждая плитка считается с запасом по краям, в холст кладётся без запаса —
+    швов нет, а памяти нужно на одну плитку (03.12: UltraSharp/Siax/LSDIR на 1504×1120 целиком упали в 16 ГБ)."""
+    n, c, h, w = x.shape
+    out = torch.empty((n, c, h * s, w * s), dtype=x.dtype, device=x.device)
+    for y0 in range(0, h, t):
+        for x0 in range(0, w, t):
+            ya, yb, xa, xb = max(y0 - o, 0), min(y0 + t + o, h), max(x0 - o, 0), min(x0 + t + o, w)
+            r = run(x[:, :, ya:yb, xa:xb].contiguous(memory_format=torch.channels_last))
+            y1, x1 = min(y0 + t, h), min(x0 + t, w)
+            out[:, :, y0 * s:y1 * s, x0 * s:x1 * s] = r[:, :, (y0 - ya) * s:(y1 - ya) * s, (x0 - xa) * s:(x1 - xa) * s]
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("src")
@@ -53,6 +67,7 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=2)
     ap.add_argument("--model", help="файл модели из ComfyUI/models/upscale_models; без него — RealESRGAN x2 или x4 по нужному увеличению")
     ap.add_argument("--no-compile", dest="compile", action="store_false", help="не компилировать граф (быстрее старт, медленнее работа)")
+    ap.add_argument("--tile", type=int, default=0, help="резать кадр на плитки N×N (тяжёлые x4-модели вроде UltraSharp на 1080p+ не влезают в 16 ГБ целиком); 0 — кадр целиком")
     ap.add_argument("--crf", type=int, default=18, help="качество libx265: меньше — лучше и крупнее")
     a = ap.parse_args()
 
@@ -94,7 +109,7 @@ def main() -> int:
             n = len(buf) // frame_bytes
             x = torch.frombuffer(bytearray(buf[: n * frame_bytes]), dtype=torch.uint8).view(n, h, w, 3)
             x = x.cuda().permute(0, 3, 1, 2).half().div_(255).contiguous(memory_format=torch.channels_last)
-            y = run(x)
+            y = tiled(run, x, model.scale, a.tile) if a.tile else run(x)
             if y.shape[-2:] != (th, tw):
                 y = F.interpolate(y.float(), size=(th, tw), mode="bicubic", antialias=True, align_corners=False)
             y = y.clamp_(0, 1).mul_(255).round_().to(torch.uint8).permute(0, 2, 3, 1).contiguous().cpu()
