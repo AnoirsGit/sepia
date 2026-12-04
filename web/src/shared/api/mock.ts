@@ -368,7 +368,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     checkSaveRoot(req)
     const steps = items.length * (varyOf(req, p)?.values.length ?? 1)
     const seconds = steps * p.estSeconds
-    return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash: paramsHash({ ...req, items }) }
+    return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash: paramsHash({ ...req, items }), budget: req.budgetCredits ?? DEFAULT_BUDGET }
   }
 
   function renumber() {

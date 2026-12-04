@@ -9,7 +9,7 @@ import { planZip, zipStream } from './zip.ts'
 import { expandFsItems, fsBase, FsItemError, isFsItem, parseFsItem, stampParams, type FsMeta } from './fsitems.ts'
 import { listDir, makeDir, thumbFor, THUMB_SIZES } from './browse.ts'
 import { addFavourite, deleteFavourite, listPlaces } from './places.ts'
-import { createRun, getRun, hideRun, listRuns, recentRuns, requestCancel, resultsFor, starStep } from './runs.ts'
+import { createRun, getRun, hideRun, listRuns, recentRuns, approveRun, requestCancel, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { COMFY_ROOT, comfyMeta, comfyPage, parseCursor } from './comfyfeed.ts'
@@ -31,7 +31,8 @@ import type { LiveHub } from './live.ts'
 import { eventCursor, runExists, streamRunEvents, type EventBell } from './eventstream.ts'
 import { ping, schemaReady } from './db.ts'
 import { planOutputs } from './naming.ts'
-import { makeQuote, validateParams } from './quote.ts'
+import { validateParams } from './quote.ts'
+import { quoteRun, runHash } from './estimate.ts'
 import { BadUpload, mediaKindOf, readOriginal, storeUpload } from './uploads.ts'
 
 export const VERSION = '0.0.0'
@@ -53,11 +54,6 @@ function fail(reply: FastifyReply, status: number, error: string, message: strin
   const body: ApiError = stage === undefined ? { error, message } : { error, message, stage }
   return reply.code(status).send(body)
 }
-
-// Заглушки: адрес из контракта есть, настоящая работа — на этапе из таблицы контракта.
-const STUBS: Array<{ method: 'GET' | 'POST'; url: string; stage: number; note?: string }> = [
-  { method: 'POST', url: '/runs/:id/approve', stage: 5 },
-]
 
 /** Подпапки корня результатов до заданной глубины: `клиент`, `клиент/баннеры`. Скрытые пропускаем. */
 async function listDirs(root: string, depth: number, prefix = ''): Promise<string[]> {
@@ -472,7 +468,9 @@ export function buildApp(deps: Deps): FastifyInstance {
       if (needDb(reply)) return reply
       const p = await prep(req.body, reply)
       if (!p) return reply
-      return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta)]))[0])
+      // Оценка считается при создании (шаг 5): выше лимита — прогон встаёт ждать согласия, а не в очередь.
+      const quote = await quoteRun(pool, config, p.found, p.req, p.meta)
+      return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote)]))[0])
     })
 
     r.get('/runs', async (_req, reply) => (needDb(reply) ? reply : withNames(await listRuns(pool!))))
@@ -603,7 +601,30 @@ export function buildApp(deps: Deps): FastifyInstance {
     r.post<{ Body: NewRun }>('/quote', async (req, reply) => {
       const p = await prep(req.body, reply)
       if (!p) return reply
-      return makeQuote(p.found.pipeline, p.req, p.meta)
+      const { perStep: _perStep, ...quote } = await quoteRun(pool, config, p.found, p.req, p.meta)
+      // Лимит называем здесь же: форма сравнивает оценку с тем же числом, что и сервер при постановке (`createRun`).
+      return { ...quote, budget: p.req.budgetCredits ?? config.defaultBudget }
+    })
+
+    // Согласие на цену (шаг 5). Тело — отпечаток, на который человек отвечает «да» (`paramsHash` из вопроса).
+    // 200 — прогон встал в очередь; 409 `approval_mismatch` — «да» сказано не на тот запуск или запуск с тех пор
+    // изменился; 409 `not_waiting` — согласие этому прогону не нужно.
+    r.post<{ Params: { id: string }; Body: { paramsHash?: unknown } }>('/runs/:id/approve', async (req, reply) => {
+      if (needDb(reply)) return reply
+      const hash = req.body?.paramsHash
+      if (typeof hash !== 'string' || !hash) return fail(reply, 400, 'bad_params', 'Нужен paramsHash — отпечаток запуска, на который даётся согласие.')
+      const before = await getRun(pool!, req.params.id)
+      if (!before) return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
+      // Отпечаток прогона, как он запустился бы сейчас: граф берётся из каталога, а не из того, что было при вопросе.
+      const lp = catalog.items.get(before.run.pipelineId)
+      const input = (await pool!.query('SELECT input FROM runs WHERE id = $1', [req.params.id])).rows[0]!.input
+      const out = await approveRun(pool!, req.params.id, hash, lp ? runHash(lp, input) : null, config.approvalTtlMs)
+      if (out.kind === 'not_found') return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
+      if (out.kind === 'not_waiting') return fail(reply, 409, 'not_waiting', `Этому прогону согласие не нужно (${out.status}).`)
+      if (out.kind === 'mismatch') return fail(reply, 409, 'approval_mismatch', out.message)
+      const detail = (await getRun(pool!, req.params.id))!
+      await withNames([detail.run])
+      return detail.run
     })
 
     // Поток событий прогона (шаг 4б). Первое подключение называет номер в адресе (`afterId`), при обрыве браузер сам
@@ -619,13 +640,6 @@ export function buildApp(deps: Deps): FastifyInstance {
       return reply
     })
 
-    for (const stub of STUBS) {
-      r.route({
-        method: stub.method,
-        url: stub.url,
-        handler: (_req, reply) => fail(reply, 501, 'not_implemented', `Этот адрес заработает на этапе ${stub.stage}${stub.note ?? ''}.`, stub.stage),
-      })
-    }
   }
 
   app.register(routes)

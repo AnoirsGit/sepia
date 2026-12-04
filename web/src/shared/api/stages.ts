@@ -56,7 +56,8 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   listRuns: { live: true, stage: 1 },
   getRun: { live: true, stage: 1 },
   cancelRun: { live: true, stage: 4 },
-  approveRun: { live: false, stage: 5 },
+  // Шаг 5: согласие на цену — одноразовое, со сроком, привязано к отпечатку запуска.
+  approveRun: { live: true, stage: 5 },
   // Шаг 4б: поток событий с сервера — после обрыва продолжает с номера последнего полученного события.
   subscribe: { live: true, stage: 4 },
 }

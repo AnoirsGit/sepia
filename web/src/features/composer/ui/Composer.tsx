@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import type { Pipeline, Upload } from '@contract'
-import { api, DEFAULT_BUDGET, errorText, originalUrl } from '@/shared/api'
+import { api, errorText, originalUrl } from '@/shared/api'
+import { launchRun, overBudget } from '@/features/approve-run/lib/launch'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { collapseGroups, entryTitle, sameGroup, variantsOf } from '@/entities/pipeline/lib/groups'
 import { formatDuration } from '@/shared/lib/format'
@@ -130,14 +131,14 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
   const missing = pipeline && draft ? missingFields(pipeline, draft) : []
   const req = pipeline && draft && !missing.length && !needsStyle(pipeline, draft) ? requestOf(pipeline, draft) : null
   const { quote, error: quoteError } = useQuote(req)
-  const overLimit = !!quote && quote.credits > DEFAULT_BUDGET
+  const overLimit = !!quote && overBudget(quote)
 
   async function launch() {
     if (!req || !quote) return
     setSending(true); setError(null)
     try {
-      // Подтверждение цены пока не нужно: «дорого» — предупреждение, не запрет. Лимит прогона = оценка.
-      await api.createRun({ ...req, budgetCredits: Math.max(DEFAULT_BUDGET, quote.credits) })
+      // Дороже лимита — кнопка называлась «Разрешить и запустить»: согласие уходит на отпечаток показанной оценки.
+      await launchRun(api, req, quote)
       setUploads([]); setPid(null); setFine(false)
       onCreated()
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -165,8 +166,9 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
     setSending(true); setError(null);
     try {
       for (const r of compare.runs) {
-        const q = await api.quote(r.req)
-        await api.createRun({ ...r.req, budgetCredits: Math.max(DEFAULT_BUDGET, q.credits) })
+        // Цену каждого варианта человек здесь не видел, поэтому согласия нет: вариант дороже лимита встанет ждать
+        // «да» на своей странице, остальные пойдут сразу.
+        await launchRun(api, r.req, null)
       }
       setUploads([]); setPid(null); setFine(false)
       onCreated()
@@ -278,12 +280,12 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
                 </p>
                 <button type="button" aria-expanded={fine} onClick={() => setFine((v) => !v)} className="min-h-10 cursor-pointer rounded-md px-2 text-mute hover:text-ink">Настройки</button>
                 <button type="button" disabled={!req || !quote || sending} onClick={() => void launch()} className={`${big} border-transparent bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50`}>
-                  {sending ? 'Ставлю…' : 'Запустить'}
+                  {sending ? 'Ставлю…' : overLimit ? 'Разрешить и запустить' : 'Запустить'}
                 </button>
               </div>
               {overLimit && quote && (
                 <p role="status" className="text-[12px] text-st-cancelling">
-                  Дорого: {formatDuration(quote.seconds)} при обычных {formatDuration(DEFAULT_BUDGET)}. Запуск всё равно пойдёт сразу.
+                  Дороже лимита: ~{formatDuration(quote.seconds)} карты при лимите {formatDuration(quote.budget)}. Кнопка — согласие на этот запуск и до этой цены.
                 </p>
               )}
               {fine && (

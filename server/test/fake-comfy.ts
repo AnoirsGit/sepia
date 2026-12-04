@@ -22,7 +22,7 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   const queued = new Map<string, { startAt: number; at: number; tick: number; prompt: any; fail: boolean }>() // в очереди (до startAt) или считается
   const history = new Map<string, any>() // закончено; стирается restart()
   const disk = new Set<string>() // «subfolder/filename» в output; перезапуск не стирает
-  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop' } // failNext — сколько следующих задач упадут с ошибкой исполнения
+  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop', gpuMs: 2500 } // gpuMs — сколько «карта считала» по отметкам в истории // failNext — сколько следующих задач упадут с ошибкой исполнения
   const cancels: string[] = [] // номера задач, которые просили остановить
   const forbidden: string[] = [] // вызовы, которые задевают чужое: /interrupt, /free, правка очереди
   let busyUntil = 0 // до этого времени карту держит чужая задача
@@ -42,7 +42,7 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
       const failed = opts.fail || q.fail
       const status = failed
         ? { status_str: 'error', completed: false, messages: [['execution_error', { exception_message: 'нет памяти карты' }]] }
-        : { status_str: 'success', completed: true, messages: [['execution_start', { timestamp: q.at - 2500 }], ['execution_success', { timestamp: q.at }]] }
+        : { status_str: 'success', completed: true, messages: [['execution_start', { timestamp: q.at - flags.gpuMs }], ['execution_success', { timestamp: q.at }]] }
       if (!failed) disk.add(`${subfolder}/${filename}`)
       history.set(id, { status, outputs: { [saveId]: { images: [{ filename, subfolder, type: 'output' }] } } })
     }

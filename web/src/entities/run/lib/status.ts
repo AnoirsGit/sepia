@@ -66,8 +66,10 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
     case 'step.unknown': return `шаг ${seq}: ответ потерялся, исход неизвестен`
     case 'step.reconciled': return `шаг ${seq}: сверка нашла задачу у карты, заново не отправляю`
     case 'step.cancelled': return `шаг ${seq} остановлен${Number(payload.gpuSeconds) > 0 ? `, карта успела отработать ${payload.gpuSeconds} с` : ', карта его не считала'}`
-    case 'run.waiting_approval': return 'цена выше лимита, жду согласия'
-    case 'run.approved': return 'согласие получено'
+    case 'run.waiting_approval': return `жду согласия: ${payload.reason ?? 'цена выше лимита'}${typeof payload.credits === 'number' ? ` — нужно ${payload.credits} с карты, разрешено ${payload.budget ?? '?'}` : ''}`
+    case 'run.approved': return `согласие получено${typeof payload.maxCredits === 'number' ? `: до ${payload.maxCredits} с карты` : ''}`
+    case 'approval.granted': return `согласие записано${typeof payload.maxCredits === 'number' ? `: до ${payload.maxCredits} с карты` : ''}, одноразовое`
+    case 'approval.used': return 'согласие потрачено: прогон начат по нему'
     case 'run.cancel_requested': return 'нажат «Стоп», гашу задачу у карты'
     case 'run.cancelled': return `прогон остановлен${typeof payload.spentCredits === 'number' ? `, списано ${payload.spentCredits} с` : ''}`
     case 'run.succeeded': return 'прогон готов'

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { stages } from './stages'
 
 describe('stages', () => {
-  it('после шага 4б живы: каталог, загрузка, оценка, имена, прогоны, результаты по файлу, «Стоп» и поток событий', () => {
+  it('после шага 5 живо всё: каталог, загрузка, оценка, имена, прогоны, результаты по файлу, «Стоп», поток событий и согласие', () => {
     const live = Object.entries(stages).filter(([, v]) => v.live).map(([k]) => k).sort()
-    expect(live).toEqual(['createRun', 'getPipeline', 'getRun', 'gpu', 'health', 'listOutputDirs', 'listPipelines', 'listRuns', 'planOutputs', 'quote', 'recentRuns', 'resultsFor', 'starStep', 'hideRun', 'upload', 'zipUrl', 'listLoras', 'getNodes', 'listModels', 'setModelFamily', 'loraFamilies', 'setLoraFamily', 'uploadLora', 'fetchLora', 'comfyResults', 'comfyMeta', 'fsRoots', 'fsList', 'fsMkdir', 'fsThumbUrl', 'listPlaces', 'addPlace', 'deletePlace', 'executor', 'setDesired', 'setHold', 'comfyQueue', 'cancelRun', 'subscribe'].sort())
+    expect(live).toEqual(['createRun', 'getPipeline', 'getRun', 'gpu', 'health', 'listOutputDirs', 'listPipelines', 'listRuns', 'planOutputs', 'quote', 'recentRuns', 'resultsFor', 'starStep', 'hideRun', 'upload', 'zipUrl', 'listLoras', 'getNodes', 'listModels', 'setModelFamily', 'loraFamilies', 'setLoraFamily', 'uploadLora', 'fetchLora', 'comfyResults', 'comfyMeta', 'fsRoots', 'fsList', 'fsMkdir', 'fsThumbUrl', 'listPlaces', 'addPlace', 'deletePlace', 'executor', 'setDesired', 'setHold', 'comfyQueue', 'cancelRun', 'subscribe', 'approveRun'].sort())
   })
   it('у не живого метода есть шаг', () => {
     for (const v of Object.values(stages)) expect(v.stage).toBeDefined()

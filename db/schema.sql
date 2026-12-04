@@ -33,6 +33,7 @@ CREATE TABLE steps (
   error            text,
   starred          boolean NOT NULL DEFAULT false, -- владелец отметил результат как лучший (миграция 001)
   submissions      integer NOT NULL DEFAULT 0,     -- сколько раз шаг отправляли в ComfyUI; из него и ключа — prompt_id (миграция 002)
+  reserved_credits integer NOT NULL DEFAULT 0,     -- бронь под шаг, ещё не пересчитанная по факту (миграция 005)
   updated_at       timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (run_id, seq)
 );

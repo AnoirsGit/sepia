@@ -13,6 +13,7 @@ import { formatShortDate } from '@/shared/lib/format'
 import { originalUrl } from '@/shared/api'
 import { RunMenu } from '@/widgets/run-gallery/RunMenu'
 import { StopButton } from '@/features/stop-run/ui/StopButton'
+import { ApprovePanel } from '@/features/approve-run/ui/ApprovePanel'
 import { ConnectionBar } from '@/widgets/run-view/ConnectionBar'
 import { EventLog } from '@/widgets/run-view/EventLog'
 import { RunRows } from '@/widgets/run-gallery/RunRows'
@@ -114,7 +115,7 @@ export function RunDetailPage() {
         </div>
       </header>
 
-      {run.status === 'waiting_approval' && <div className="mt-3"><Notice>Дорого — прогон ждёт подтверждения цены.</Notice></div>}
+      {run.status === 'waiting_approval' && <div className="mt-3"><ApprovePanel detail={detail} onDone={refetch} /></div>}
       {isPartial(run) && <div className="mt-3"><Notice><span className="font-medium text-st-cancelling">Готово частично:</span> <span className="num">{run.doneSteps} из {run.steps}</span>. Упавшие шаги стоят первыми в списке; готовые остались и заново не пойдут.</Notice></div>}
       {run.status === 'failed' && <div className="mt-3"><Notice tone="error">Прогон упал: {run.error ?? failedStep?.error ?? 'причина не записана'}. Готовые шаги остались, заново они не пойдут.</Notice></div>}
       {stopped && <div className="mt-3"><Notice>Остановлено. Карта всё равно отработала <span className="num">{formatDuration(run.spentCredits)}</span> — это время списано.</Notice></div>}

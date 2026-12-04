@@ -36,6 +36,13 @@ export class StopRequested extends Error {
 }
 
 /** Что ComfyUI знает о задаче: ждёт, считается, закончилась (успех/ошибка/отмена) или о ней нет ничего. */
+/** Срок шага вышел (шаг 5): задача считается дольше, чем ей отведено. Гасить её и писать итог — дело исполнителя. */
+export class StepDeadline extends Error {
+  readonly promptId: string
+  readonly limitMs: number
+  constructor(promptId: string, limitMs: number) { super(`срок шага вышел: задача ${promptId} считается дольше ${Math.round(limitMs / 1000)} с`); this.promptId = promptId; this.limitMs = limitMs }
+}
+
 export type JobState = 'pending' | 'in_progress' | 'completed' | 'failed' | 'cancelled' | 'absent'
 
 /**
@@ -212,8 +219,11 @@ export class ComfyClient {
    * `alive()` — не забрали ли у воркера аренду: тогда ждать нечего, выходим.
    * `stop()` — нажат ли «Стоп»: проверяется ПОСЛЕ истории, чтобы задача, которая уже досчиталась, отдала результат,
    * а не была «остановлена» впустую (гонка «стоп» и «готово», урок 04, п. 5).
+   * `limitMs` — срок шага: сколько задаче можно СЧИТАТЬСЯ. Часы идут с момента, когда мы увидели её на карте
+   * (`in_progress`), а не с отправки: ожидание за чужой задачей — не работа карты, и в срок оно не входит.
    */
-  async wait(promptId: string, alive: () => boolean, stop?: () => boolean): Promise<ComfyOutcome> {
+  async wait(promptId: string, alive: () => boolean, stop?: () => boolean, limitMs?: number): Promise<ComfyOutcome> {
+    let onCardSince: number | null = null
     for (let polls = 1; ; polls++) {
       if (!alive()) throw new ComfyError('аренду забрали, пока ждали ComfyUI')
       const res = await call(`${this.base}/history/${promptId}`)
@@ -223,6 +233,10 @@ export class ComfyClient {
         if (entry?.status?.completed || entry?.status?.status_str === 'error') return parse(entry)
       }
       if (stop?.()) throw new StopRequested(promptId)
+      if (limitMs !== undefined) {
+        if (onCardSince === null) { if ((await this.job(promptId)) === 'in_progress') onCardSince = Date.now() }
+        else if (Date.now() - onCardSince > limitMs) throw new StepDeadline(promptId, limitMs)
+      }
       // Раз в десять опросов проверяем, что задача вообще ещё есть: ComfyUI могли перезапустить, и ждать больше нечего.
       if (polls % 10 === 0 && (await this.job(promptId)) === 'absent') throw new ComfyJobLost(`задача ${promptId} пропала из очереди и истории ComfyUI`)
       await new Promise((r) => setTimeout(r, this.pollMs))

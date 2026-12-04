@@ -1,7 +1,7 @@
 // Воркер: бесконечный цикл «взять прогон → вести его под пульсом → закончить».
 // Сам прогон ведёт `work` — на шаге 1 это заглушка (прогон сразу завершается), на шаге 1б — апскейл.
 import type pg from 'pg'
-import { claim, finish, finishCancelled, heartbeat, release, RunCancelled, type Lease } from './lease.ts'
+import { claim, finish, finishCancelled, heartbeat, NeedsApproval, release, RunCancelled, type Lease } from './lease.ts'
 import { markComfyBack, markWaitingComfy } from './runs.ts'
 
 export interface WorkerOptions {
@@ -62,6 +62,8 @@ export async function runOne(pool: pg.Pool, lease: Lease, o: WorkerOptions): Pro
       log(`прогон ${lease.runId} остановлен по «Стоп»`)
       return (await finishCancelled(pool, lease)) ? 'done' : 'lost'
     }
+    // Прогон ждёт согласия человека (шаг 5): исполнитель уже поставил его в waiting_approval и снял аренду.
+    if (e instanceof NeedsApproval) return 'waiting'
     const msg = e instanceof Error ? e.message : String(e)
     const why = o.waiting?.(e) ?? null
     if (why !== null) {

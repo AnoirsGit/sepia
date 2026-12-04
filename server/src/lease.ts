@@ -104,7 +104,10 @@ export async function finish(pool: pg.Pool, lease: Lease, outcome: { status: 'su
          AND (status = 'running' OR ($4 = 'failed' AND status = 'cancelling'))`, // ← вот строка, которая не пускает опоздавшего
       [lease.runId, lease.owner, lease.attempt, outcome.status, outcome.error ?? null],
     )
-    if (r.rowCount === 1) await addEvent(c, lease.runId, outcome.status === 'succeeded' ? 'run.succeeded' : 'run.failed', { owner: lease.owner, attempt: lease.attempt, ...(outcome.error ? { error: outcome.error } : {}) })
+    if (r.rowCount === 1) {
+      await dropReservations(c, lease.runId) // шаг, который не дошёл до расчёта, не должен оставить бронь в «потрачено»
+      await addEvent(c, lease.runId, outcome.status === 'succeeded' ? 'run.succeeded' : 'run.failed', { owner: lease.owner, attempt: lease.attempt, ...(outcome.error ? { error: outcome.error } : {}) })
+    }
     await c.query('COMMIT')
     return r.rowCount === 1
   } catch (e) {
@@ -144,6 +147,123 @@ export async function release(pool: pg.Pool, lease: Lease, reason: string): Prom
   }
 }
 
+/** Статусы, на которых шаг закончен и бронь под него пересчитывается по факту. */
+const SETTLED = new Set(['succeeded', 'failed', 'cancelled', 'unknown', 'skipped'])
+
+/** Вернуть в бюджет брони шагов, которые так и не дошли до расчёта (прогон закончился или упал раньше). В транзакции вызывающего. */
+async function dropReservations(c: pg.PoolClient, runId: string) {
+  await c.query(
+    `UPDATE runs SET spent_credits = spent_credits - COALESCE((SELECT sum(reserved_credits) FROM steps WHERE run_id = $1), 0) WHERE id = $1`, [runId])
+  await c.query('UPDATE steps SET reserved_credits = 0 WHERE run_id = $1 AND reserved_credits > 0', [runId])
+}
+
+/**
+ * Бронь перед шагом (урок 05, п. 5): списание вперёд одним UPDATE с условием. Проверка «хватает ли бюджета» и
+ * запись — одно действие, поэтому двое не потратят один и тот же остаток: второй UPDATE ждёт первого и
+ * перепроверяет условие уже на новой строке. Ответ — число изменённых строк: 1 — бронь есть, 0 — отказ.
+ *
+ * Сумма брони пишется в строку шага: воркер умер — следующий видит, что бронь уже взята, и второй раз не берёт.
+ * `lost` — аренда не наша; `over` — бюджета не хватает.
+ */
+export async function reserve(pool: pg.Pool, lease: Lease, seq: number, credits: number): Promise<'ok' | 'over' | 'lost'> {
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const had = await c.query<{ reserved_credits: number }>('SELECT reserved_credits FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, seq])
+    if ((had.rows[0]?.reserved_credits ?? 0) > 0) { await c.query('COMMIT'); return 'ok' } // бронь осталась от прошлой попытки
+    const r = await c.query(
+      `UPDATE runs SET spent_credits = spent_credits + $4, updated_at = now()
+       WHERE id = $1 AND lease_owner = $2 AND attempt = $3
+         AND spent_credits + $4 <= budget_credits`, // ← вот строка, которая не даёт потратить остаток дважды
+      [lease.runId, lease.owner, lease.attempt, credits],
+    )
+    if (r.rowCount === 1) {
+      await c.query('UPDATE steps SET reserved_credits = $3, updated_at = now() WHERE run_id = $1 AND seq = $2', [lease.runId, seq, credits])
+      await c.query('COMMIT')
+      return 'ok'
+    }
+    // Ноль строк — не ошибка, а ответ. Причин две, и их надо различить: аренда ушла или бюджета не хватает.
+    const mine = await c.query('SELECT 1 FROM runs WHERE id = $1 AND lease_owner = $2 AND attempt = $3', [lease.runId, lease.owner, lease.attempt])
+    await c.query('COMMIT')
+    return mine.rowCount ? 'over' : 'lost'
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+/** Прогону нужно согласие человека: воркер поставил его в `waiting_approval` и отпустил. Не провал и не «нет связи». */
+export class NeedsApproval extends Error {}
+
+/** Вопрос человеку: сколько всего нужно секунд карты, на какой запуск (отпечаток) и почему спрашиваем. */
+export interface ApprovalAsk { credits: number; paramsHash: string; reason: string }
+
+/**
+ * Поставить прогон ждать согласия: `running → waiting_approval`, аренда снимается, вопрос пишется событием —
+ * одной транзакцией и под ограждающим номером. false — аренда уже не наша.
+ */
+export async function parkForApproval(pool: pg.Pool, lease: Lease, ask: ApprovalAsk): Promise<boolean> {
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const r = await c.query<{ budget_credits: number; spent_credits: number }>(
+      `UPDATE runs SET status = 'waiting_approval', lease_owner = NULL, lease_until = NULL, updated_at = now()
+       WHERE id = $1 AND lease_owner = $2 AND attempt = $3 AND status = 'running' RETURNING budget_credits, spent_credits`,
+      [lease.runId, lease.owner, lease.attempt],
+    )
+    if (r.rowCount === 1) {
+      await addEvent(c, lease.runId, 'run.waiting_approval', { ...ask, budget: r.rows[0]!.budget_credits, spent: r.rows[0]!.spent_credits, owner: lease.owner, attempt: lease.attempt })
+    }
+    await c.query('COMMIT')
+    return r.rowCount === 1
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+/**
+ * Потратить согласие (урок 05, п. 4). Вызывается перед началом работы. Если прогон спрашивал человека
+ * (`run.waiting_approval`) и с тех пор согласие не тратилось — нужно согласие, которое:
+ *   дано после вопроса; на этот же отпечаток (пайплайн, граф, параметры, файлы — как они есть СЕЙЧАС);
+ *   не просрочено (по часам базы); покрывает цену, как она считается СЕЙЧАС.
+ * Подошло — помечается использованным в той же транзакции: второй раз по нему не начать.
+ * Возвращает null (можно работать), причину отказа или 'lost' (аренда не наша).
+ */
+export async function useApproval(pool: pg.Pool, lease: Lease, hashNow: string, needNow: number): Promise<null | 'lost' | { reason: string }> {
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    // Замок строки прогона: два воркера на одно согласие идут по очереди (и ограждение — аренда наша).
+    const mine = await c.query('SELECT 1 FROM runs WHERE id = $1 AND lease_owner = $2 AND attempt = $3 FOR UPDATE', [lease.runId, lease.owner, lease.attempt])
+    if (!mine.rowCount) { await c.query('COMMIT'); return 'lost' }
+    const last = async (type: string) => (await c.query<{ id: string }>('SELECT id FROM events WHERE run_id = $1 AND type = $2 ORDER BY id DESC LIMIT 1', [lease.runId, type])).rows[0]?.id
+    const asked = await last('run.waiting_approval')
+    const used = await last('approval.used')
+    if (!asked || (used && BigInt(used) > BigInt(asked))) { await c.query('COMMIT'); return null } // человека не спрашивали или ответ уже потрачен
+    const g = (await c.query<{ id: string; hash: string; max: number; fresh: boolean }>(
+      `SELECT id, payload->>'hash' AS hash, (payload->>'maxCredits')::int AS max, now() < (payload->>'expiresAt')::timestamptz AS fresh
+       FROM events WHERE run_id = $1 AND type = 'approval.granted' AND id > $2 ORDER BY id DESC LIMIT 1`, [lease.runId, asked])).rows[0]
+    const reason = !g ? 'согласия на этот запуск нет'
+      : g.hash !== hashNow ? 'запуск изменился после согласия: граф, параметры или файлы уже другие'
+      : !g.fresh ? 'согласие просрочено'
+      : needNow > g.max ? `цена выросла: согласие было до ${g.max} с карты, сейчас нужно ${needNow}`
+      : null
+    if (!reason) await addEvent(c, lease.runId, 'approval.used', { approval: Number(g!.id), owner: lease.owner, attempt: lease.attempt })
+    await c.query('COMMIT')
+    return reason ? { reason } : null
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
 /**
  * Записать шаг — тоже под ограждающим номером. Сначала строка прогона (условно, по аренде), потом шаг, потом
  * событие — в одной транзакции. Аренду забрали — ничего не пишется, возвращается false.
@@ -159,10 +279,15 @@ export async function writeStep(
   const c = await pool.connect()
   try {
     await c.query('BEGIN')
+    // Расчёт по факту (урок 05, п. 5): шаг закончился — бронь под него снимается, вместо неё встаёт то, что карта
+    // отработала на самом деле. Это пересчёт, а не прибавление: иначе секунды шага посчитались бы дважды.
+    const settle = SETTLED.has(set.status)
     const r = await c.query(
-      `UPDATE runs SET spent_credits = spent_credits + $4, updated_at = now()
+      `UPDATE runs SET spent_credits = spent_credits + $4
+           - CASE WHEN $5 THEN COALESCE((SELECT reserved_credits FROM steps WHERE run_id = $1 AND seq = $6), 0) ELSE 0 END,
+         updated_at = now()
        WHERE id = $1 AND lease_owner = $2 AND attempt = $3`,
-      [lease.runId, lease.owner, lease.attempt, Math.ceil(spentSeconds)], // 1 кредит = 1 секунда карты, вверх
+      [lease.runId, lease.owner, lease.attempt, Math.ceil(spentSeconds), settle, seq], // 1 кредит = 1 секунда карты, вверх
     )
     if (r.rowCount === 1) {
       await c.query(
@@ -171,9 +296,10 @@ export async function writeStep(
            result = COALESCE($5, result),
            error = $6,
            submissions = COALESCE($7, submissions),
+           reserved_credits = CASE WHEN $8 THEN 0 ELSE reserved_credits END,
            updated_at = now()
          WHERE run_id = $1 AND seq = $2`,
-        [lease.runId, seq, set.status, set.providerJobId ?? null, set.result === undefined ? null : JSON.stringify(set.result), set.error ?? null, set.submissions ?? null],
+        [lease.runId, seq, set.status, set.providerJobId ?? null, set.result === undefined ? null : JSON.stringify(set.result), set.error ?? null, set.submissions ?? null, settle],
       )
       if (event) await addEvent(c, lease.runId, event.type, { seq, ...(event.payload ?? {}) })
     }
@@ -192,7 +318,7 @@ export async function writeStep(
  * Возвращает то, что лежит в журнале ПОСЛЕ записи: если план уже записал прежний воркер, вернётся его план, а не наш
  * (ON CONFLICT DO NOTHING). null — аренды больше нет.
  */
-export async function journalPlan(pool: pg.Pool, lease: Lease, result: { files: unknown[] }): Promise<{ kind: string; result: unknown } | null> {
+export async function journalPlan(pool: pg.Pool, lease: Lease, result: { files: unknown[] } & Record<string, unknown>): Promise<{ kind: string; result: unknown } | null> {
   const c = await pool.connect()
   try {
     await c.query('BEGIN')
@@ -225,16 +351,18 @@ export async function finishCancelled(pool: pg.Pool, lease: Lease): Promise<bool
   const c = await pool.connect()
   try {
     await c.query('BEGIN')
-    const r = await c.query<{ spent_credits: number }>(
+    const r = await c.query(
       `UPDATE runs SET status = 'cancelled', lease_owner = NULL, lease_until = NULL, updated_at = now()
-       WHERE id = $1 AND lease_owner = $2 AND attempt = $3 AND status = 'cancelling' RETURNING spent_credits`,
+       WHERE id = $1 AND lease_owner = $2 AND attempt = $3 AND status = 'cancelling'`,
       [lease.runId, lease.owner, lease.attempt],
     )
     if (r.rowCount === 1) {
+      await dropReservations(c, lease.runId)
+      const spent = await c.query<{ spent_credits: number }>('SELECT spent_credits FROM runs WHERE id = $1', [lease.runId])
       const skipped = await c.query(
         `UPDATE steps SET status = 'cancelled', error = 'прогон остановлен до этого шага', updated_at = now()
          WHERE run_id = $1 AND seq > 0 AND status = 'pending'`, [lease.runId])
-      await addEvent(c, lease.runId, 'run.cancelled', { owner: lease.owner, attempt: lease.attempt, spentCredits: r.rows[0]!.spent_credits, notStarted: skipped.rowCount ?? 0 })
+      await addEvent(c, lease.runId, 'run.cancelled', { owner: lease.owner, attempt: lease.attempt, spentCredits: spent.rows[0]!.spent_credits, notStarted: skipped.rowCount ?? 0 })
     }
     await c.query('COMMIT')
     return r.rowCount === 1

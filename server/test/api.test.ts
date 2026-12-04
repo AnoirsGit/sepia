@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { canonical } from '../src/quote.ts'
-import { repoPipelineCount, testApp } from './helpers.ts'
+import { repoPipelineCount, repoPipelines, testApp } from './helpers.ts'
+import { graphHash } from '../src/estimate.ts'
+import { loadPipelines } from '../src/pipelines.ts'
 
 const quote = async (app: Awaited<ReturnType<typeof testApp>>['app'], body: unknown) =>
   app.inject({ method: 'POST', url: '/quote', payload: body as object })
@@ -17,8 +19,16 @@ test('/quote: секунды = estSeconds × число элементов, кр
   assert.equal(q.steps, 3)
   assert.equal(q.basis, 'manifest')
   assert.equal(q.samples, 0)
-  const expected = createHash('sha256').update('{"items":["a.png","b.png","c.png"],"params":{"model":"4xLSDIR.pth"},"pipelineId":"upscale"}').digest('hex')
+  // Отпечаток: отсортированный JSON того, что будет запущено. С шага 5 в нём ещё отпечаток графа пайплайна.
+  const graph = graphHash((await loadPipelines(repoPipelines)).items.get('upscale')!.workflow)
+  const expected = createHash('sha256').update(`{"graph":"${graph}","items":["a.png","b.png","c.png"],"params":{"model":"4xLSDIR.pth"},"pipelineId":"upscale"}`).digest('hex')
   assert.equal(q.paramsHash, expected)
+  assert.equal(q.perStep, undefined, 'разбивка по шагам — внутренняя, в ответ не идёт')
+  // Лимит, с которым сервер сравнит оценку: форма по нему решает, спрашивать ли согласие, и своего числа не держит.
+  assert.equal(q.budget, 600, 'лимит не назван — берётся общий лимит сервера')
+  const own = (await quote(app, { pipelineId: 'upscale', params: { model: '4xLSDIR.pth' }, items: ['a.png'], budgetCredits: 5 })).json()
+  assert.equal(own.budget, 5, 'назван в запросе — он и есть лимит')
+  assert.equal(own.paramsHash === (await quote(app, { pipelineId: 'upscale', params: { model: '4xLSDIR.pth' }, items: ['a.png'] })).json().paramsHash, true, 'лимит в отпечаток не входит: согласие несёт свой потолок цены')
 
   const one = (await quote(app, { pipelineId: 'product-scene', params: { image: 'x.png', prompt: 'шёлк' } })).json()
   assert.equal(one.seconds, 50)
@@ -58,17 +68,12 @@ test('/pipelines и /pipelines/:id', async () => {
   assert.equal(miss.json().error, 'not_found')
 })
 
-test('заглушки отвечают 501 с номером этапа из контракта', async () => {
+test('заглушек больше нет: согласие и поток событий без базы отвечают «не готово», а не 501', async () => {
   const { app } = await testApp()
-  const stubs: Array<[string, string, number]> = [
-    ['POST', '/runs/abc/approve', 5],
-  ]
-  for (const [method, url, stage] of stubs) {
-    const res = await app.inject({ method: method as 'GET' | 'POST', url })
-    assert.equal(res.statusCode, 501, `${method} ${url}`)
-    assert.deepEqual(Object.keys(res.json()).sort(), ['error', 'message', 'stage'])
-    assert.equal(res.json().error, 'not_implemented')
-    assert.equal(res.json().stage, stage, `${method} ${url}`)
+  for (const [method, url] of [['POST', '/runs/abc/approve'], ['GET', '/runs/abc/events']] as const) {
+    const res = await app.inject({ method, url, ...(method === 'POST' ? { payload: { paramsHash: 'x' } } : {}) })
+    assert.equal(res.statusCode, 503, `${method} ${url}`)
+    assert.equal(res.json().error, 'not_ready')
   }
 })
 

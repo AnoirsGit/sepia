@@ -119,7 +119,7 @@ Claude в этом репозитории знает это правило ([CLA
   мимо базы.»
 - **Готово, когда:** выдернул сеть и вернул — список событий дополнился с того же места.
 
-## Шаг 5. Границы
+## Шаг 5. Границы ✅ 05.12.2026 — [как сделано](steps/05-boundaries.md)
 
 - **Уроки:** `agent-execution/05-execution-boundaries` · к нему `roadmap-security/04-agent-permissions`, `roadmap-ai-native/24-guardrails`.
 - **Ответь себе:**

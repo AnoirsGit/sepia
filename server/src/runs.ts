@@ -63,8 +63,11 @@ async function ring(pool: pg.Pool, runIds: string[]) {
 /**
  * Прогон и все его шаги — одной транзакцией. Если упадём посередине, не останется прогона без шагов:
  * воркер взял бы его и не знал, что делать.
+ *
+ * `quote` — оценка этого запуска (шаг 5). Оценка выше лимита — прогон создаётся в `waiting_approval`: воркер такие
+ * не берёт, а вопрос человеку («столько-то секунд карты на такой-то запуск?») лежит событием рядом.
  */
-export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta): Promise<Run> {
+export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
   const input: RunInput = {
     pipeline: pipeline.id,
     params: req.params ?? {},
@@ -78,9 +81,11 @@ export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, 
   const c = await pool.connect()
   try {
     await c.query('BEGIN')
+    const budget = req.budgetCredits ?? defaultBudget
+    const over = quote !== undefined && quote.credits > budget
     const { rows } = await c.query(
-      `INSERT INTO runs (tenant_id, user_id, input, budget_credits) VALUES ($1, $1, $2, $3) RETURNING id`,
-      [OWNER, input, req.budgetCredits ?? defaultBudget],
+      `INSERT INTO runs (tenant_id, user_id, input, budget_credits, status) VALUES ($1, $1, $2, $3, $4) RETURNING id`,
+      [OWNER, input, budget, over ? 'waiting_approval' : 'queued'],
     )
     const runId: string = rows[0].id
     const n = stepCount(input)
@@ -89,6 +94,7 @@ export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, 
       await c.query('INSERT INTO steps (run_id, seq, kind, idempotency_key) VALUES ($1, $2, $3, $4)', [runId, seq, 'generate' satisfies StepKind, `${runId}:${seq}`])
     }
     await addEvent(c, runId, 'run.queued', { steps: n })
+    if (over) await addEvent(c, runId, 'run.waiting_approval', { credits: quote.credits, paramsHash: quote.paramsHash, budget, spent: 0, reason: 'оценка выше лимита' })
     await c.query('COMMIT')
     return (await getRun(pool, runId))!.run
   } catch (e) {
@@ -321,6 +327,58 @@ export async function requestCancel(pool: pg.Pool, id: string): Promise<CancelOu
         await addEvent(c, id, 'run.cancelled', { before: status, spentCredits: 0, notStarted: skipped.rowCount ?? 0 })
         out = { kind: 'cancelled' }
       }
+    }
+    await c.query('COMMIT')
+    return out
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+export type ApproveOutcome =
+  | { kind: 'not_found' }
+  | { kind: 'not_waiting'; status: RunStatus } // согласие этому прогону не нужно
+  | { kind: 'mismatch'; message: string } // «да» сказано не на тот запуск
+  | { kind: 'approved'; maxCredits: number }
+
+/**
+ * Согласие человека на цену (урок 05, п. 4). Пишет интерфейс после «Да» — у воркера и у модели такого действия нет.
+ *
+ * Согласие привязано к вопросу: человек присылает отпечаток, на который отвечает. Он должен совпасть с отпечатком
+ * из последнего вопроса и с отпечатком прогона, как он есть сейчас (`hashNow`: граф могли поправить после вопроса).
+ * Не совпало — ничего не одобрено; если запуск изменился, человеку задаётся новый вопрос.
+ *
+ * Согласие — запись «до стольких-то секунд карты, на такой-то отпечаток, до такого-то часа». Оно одноразовое:
+ * воркер тратит его, когда берёт прогон (`useApproval` в lease.ts), и перед этим сверяет всё заново.
+ */
+export async function approveRun(pool: pg.Pool, id: string, hash: string, hashNow: string | null, ttlMs: number): Promise<ApproveOutcome> {
+  if (!isUuid(id)) return { kind: 'not_found' }
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const { rows } = await c.query<{ status: RunStatus; budget_credits: number; spent_credits: number }>('SELECT status, budget_credits, spent_credits FROM runs WHERE id = $1 FOR UPDATE', [id])
+    const run = rows[0]
+    const ask = run && (await c.query<{ credits: number; hash: string; reason: string }>(
+      `SELECT (payload->>'credits')::int AS credits, payload->>'paramsHash' AS hash, payload->>'reason' AS reason
+       FROM events WHERE run_id = $1 AND type = 'run.waiting_approval' ORDER BY id DESC LIMIT 1`, [id])).rows[0]
+    let out: ApproveOutcome
+    if (!run) out = { kind: 'not_found' }
+    else if (run.status !== 'waiting_approval' || !ask) out = { kind: 'not_waiting', status: run.status }
+    else if (hash !== ask.hash) out = { kind: 'mismatch', message: 'Согласие пришло на другой запуск, не на тот, о котором спрашивали. Откройте прогон и разрешите ещё раз.' }
+    else if (hashNow !== ask.hash) {
+      // Запуск изменился после вопроса: прежний вопрос больше ни о чём. Задаём новый — с отпечатком как есть сейчас.
+      if (hashNow) await addEvent(c, id, 'run.waiting_approval', { credits: ask.credits, paramsHash: hashNow, budget: run.budget_credits, spent: run.spent_credits, reason: 'запуск изменился после вопроса: граф, параметры или файлы уже другие' })
+      out = { kind: 'mismatch', message: hashNow ? 'Запуск изменился после вопроса (граф, параметры или файлы) — посмотрите ещё раз и разрешите заново.' : 'Пайплайна этого прогона больше нет — разрешать нечего.' }
+    } else {
+      const until = (await c.query<{ t: Date }>('SELECT now() + make_interval(secs => $1) AS t', [ttlMs / 1000])).rows[0]!.t
+      await addEvent(c, id, 'approval.granted', { hash, maxCredits: ask.credits, expiresAt: until.toISOString() })
+      // Лимит прогона поднимается до одобренного потолка: бронь шагов сверяется уже с ним.
+      await c.query(`UPDATE runs SET status = 'queued', budget_credits = GREATEST(budget_credits, $2), updated_at = now() WHERE id = $1`, [id, ask.credits])
+      await addEvent(c, id, 'run.approved', { paramsHash: hash, maxCredits: ask.credits })
+      out = { kind: 'approved', maxCredits: ask.credits }
     }
     await c.query('COMMIT')
     return out

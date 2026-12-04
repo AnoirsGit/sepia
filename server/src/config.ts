@@ -47,6 +47,8 @@ export interface Config {
   webDist: string // собранный интерфейс; если index.html там нет — сервер отдаёт только API
   leaseSeconds: number // сколько живёт аренда прогона без пульса воркера
   defaultBudget: number // секунд карты на прогон, если в запросе не сказано (проверяется с шага 5)
+  approvalTtlMs: number // сколько живёт согласие на цену, пока прогон не начался
+  stepDeadline: { factor: number; minMs: number; blindMs: number } // срок шага: во сколько раз дольше оценки можно считать, нижняя граница и срок, когда своей истории ещё нет
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -90,5 +92,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     // 30 с: пульс раз в 10 с, один пропуск не теряет аренду, а умерший воркер замечен меньше чем за минуту.
     leaseSeconds: Number(env.LEASE_SECONDS ?? 30),
     defaultBudget: Number(env.BUDGET_DEFAULT ?? 600),
+    // Сутки: к одной карте очередь бывает на часы, согласие не должно протухнуть, пока прогон ждёт своей очереди.
+    approvalTtlMs: Number(env.APPROVAL_TTL_S ?? 86400) * 1000,
+    // Срок — от плохой оценки и зависшей ноды, не от честной работы: в 4 раза дольше оценки, но не меньше 10 минут
+    // (первый шаг грузит модели, а оценка из описания пайплайна бывает далека от правды).
+    // Без своей истории срок широкий — 6 часов: гасить честную долгую задачу хуже, чем подождать.
+    stepDeadline: { factor: Number(env.STEP_DEADLINE_FACTOR ?? 4), minMs: Number(env.STEP_DEADLINE_MIN_S ?? 600) * 1000, blindMs: Number(env.STEP_DEADLINE_BLIND_S ?? 21600) * 1000 },
   }
 }

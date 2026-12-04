@@ -107,13 +107,20 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (n
   return errors
 }
 
-/** `fsMeta` — размер и время правки входов с этого ПК: заменили файл — хеш другой, и согласие на цену не подойдёт. */
-export function makeQuote(p: Pipeline, req: NewRun, fsMeta?: FsMeta): Quote {
+/** Оценка без лимита: цену считает этот файл, а с каким лимитом её сравнивать, знает тот, кто отвечает на запрос. */
+export type Price = Omit<Quote, 'budget'>
+
+/**
+ * `fsMeta` — размер и время правки входов с этого ПК: заменили файл — хеш другой, и согласие на цену не подойдёт.
+ * `graph` — отпечаток графа пайплайна (шаг 5): поправили граф — хеш другой. Секунды здесь — из описания пайплайна;
+ * оценку по своей истории поверх этого считает `estimate.ts`.
+ */
+export function makeQuote(p: Pipeline, req: NewRun, fsMeta?: FsMeta, graph?: string): Price {
   // Шагов «файлы × варианты»: шаг seq = i × V + v + 1 (docs/architecture.md, «База»).
   const steps = Math.max(1, req.items?.length ?? 0) * (req.vary?.values.length ?? 1)
   const seconds = p.estSeconds * steps
   const paramsHash = createHash('sha256')
-    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}), ...(req.loras?.length ? { loras: req.loras } : {}), ...(req.nodes && Object.keys(req.nodes).length ? { nodes: req.nodes } : {}), ...(fsMeta && Object.keys(fsMeta).length ? { fs: fsMeta } : {}) }))
+    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}), ...(req.loras?.length ? { loras: req.loras } : {}), ...(req.nodes && Object.keys(req.nodes).length ? { nodes: req.nodes } : {}), ...(fsMeta && Object.keys(fsMeta).length ? { fs: fsMeta } : {}), ...(graph ? { graph } : {}) }))
     .digest('hex')
   return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash }
 }

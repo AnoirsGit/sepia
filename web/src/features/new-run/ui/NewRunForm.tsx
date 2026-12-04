@@ -5,7 +5,8 @@ import { carryVariant } from '../model/variants'
 import { VariantSwitch } from './VariantSwitch'
 import { useNavigate } from 'react-router'
 import type { Pipeline } from '@contract'
-import { api, DEFAULT_BUDGET, errorText } from '@/shared/api'
+import { api, errorText } from '@/shared/api'
+import { launchRun, overBudget } from '@/features/approve-run/lib/launch'
 import { Button } from '@/shared/ui/Button'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { countWord, formatDuration } from '@/shared/lib/format'
@@ -28,15 +29,15 @@ export function NewRunForm({ pipeline, initial, onSwitch }: { pipeline: Pipeline
   const req = useMemo(() => (missing.length ? null : buildRequest(pipeline, draft)), [pipeline, draft, missing.length])
   const { quote, error: quoteError } = useQuote(req)
 
-  const over = quote ? quote.credits > DEFAULT_BUDGET : false
-    
+  const over = quote ? overBudget(quote) : false
+
   async function submit() {
     if (!req || !quote) return
     setSending(true); setError(null)
     try {
-      // Подтверждение цены пока не нужно, поэтому «дорого» — предупреждение, а не запрет:
-      // лимит прогона поднимаем до оценки, и прогон встаёт в очередь сразу.
-      const run = await api.createRun({ ...req, budgetCredits: Math.max(DEFAULT_BUDGET, quote.credits) })
+      // Лимит форма не трогает. Дороже лимита — кнопка называлась «Разрешить и поставить в очередь», и согласие
+      // уходит на отпечаток показанной оценки; поменялось что-то по дороге — прогон ждёт согласия на своей странице.
+      const run = await launchRun(api, req, quote)
       nav(`/runs/${run.id}`)
     } catch (e) {
       setError(errorText(e))
@@ -73,7 +74,7 @@ export function NewRunForm({ pipeline, initial, onSwitch }: { pipeline: Pipeline
 
         {over && quote && (
           <p className="mt-3 rounded border border-st-cancelling/60 p-3 text-st-cancelling" role="status">
-            Дорого: {formatDuration(quote.seconds)} при обычных {formatDuration(DEFAULT_BUDGET)}. Запуск всё равно пойдёт сразу.
+            Это дороже лимита: ~{formatDuration(quote.seconds)} карты при лимите {formatDuration(quote.budget)}. Кнопка ниже — согласие на этот запуск и до этой цены: поменяешь поле — оценка и согласие будут другими.
           </p>
         )}
       </Panel>
@@ -81,7 +82,7 @@ export function NewRunForm({ pipeline, initial, onSwitch }: { pipeline: Pipeline
       {error && <Notice tone="error">{error}</Notice>}
       <div>
         <Button type="submit" variant="primary" method="createRun" disabled={!quote || sending} className="w-full sm:w-auto">
-          {sending ? 'Ставлю…' : 'Поставить в очередь'}
+          {sending ? 'Ставлю…' : over ? 'Разрешить и поставить в очередь' : 'Поставить в очередь'}
         </Button>
       </div>
     </form>
