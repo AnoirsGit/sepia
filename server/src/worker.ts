@@ -1,7 +1,7 @@
 // Воркер: бесконечный цикл «взять прогон → вести его под пульсом → закончить».
 // Сам прогон ведёт `work` — на шаге 1 это заглушка (прогон сразу завершается), на шаге 1б — апскейл.
 import type pg from 'pg'
-import { claim, finish, heartbeat, release, type Lease } from './lease.ts'
+import { claim, finish, finishCancelled, heartbeat, release, RunCancelled, type Lease } from './lease.ts'
 import { markComfyBack, markWaitingComfy } from './runs.ts'
 
 export interface WorkerOptions {
@@ -14,7 +14,10 @@ export interface WorkerOptions {
   ready?: () => Promise<boolean | { ok: boolean; reason?: string }>
   /** Ошибка работы — «нет связи»? Тогда причина (текст), и прогон отпускается назад в очередь, а не падает. */
   waiting?: (e: unknown) => string | null
-  work: (lease: Lease, alive: () => boolean) => Promise<void>
+  /** Как часто смотреть в базу, не нажат ли «Стоп» (шаг 4). Флаг лежит в строке прогона и переживает смерть воркера. */
+  stopPollMs?: number
+  /** `stopping()` — нажат ли «Стоп»: работа проверяет его в безопасных точках и, остановившись, бросает RunCancelled. */
+  work: (lease: Lease, alive: () => boolean, stopping: () => boolean) => Promise<void>
   log?: (m: string) => void
   stop?: AbortSignal
 }
@@ -36,12 +39,29 @@ export async function runOne(pool: pg.Pool, lease: Lease, o: WorkerOptions): Pro
       log(`пульс не прошёл: ${e instanceof Error ? e.message : e}`) // база моргнула — следующий пульс попробует снова
     }
   }, (o.leaseSeconds * 1000) / 3)
+  // «Стоп», слой 2 — код (урок 04, п. 2): отмена кооперативная. Воркер сам читает флаг из строки прогона и отдаёт его
+  // работе; сигнал от сервера воркеру не нужен, поэтому «Стоп» дойдёт и до воркера, который взял прогон после смерти прежнего.
+  let stopping = lease.cancelling === true
+  const checkStop = async () => {
+    try {
+      const { rows } = await pool.query<{ cancel_requested: boolean }>('SELECT cancel_requested FROM runs WHERE id = $1 AND lease_owner = $2 AND attempt = $3', [lease.runId, lease.owner, lease.attempt])
+      if (rows[0]?.cancel_requested) stopping = true
+    } catch { /* база моргнула — спросим на следующем тике */ }
+  }
+  await checkStop()
+  const stopPoll = setInterval(checkStop, o.stopPollMs ?? 500)
   try {
-    await o.work(lease, () => !lost)
+    await o.work(lease, () => !lost, () => stopping)
     if (lost) return 'lost'
     // finish вернёт false, если, пока мы работали, аренду забрал другой: тогда мы — опоздавший.
-    return (await finish(pool, lease, { status: 'succeeded' })) ? 'done' : 'lost'
+    if (await finish(pool, lease, { status: 'succeeded' })) return 'done'
+    // …или если «Стоп» выиграл гонку у «готово»: прогон уже `cancelling`, записать `succeeded` нельзя — заканчиваем отменой.
+    return (await finishCancelled(pool, lease)) ? 'done' : 'lost'
   } catch (e) {
+    if (e instanceof RunCancelled) {
+      log(`прогон ${lease.runId} остановлен по «Стоп»`)
+      return (await finishCancelled(pool, lease)) ? 'done' : 'lost'
+    }
     const msg = e instanceof Error ? e.message : String(e)
     const why = o.waiting?.(e) ?? null
     if (why !== null) {
@@ -53,6 +73,7 @@ export async function runOne(pool: pg.Pool, lease: Lease, o: WorkerOptions): Pro
     return (await finish(pool, lease, { status: 'failed', error: msg })) ? 'done' : 'lost'
   } finally {
     clearInterval(pulse)
+    clearInterval(stopPoll)
   }
 }
 

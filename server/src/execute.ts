@@ -8,6 +8,11 @@
 // строки. Всё, что при повторе дало бы другое, лежит в журнале шагов и берётся оттуда: готовые шаги (`succeeded` —
 // не трогаем), номер задачи у ComfyUI (шаг 2) и план имён файлов (шаг 0, `planOnce`): он читает часы и диск.
 // Файл результата кладётся так, что повтор той же записи не даёт второго файла (`placeOnce`).
+//
+// Шаг 4 («Стоп»): воркер видит флаг `cancel_requested` и передаёт сюда `stop()`. Отмена кооперативная — проверяется
+// в безопасных точках: перед каждым шагом и пока ждём задачу. Новые шаги не начинаются; задача, что уже на карте,
+// гасится по своему номеру (`stopAtProvider`), а итог шага берётся из ответа ComfyUI, не из намерения: досчиталась —
+// `succeeded` с результатом, прервана — `cancelled` и списано отработанное, молчит до срока — `unknown` и прогон `failed`.
 import { openAsBlob } from 'node:fs'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
@@ -15,7 +20,7 @@ import type pg from 'pg'
 import type { Media, NewRun } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
-import { journalPlan, writeStep, type Lease } from './lease.ts'
+import { journalPlan, RunCancelled, writeStep, type Lease } from './lease.ts'
 import { itemOf, type RunInput } from './runs.ts'
 import { insertLoras } from './loras.ts'
 import { applyNodes } from './nodes.ts'
@@ -28,7 +33,7 @@ import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
 import { probeVideo } from './probe.ts'
-import { ComfyJobLost, ComfyUnreachable, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
+import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
 import { RunPaused } from './executor.ts'
 
@@ -42,6 +47,8 @@ export interface ExecDeps {
   pause?: () => Promise<string | null>
   /** Который час (для {date} и {time} в именах). Свои часы нужны только тестам. */
   now?: () => Date
+  /** Нажат ли «Стоп» (шаг 4): воркер читает флаг `cancel_requested` из базы и отдаёт его сюда. */
+  stop?: () => boolean
 }
 
 /** Что лежит в журнале шагом 0: имя файла для каждого шага, по порядку. `skip` — имя было занято при планировании. */
@@ -135,14 +142,32 @@ async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Pr
   const files = await planOnce(d, lease, lp, input, root, steps.rows.length)
   let failed = 0
   let unknown = 0
+  let stopped = false
   for (const s0 of steps.rows) {
     if (!alive()) return
     // Список шагов мог устареть, пока шёл прошлый шаг: статус читаем заново, готовое и неясное не трогаем.
-    const fresh = await d.pool.query<{ status: string }>('SELECT status FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, s0.seq])
+    const fresh = await d.pool.query<{ status: string; provider_job_id: string | null }>('SELECT status, provider_job_id FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, s0.seq])
     const s = { seq: s0.seq, status: fresh.rows[0]?.status ?? s0.status }
-    if (s.status === 'succeeded' || s.status === 'skipped') continue // готовое не трогаем; остальное — через сверку в doStep
+    if (s.status === 'succeeded' || s.status === 'skipped' || s.status === 'cancelled') continue // готовое не трогаем; остальное — через сверку в doStep
     if (s.status === 'unknown') { unknown++; continue } // исход не выяснен: сам не решаю, решает человек (правило 2)
     if (!alive()) return
+    // «Стоп» (безопасная точка — граница шага): новые шаги не начинаем. Если задача шага уже у ComfyUI — её надо погасить
+    // и записать, чем кончилось; шаги, до которых не дошли, получат `cancelled` вместе с прогоном (finishCancelled).
+    if (stopped || d.stop?.()) {
+      stopped = true
+      if (s.status !== 'submitting' && s.status !== 'submitted') continue
+      try {
+        const settled = await stopAtProvider(d, lease, s.seq, fresh.rows[0]?.provider_job_id ?? null, alive)
+        if (settled) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, settled, alive) // успела досчитаться — результат не теряем
+      } catch (e) {
+        if (e instanceof LeaseLost || e instanceof ComfyUnreachable) throw e
+        if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message }, { type: 'step.unknown', payload: { reason: e.message } }); throw e }
+        failed++
+        const msg = e instanceof Error ? e.message : String(e)
+        await mustWrite(d, lease, s.seq, { status: 'failed', error: msg }, { type: 'step.failed', payload: { error: msg } })
+      }
+      continue
+    }
     // «Играю до …»: текущий шаг дошёл до конца, новый не начинаем. RunPaused воркер превращает в release с этой причиной.
     const why = await d.pause?.()
     if (why) throw new RunPaused(why)
@@ -160,6 +185,9 @@ async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Pr
       // Связи нет — это не провал шага: шаг остаётся как был, прогон отпускает воркер (worker.ts → release).
       if (e instanceof LeaseLost) throw e // тихая остановка — в executeRun
       if (e instanceof ComfyUnreachable) throw e
+      if (e instanceof StepStopped) { stopped = true; continue } // шаг остановлен и записан — дальше только разбор оставшихся
+      // Провайдер не подтвердил остановку до срока: задача могла остаться на карте. Шаг `unknown`, прогон — `failed` (воркер).
+      if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message }, { type: 'step.unknown', payload: { reason: e.message } }); throw e }
       if (e instanceof StepUnknown) {
         unknown++
         log(`шаг ${s.seq}: исход неизвестен: ${e.message}`)
@@ -174,6 +202,8 @@ async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Pr
       await mustWrite(d, lease, s.seq, { status: 'failed', error: msg }, { type: 'step.failed', payload: { error: msg } })
     }
   }
+  // «Стоп» мог прийти и после последнего шага: человеку обещали остановку — итог `cancelled`, готовое остаётся готовым.
+  if (stopped || d.stop?.()) throw new RunCancelled()
   if (failed || unknown) {
     throw new Error([failed ? `упало шагов: ${failed} из ${steps.rows.length}` : '', unknown ? `шагов с неизвестным исходом: ${unknown} — сверьте с ComfyUI вручную` : ''].filter(Boolean).join('; '))
   }
@@ -187,6 +217,67 @@ export class LeaseLost extends Error {
 /** Фенсированная запись шага; не прошла — аренды больше нет, бросаем LeaseLost. */
 async function mustWrite(d: ExecDeps, lease: Lease, seq: number, ...rest: [Parameters<typeof writeStep>[3], Parameters<typeof writeStep>[4], number?]): Promise<void> {
   if (!(await writeStep(d.pool, lease, seq, ...rest))) throw new LeaseLost()
+}
+
+/** Шаг остановлен по «Стоп», и это уже записано в его строке. */
+class StepStopped extends Error {}
+
+/** ComfyUI не подтвердил остановку задачи до срока (молчит или продолжает считать). Не «нет связи»: прогон в очередь не возвращается. */
+export class StopUnconfirmed extends Error {}
+
+const STOPPED = 'остановлен по «Стоп»'
+
+/**
+ * Слой 3 отмены — провайдер (урок 04, п. 6). Погасить задачу шага по её номеру и дождаться, чем она кончилась.
+ * Возвращает исход, если задача успела досчитаться (её результат надо забрать), или null, если шаг записан как
+ * `cancelled`. Ответ на «стоп» мог потеряться или прийти раньше, чем задача остановилась, поэтому после вызова
+ * спрашиваем состояние, пока оно не станет конечным:
+ *
+ *   completed → досчиталась раньше, чем дошёл «стоп»: исход (шаг будет `succeeded`, списано полностью);
+ *   cancelled → прервана: `cancelled`, списано время от начала расчёта до прерывания (по отметкам ComfyUI);
+ *   absent    → ждала в очереди и снята (или её и не было): `cancelled`, списано 0;
+ *   failed    → упала сама: обычная ошибка шага.
+ *
+ * Не стало конечным за `cancelTimeoutMs` (ComfyUI молчит или считает дальше) — StopUnconfirmed.
+ */
+async function stopAtProvider(d: ExecDeps, lease: Lease, seq: number, promptId: string | null, alive: () => boolean): Promise<Tracked | null> {
+  const log = d.log ?? (() => {})
+  const cancelled = async (gpuSeconds: number) => {
+    const secs = Math.round(gpuSeconds * 10) / 10
+    await mustWrite(d, lease, seq, { status: 'cancelled', error: STOPPED }, { type: 'step.cancelled', payload: { gpuSeconds: secs, ...(promptId ? { promptId } : {}) } }, gpuSeconds)
+    return null
+  }
+  if (!promptId) return cancelled(0) // до отправки не дошло — гасить нечего
+  const deadline = Date.now() + d.config.cancelTimeoutMs
+  let asked = false
+  for (;;) {
+    if (!alive()) throw new LeaseLost()
+    try {
+      // Сначала спрашиваем: если задача уже досчиталась, «готово» выиграло гонку и гасить нечего.
+      const state = await d.comfy.job(promptId)
+      if (state === 'absent') return cancelled(0)
+      if (state === 'completed' || state === 'cancelled' || state === 'failed') {
+        try {
+          return { outcome: await d.comfy.wait(promptId, alive) } // история уже есть: вернётся сразу
+        } catch (e) {
+          if (e instanceof ComfyInterrupted) return cancelled(e.gpuSeconds)
+          throw e
+        }
+      }
+      // Ждёт или считается — гасим. Только своя задача и только по номеру (правило 8). Вызов безвреден при повторе:
+      // если ответ потерялся (ComfyUnreachable), `asked` останется false и вызов уйдёт ещё раз.
+      if (!asked) {
+        const sent = await d.comfy.cancel(promptId)
+        asked = true
+        log(`шаг ${seq}: «Стоп» — ${sent ? 'остановка отправлена' : 'задача уже не идёт'} (${promptId})`)
+        continue // сразу спросить, чем кончилось
+      }
+    } catch (e) {
+      if (!(e instanceof ComfyUnreachable)) throw e // молчит — спрашиваем снова до срока
+    }
+    if (Date.now() >= deadline) throw new StopUnconfirmed(`ComfyUI не подтвердил остановку задачи ${promptId} за ${Math.round(d.config.cancelTimeoutMs / 1000)} с — она могла остаться на карте`)
+    await new Promise((r) => setTimeout(r, Math.min(d.config.comfyPollMs, 200)))
+  }
 }
 
 /** Исход шага выяснить не удалось: слать заново нельзя (может выйти дубль), считать успехом — нечем. Причина — по-русски, её увидит человек. */
@@ -244,7 +335,7 @@ async function startOrReconcile(
     if (state !== 'absent') {
       log(`шаг ${seq}: задача ${row.provider_job_id} у ComfyUI (${state}) — не шлю, жду`)
       if (row.status === 'submitting') await mustWrite(d, lease, seq, { status: 'submitted' }, { type: 'step.reconciled', payload: { promptId: row.provider_job_id, state } })
-      return { outcome: await d.comfy.wait(row.provider_job_id, alive) }
+      return { outcome: await d.comfy.wait(row.provider_job_id, alive, d.stop) }
     }
     // ComfyUI о задаче ничего не знает: не принял, перезапускался и забыл историю, или история обрезана. Различить нельзя —
     // поэтому смотрим на единственное, что переживает перезапуск: файл результата.
@@ -258,12 +349,13 @@ async function startOrReconcile(
     if (row.submissions >= MAX_SUBMISSIONS) throw new StepUnknown(`шаг отправлялся ${row.submissions} раза, и каждый раз задача пропадала без результата — слать в четвёртый раз не буду`)
     log(`шаг ${seq}: задачи ${row.provider_job_id} у ComfyUI нет и файла нет — результата не будет, отправляю заново`)
   }
+  if (d.stop?.()) throw new StopRequested(null) // «Стоп» уже нажат — новую задачу на карту не ставим
   const n = row.submissions + 1
   const promptId = stepPromptId(row.idempotency_key, n)
   await mustWrite(d, lease, seq, { status: 'submitting', providerJobId: promptId, submissions: n }, null)
   await d.comfy.submit(wf, promptId)
   await mustWrite(d, lease, seq, { status: 'submitted', providerJobId: promptId }, { type: 'step.submitted', payload: { promptId, submission: n } })
-  return { outcome: await d.comfy.wait(promptId, alive) }
+  return { outcome: await d.comfy.wait(promptId, alive, d.stop) }
 }
 
 async function doStep(
@@ -304,9 +396,25 @@ async function doStep(
     } catch (e) {
       // Задача пропала, пока ждали (перезапуск): сверяемся заново, а не ждём вечно и не шлём вслепую.
       if (e instanceof ComfyJobLost && pass < MAX_SUBMISSIONS + 1) { d.log?.(`шаг ${seq}: ${e.message} — сверяюсь`); continue }
+      // «Стоп», пока ждали задачу: гасим её и смотрим, чем кончилось. Досчиталась — идём дальше как с обычным результатом.
+      if (e instanceof StopRequested) {
+        const settled = await stopAtProvider(d, lease, seq, e.promptId, alive)
+        if (!settled) throw new StepStopped()
+        tracked = settled
+        break
+      }
       throw e
     }
   }
+  await collect(d, lp, lease, root, seq, outPath, tracked, alive)
+}
+
+/** Забрать результат задачи и записать шаг готовым: скачать, положить под именем из плана, `succeeded` и списание — одной транзакцией. */
+async function collect(
+  d: ExecDeps, lp: LoadedPipeline, lease: Lease, root: Root, seq: number, outPath: string,
+  tracked: Tracked | { recovered: ComfyFile }, alive: () => boolean,
+) {
+  const p = lp.pipeline
   let file: ComfyFile | undefined
   let gpuSeconds = 0
   let recovered = false

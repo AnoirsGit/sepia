@@ -157,6 +157,7 @@ export interface RunEvent {
     | 'step.skipped' // имя занято, а в запросе save.onTaken = skip: шаг не считался
     | 'step.unknown'
     | 'step.reconciled' // сверка нашла задачу у провайдера
+    | 'step.cancelled' // задача шага остановлена по «Стоп»; payload.gpuSeconds — сколько карта успела отработать (списано)
     | 'run.waiting_approval'
     | 'run.approved'
     | 'approval.granted' // согласие дано: одноразовое, со сроком (шаг 5)

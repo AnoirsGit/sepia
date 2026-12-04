@@ -34,6 +34,7 @@ export interface Config {
   databaseUrl: string
   comfyUrl: string
   comfyPollMs: number // как часто воркер спрашивает ComfyUI, готова ли задача
+  cancelTimeoutMs: number // сколько ждём, что ComfyUI подтвердит остановку задачи; дольше — прогон failed (шаг 4)
   dataDir: string
   pipelinesDir: string
   minePipelinesDir: string // свои пайплайны (ops/import-workflow.mjs), вне git; побеждают встроенные с тем же id
@@ -74,6 +75,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     databaseUrl: env.DATABASE_URL ?? 'postgres://sepia:sepia@127.0.0.1:55432/sepia',
     comfyUrl: env.COMFY_URL ?? 'http://127.0.0.1:8188',
     comfyPollMs: Number(env.COMFY_POLL_MS ?? 500),
+    // 120 с: ComfyUI прерывает задачу между шагами сэмплера и нодами; тяжёлая нода (декодирование VAE, кодирование видео) идёт десятки секунд.
+    cancelTimeoutMs: Number(env.CANCEL_TIMEOUT_S ?? 120) * 1000,
     dataDir,
     familiesFile: expandHome(env.LORA_FAMILIES_FILE ?? join(dataDir, 'lora-families.json')),
     modelsRoot: expandHome(env.MODELS_ROOT ?? '~/Desktop/ComfyUI/models'),

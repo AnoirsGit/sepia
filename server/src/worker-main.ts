@@ -38,7 +38,7 @@ await workerLoop(pool, {
   log,
   work:
     stubMs === null
-      ? (lease, alive) => executeRun({ pool, config, catalog, comfy: new ComfyClient(config.comfyUrl, config.comfyPollMs), log, pause: () => gateHold(pool, config.executorName, config.gate.staleMs) }, lease, alive)
+      ? (lease, alive, stopping) => executeRun({ pool, config, catalog, comfy: new ComfyClient(config.comfyUrl, config.comfyPollMs), log, pause: () => gateHold(pool, config.executorName, config.gate.staleMs), stop: stopping }, lease, alive)
       : async () => { if (stubMs) await new Promise((r) => setTimeout(r, stubMs)) },
 })
 await pool.end()

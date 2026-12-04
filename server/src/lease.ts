@@ -11,10 +11,19 @@ export interface Lease {
   runId: string
   owner: string
   attempt: number
+  /** Прогон взят уже в состоянии `cancelling`: человек нажал «Стоп», а прежний воркер не успел довести отмену (шаг 4). */
+  cancelling?: boolean
+}
+
+/** Работа остановлена по «Стоп», и провайдер это подтвердил: воркер заканчивает прогон как `cancelled`, а не `failed`. */
+export class RunCancelled extends Error {
+  constructor() { super('прогон остановлен по «Стоп»') }
 }
 
 /**
  * Взять один прогон: свободный (queued) или брошенный (running/cancelling с истёкшей арендой).
+ * `cancelling` без аренды тоже берётся: так бывает, когда «Стоп» нажали у прогона в очереди, у которого задача
+ * осталась на карте, — гасить её может только воркер (сервер ComfyUI не зовёт).
  *
  * - `FOR UPDATE` блокирует выбранную строку до конца транзакции — второй воркер её не возьмёт.
  * - `SKIP LOCKED` — второй воркер не ждёт, а берёт следующую свободную строку.
@@ -32,10 +41,11 @@ export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number, 
       // воркера одновременно увидят «живых нет» и возьмут два разных прогона. Замок снимается с концом транзакции.
       await c.query('SELECT pg_advisory_xact_lock(7140)')
     }
-    const { rows } = await c.query<{ id: string; attempt: number; was: string }>(
+    const { rows } = await c.query<{ id: string; attempt: number; was: string; owned: boolean }>(
       `WITH picked AS (
-         SELECT id, status AS was FROM runs
-         WHERE (status = 'queued' OR (status IN ('running', 'cancelling') AND lease_until < now()))
+         SELECT id, status AS was, lease_owner IS NOT NULL AS owned FROM runs
+         WHERE (status = 'queued' OR (status = 'running' AND lease_until < now())
+                OR (status = 'cancelling' AND (lease_until IS NULL OR lease_until < now())))
            AND ($3::boolean IS NOT TRUE OR NOT EXISTS (
              SELECT 1 FROM runs live WHERE live.status IN ('running', 'cancelling') AND live.lease_until >= now()))
          ORDER BY created_at
@@ -48,16 +58,16 @@ export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number, 
          attempt = r.attempt + 1,
          updated_at = now()
        FROM picked WHERE r.id = picked.id
-       RETURNING r.id, r.attempt, picked.was`,
+       RETURNING r.id, r.attempt, picked.was, picked.owned`,
       [owner, leaseSeconds, opts.exclusive ?? false],
     )
     const row = rows[0]
     if (row) {
       // Подобран брошенный — это отдельное событие: в журнале видно, что прежний воркер умер.
-      await addEvent(c, row.id, row.was === 'queued' ? 'run.claimed' : 'run.reclaimed', { owner, attempt: row.attempt })
+      await addEvent(c, row.id, row.owned ? 'run.reclaimed' : 'run.claimed', { owner, attempt: row.attempt })
     }
     await c.query('COMMIT')
-    return row ? { runId: row.id, owner, attempt: row.attempt } : null
+    return row ? { runId: row.id, owner, attempt: row.attempt, ...(row.was === 'cancelling' ? { cancelling: true } : {}) } : null
   } catch (e) {
     await c.query('ROLLBACK')
     throw e
@@ -79,6 +89,10 @@ export async function heartbeat(pool: pg.Pool, lease: Lease, leaseSeconds: numbe
 /**
  * Закончить прогон. Сначала условное обновление строки прогона, потом событие — в одной транзакции.
  * Если обновление не прошло (rowCount 0), события нет: опоздавший не пишет в чужой журнал.
+ *
+ * Гонка «стоп» и «готово» (урок 04, п. 5) решается тем же условием: `succeeded` пишется только из `running`.
+ * Если «Стоп» успел перевести прогон в `cancelling`, это обновление изменит 0 строк — и воркер идёт путём отмены
+ * (`finishCancelled`). `failed` разрешён из обоих состояний: «провайдер не подтвердил остановку» — тоже провал.
  */
 export async function finish(pool: pg.Pool, lease: Lease, outcome: { status: 'succeeded' | 'failed'; error?: string }): Promise<boolean> {
   const c = await pool.connect()
@@ -86,7 +100,8 @@ export async function finish(pool: pg.Pool, lease: Lease, outcome: { status: 'su
     await c.query('BEGIN')
     const r = await c.query(
       `UPDATE runs SET status = $4, error = $5, lease_owner = NULL, lease_until = NULL, updated_at = now()
-       WHERE id = $1 AND lease_owner = $2 AND attempt = $3 AND status = 'running'`, // ← вот строка, которая не пускает опоздавшего
+       WHERE id = $1 AND lease_owner = $2 AND attempt = $3
+         AND (status = 'running' OR ($4 = 'failed' AND status = 'cancelling'))`, // ← вот строка, которая не пускает опоздавшего
       [lease.runId, lease.owner, lease.attempt, outcome.status, outcome.error ?? null],
     )
     if (r.rowCount === 1) await addEvent(c, lease.runId, outcome.status === 'succeeded' ? 'run.succeeded' : 'run.failed', { owner: lease.owner, attempt: lease.attempt, ...(outcome.error ? { error: outcome.error } : {}) })
@@ -192,6 +207,37 @@ export async function journalPlan(pool: pg.Pool, lease: Lease, result: { files: 
     const { rows } = await c.query<{ kind: string; result: unknown }>('SELECT kind, result FROM steps WHERE run_id = $1 AND seq = 0', [lease.runId])
     await c.query('COMMIT')
     return rows[0]!
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+/**
+ * Закончить отменённый прогон: `cancelling → cancelled` под ограждающим номером. Шаги, до которых не дошли
+ * (`pending`), в той же транзакции получают `cancelled` — чтобы после «Стоп» не осталось шагов «ждёт».
+ * Шаги, которые были на карте, к этому моменту уже разобраны исполнителем (остановлены, досчитаны или `unknown`).
+ * false — прогон не в `cancelling` или аренда не наша: ничего не меняется и событие не пишется.
+ */
+export async function finishCancelled(pool: pg.Pool, lease: Lease): Promise<boolean> {
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const r = await c.query<{ spent_credits: number }>(
+      `UPDATE runs SET status = 'cancelled', lease_owner = NULL, lease_until = NULL, updated_at = now()
+       WHERE id = $1 AND lease_owner = $2 AND attempt = $3 AND status = 'cancelling' RETURNING spent_credits`,
+      [lease.runId, lease.owner, lease.attempt],
+    )
+    if (r.rowCount === 1) {
+      const skipped = await c.query(
+        `UPDATE steps SET status = 'cancelled', error = 'прогон остановлен до этого шага', updated_at = now()
+         WHERE run_id = $1 AND seq > 0 AND status = 'pending'`, [lease.runId])
+      await addEvent(c, lease.runId, 'run.cancelled', { owner: lease.owner, attempt: lease.attempt, spentCredits: r.rows[0]!.spent_credits, notStarted: skipped.rowCount ?? 0 })
+    }
+    await c.query('COMMIT')
+    return r.rowCount === 1
   } catch (e) {
     await c.query('ROLLBACK')
     throw e

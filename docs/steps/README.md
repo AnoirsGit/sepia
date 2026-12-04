@@ -16,4 +16,5 @@
 | 1д | [01e-folders.md](01e-folders.md) | ✅ 02.12.2026 |
 | 2 | [02-no-duplicates.md](02-no-duplicates.md) | ✅ 02.12.2026 |
 | 3 | [03-resume-after-crash.md](03-resume-after-crash.md) | ✅ 04.12.2026 |
+| 4 | [04-stop.md](04-stop.md) | ✅ 04.12.2026 |
 | 3 из дизайна 02.12 | [03-gate-and-comfy-lifecycle.md](03-gate-and-comfy-lifecycle.md) — запуск ComfyUI по требованию, «Играю до …», «Карта» | ✅ 02.12.2026 (живой запуск службы ждёт слова владельца) |

@@ -12,13 +12,20 @@ export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA
  * `restart()`, а очередь и история — нет. `dropResponse` — принять задачу и оборвать соединение (ответ потерян).
  * `needTicks` — задача готова не раньше, чем тест `needTicks` раз вызвал `tick()`: так тест с убийствами воркера сам
  * решает, сколько жизней воркера длится одна задача, и не зависит от скорости машины.
+ * Шаг 4: `POST /api/jobs/{id}/cancel` как у настоящего — ждущую задачу снимает из очереди (о ней больше никто не знает),
+ * идущую прерывает (в истории — `execution_interrupted` с отметкой времени), на законченную и незнакомую отвечает
+ * `{cancelled:false}`. `foreign(ms)` — чужая задача, которая занимает карту: наши встают за ней и ждут. `cancelMode`:
+ * `ignore` — принять «стоп» и не остановить, `drop` — оборвать соединение. В `forbidden` копится всё, что звать нельзя.
  */
 export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   const prompts: Array<{ id: string; prompt: any }> = []
-  const queued = new Map<string, { at: number; tick: number; prompt: any; fail: boolean }>() // в очереди или считается
+  const queued = new Map<string, { startAt: number; at: number; tick: number; prompt: any; fail: boolean }>() // в очереди (до startAt) или считается
   const history = new Map<string, any>() // закончено; стирается restart()
   const disk = new Set<string>() // «subfolder/filename» в output; перезапуск не стирает
-  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0 } // failNext — сколько следующих задач упадут с ошибкой исполнения
+  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop' } // failNext — сколько следующих задач упадут с ошибкой исполнения
+  const cancels: string[] = [] // номера задач, которые просили остановить
+  const forbidden: string[] = [] // вызовы, которые задевают чужое: /interrupt, /free, правка очереди
+  let busyUntil = 0 // до этого времени карту держит чужая задача
   let ticks = 0
   const bad = { on: false } // отдавать вместо PNG мусор: файл дописан не до конца
   let n = 0
@@ -26,7 +33,9 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
     for (const [id, q] of [...queued]) {
       if (Date.now() < q.at || ticks - q.tick < flags.needTicks) continue
       queued.delete(id)
-      const [saveId, save] = Object.entries<any>(q.prompt).find(([, x]) => x.class_type === 'SaveImage')! // у пайплайнов номер ноды «Save» разный
+      const found = Object.entries<any>(q.prompt).find(([, x]) => x.class_type === 'SaveImage') // у пайплайнов номер ноды «Save» разный
+      if (!found) { history.set(id, { status: { status_str: 'success', completed: true, messages: [] }, outputs: {} }); continue } // чужая задача: файлов sepia не даёт
+      const [saveId, save] = found
       const prefix: string = save.inputs.filename_prefix
       const subfolder = prefix.slice(0, prefix.lastIndexOf('/'))
       const filename = `${prefix.slice(prefix.lastIndexOf('/') + 1)}_00001_.png`
@@ -58,16 +67,30 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
       const parsed = JSON.parse(body.toString())
       const id: string = parsed.prompt_id ?? `p${++n}`
       prompts.push({ id, prompt: parsed.prompt }) // одинаковый id — вторая запись: ComfyUI дубль не отсекает
-      queued.set(id, { at: Date.now() + flags.ms, tick: ticks, prompt: parsed.prompt, fail: flags.failNext > 0 && flags.failNext-- > 0 })
+      const startAt = Math.max(Date.now(), busyUntil) // карта занята чужой задачей — наша ждёт в очереди
+      queued.set(id, { startAt, at: startAt + flags.ms, tick: ticks, prompt: parsed.prompt, fail: flags.failNext > 0 && flags.failNext-- > 0 })
       if (flags.dropResponse > 0) { flags.dropResponse--; return req.socket.destroy() } // принял, а ответ не дошёл
       return json(200, { prompt_id: id })
+    }
+    if (['/interrupt', '/free', '/queue', '/api/jobs/cancel'].includes(url.pathname) && req.method === 'POST') { forbidden.push(url.pathname); return json(200, {}) }
+    if (url.pathname.startsWith('/api/jobs/') && url.pathname.endsWith('/cancel') && req.method === 'POST') {
+      const id = decodeURIComponent(url.pathname.slice(10, -7))
+      cancels.push(id)
+      if (flags.cancelMode === 'drop') return req.socket.destroy()
+      const q = queued.get(id)
+      if (!q) return json(200, { cancelled: false }) // закончена или незнакома — не ошибка
+      if (flags.cancelMode === 'ignore') return json(200, { cancelled: true }) // «принял», а задача идёт дальше
+      queued.delete(id)
+      // Ждала в очереди — просто снята (в истории её нет); считалась — прервана, время работы видно по отметкам.
+      if (Date.now() >= q.startAt) history.set(id, { status: { status_str: 'error', completed: false, messages: [['execution_start', { timestamp: q.startAt }], ['execution_interrupted', { timestamp: Date.now() }]] }, outputs: {} })
+      return json(200, { cancelled: true })
     }
     if (url.pathname.startsWith('/api/jobs/')) {
       const id = url.pathname.slice(10)
       const h = history.get(id)
-      if (h) return json(200, { id, status: h.status.status_str === 'error' ? 'failed' : 'completed' })
+      if (h) return json(200, { id, status: h.status.status_str !== 'error' ? 'completed' : h.status.messages.some((m: [string]) => m[0] === 'execution_interrupted') ? 'cancelled' : 'failed' })
       const q = queued.get(id)
-      if (q) return json(200, { id, status: 'pending' })
+      if (q) return json(200, { id, status: Date.now() < q.startAt ? 'pending' : 'in_progress' })
       return json(404, { error: 'Job not found' })
     }
     if (url.pathname.startsWith('/history/')) {
@@ -85,7 +108,11 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   return {
-    url, prompts, disk, flags,
+    url, prompts, disk, flags, cancels, forbidden,
+    /** Чужая задача (владельца или другого агента) занимает карту на `ms`. Возвращает её номер. */
+    foreign: (ms: number) => { const id = `чужая-${++n}`; busyUntil = Date.now() + ms; queued.set(id, { startAt: Date.now(), at: busyUntil, tick: ticks, prompt: {}, fail: false }); return id },
+    /** Что с задачей: как ответил бы `/api/jobs/{id}`. */
+    state: (id: string) => { settle(); const h = history.get(id); return h ? (h.status.status_str !== 'error' ? 'completed' : 'stopped') : queued.has(id) ? (Date.now() < queued.get(id)!.startAt ? 'pending' : 'in_progress') : 'absent' },
     /** Ещё одна «жизнь воркера» прошла (см. needTicks). */
     tick: () => { ticks++ },
     set corrupt(v: boolean) { bad.on = v },

@@ -55,7 +55,7 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   createRun: { live: true, stage: 1 },
   listRuns: { live: true, stage: 1 },
   getRun: { live: true, stage: 1 },
-  cancelRun: { live: false, stage: 4 },
+  cancelRun: { live: true, stage: 4 },
   approveRun: { live: false, stage: 5 },
   subscribe: { live: false, stage: 4 },
 }

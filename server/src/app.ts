@@ -9,7 +9,7 @@ import { planZip, zipStream } from './zip.ts'
 import { expandFsItems, fsBase, FsItemError, isFsItem, parseFsItem, stampParams, type FsMeta } from './fsitems.ts'
 import { listDir, makeDir, thumbFor, THUMB_SIZES } from './browse.ts'
 import { addFavourite, deleteFavourite, listPlaces } from './places.ts'
-import { createRun, getRun, hideRun, listRuns, recentRuns, resultsFor, starStep } from './runs.ts'
+import { createRun, getRun, hideRun, listRuns, recentRuns, requestCancel, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { COMFY_ROOT, comfyMeta, comfyPage, parseCursor } from './comfyfeed.ts'
@@ -53,7 +53,6 @@ function fail(reply: FastifyReply, status: number, error: string, message: strin
 
 // Заглушки: адрес из контракта есть, настоящая работа — на этапе из таблицы контракта.
 const STUBS: Array<{ method: 'GET' | 'POST'; url: string; stage: number; note?: string }> = [
-  { method: 'POST', url: '/runs/:id/cancel', stage: 4 },
   { method: 'POST', url: '/runs/:id/approve', stage: 5 },
   { method: 'GET', url: '/runs/:id/events', stage: 4 },
 ]
@@ -500,6 +499,18 @@ export function buildApp(deps: Deps): FastifyInstance {
       if (!detail) return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
       await withNames([detail.run])
       return detail
+    })
+
+    // «Стоп» (шаг 4). Сервер только записывает просьбу; до карты её доводит воркер. 200 — остановлен сразу (карту не
+    // трогал), 202 — принято, воркер гасит задачу (повторное нажатие даёт тот же ответ), 409 — прогон уже закончен.
+    r.post<{ Params: { id: string } }>('/runs/:id/cancel', async (req, reply) => {
+      if (needDb(reply)) return reply
+      const out = await requestCancel(pool!, req.params.id)
+      if (out.kind === 'not_found') return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
+      if (out.kind === 'finished') return fail(reply, 409, 'already_finished', `Прогон уже закончен (${out.status}) — останавливать нечего.`)
+      const detail = (await getRun(pool!, req.params.id))!
+      await withNames([detail.run])
+      return reply.code(out.kind === 'cancelled' ? 200 : 202).send(detail.run)
     })
 
     r.post<{ Params: { id: string; seq: string }; Body: { starred?: unknown } }>('/runs/:id/steps/:seq/star', async (req, reply) => {

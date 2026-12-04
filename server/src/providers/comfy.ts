@@ -23,6 +23,18 @@ export class ComfyError extends Error {}
 /** Задача, которую мы ждали, пропала из очереди и истории ComfyUI (перезапуск, чистка истории). Это повод сверить, не повод ждать вечно. */
 export class ComfyJobLost extends ComfyError {}
 
+/** Задачу прервали (`execution_interrupted`): по нашему «Стоп» или руками в ComfyUI. Сколько карта успела поработать — в `gpuSeconds`. */
+export class ComfyInterrupted extends ComfyError {
+  gpuSeconds: number
+  constructor(gpuSeconds: number) { super('задачу прервали в ComfyUI до конца расчёта'); this.gpuSeconds = gpuSeconds }
+}
+
+/** Пока ждали задачу, человек нажал «Стоп» (шаг 4). Не ошибка ComfyUI: исполнитель дальше гасит задачу по её номеру. */
+export class StopRequested extends Error {
+  promptId: string | null // null — задача ещё не отправлена, гасить нечего
+  constructor(promptId: string | null) { super('нажат «Стоп»'); this.promptId = promptId }
+}
+
 /** Что ComfyUI знает о задаче: ждёт, считается, закончилась (успех/ошибка/отмена) или о ней нет ничего. */
 export type JobState = 'pending' | 'in_progress' | 'completed' | 'failed' | 'cancelled' | 'absent'
 
@@ -163,6 +175,19 @@ export class ComfyClient {
   }
 
   /**
+   * Остановить СВОЮ задачу по номеру (шаг 4, правило 8). ComfyUI сам решает как: ждущую снимает из очереди, идущую
+   * прерывает — и прерывает, только если она всё ещё та, что считается (проверка и прерывание под одним замком,
+   * `interrupt_if_running`), поэтому в чужую задачу попасть нельзя. `/interrupt` и `/free` не зовём никогда.
+   * true — остановка отправлена; false — задача уже закончилась или ComfyUI о ней не знает (не ошибка, вызов повторяем).
+   */
+  async cancel(promptId: string): Promise<boolean> {
+    const res = await call(`${this.base}/api/jobs/${promptId}/cancel`, { method: 'POST' })
+    const j = (await res.json().catch(() => ({}))) as { cancelled?: boolean }
+    if (!res.ok || typeof j.cancelled !== 'boolean') throw new ComfyError(`остановить задачу ${promptId}: ответ ${res.status}`)
+    return j.cancelled
+  }
+
+  /**
    * Лежит ли в output ComfyUI файл результата шага. ComfyUI не отдаёт список вложенных папок, а имя файла
    * предсказуемо: `<префикс>_<номер из пяти цифр>_.<расширение>`, номер растёт с каждым файлом префикса.
    * Спрашиваем HEAD по `/view` для первых `tries` номеров. Нашли — отдаём файл; нет — null.
@@ -185,8 +210,10 @@ export class ComfyClient {
   /**
    * Ждать, пока задача появится в истории ComfyUI. Задача там появляется, только когда закончилась.
    * `alive()` — не забрали ли у воркера аренду: тогда ждать нечего, выходим.
+   * `stop()` — нажат ли «Стоп»: проверяется ПОСЛЕ истории, чтобы задача, которая уже досчиталась, отдала результат,
+   * а не была «остановлена» впустую (гонка «стоп» и «готово», урок 04, п. 5).
    */
-  async wait(promptId: string, alive: () => boolean): Promise<ComfyOutcome> {
+  async wait(promptId: string, alive: () => boolean, stop?: () => boolean): Promise<ComfyOutcome> {
     for (let polls = 1; ; polls++) {
       if (!alive()) throw new ComfyError('аренду забрали, пока ждали ComfyUI')
       const res = await call(`${this.base}/history/${promptId}`)
@@ -195,6 +222,7 @@ export class ComfyClient {
         const entry = all[promptId]
         if (entry?.status?.completed || entry?.status?.status_str === 'error') return parse(entry)
       }
+      if (stop?.()) throw new StopRequested(promptId)
       // Раз в десять опросов проверяем, что задача вообще ещё есть: ComfyUI могли перезапустить, и ждать больше нечего.
       if (polls % 10 === 0 && (await this.job(promptId)) === 'absent') throw new ComfyJobLost(`задача ${promptId} пропала из очереди и истории ComfyUI`)
       await new Promise((r) => setTimeout(r, this.pollMs))
@@ -231,12 +259,17 @@ interface HistoryEntry {
 
 function parse(entry: HistoryEntry): ComfyOutcome {
   const msgs = entry.status?.messages ?? []
+  // Время карты — по отметкам ComfyUI, не по нашим часам: ожидание за чужой задачей — не работа карты.
+  const at = (t: string) => Number(msgs.find(([n]) => n === t)?.[1]?.timestamp ?? NaN)
   if (entry.status?.status_str === 'error') {
+    // Прервана — не «ошибка графа»: карта работала от начала до прерывания, и это время оплачено (урок 04, п. 1).
+    if (msgs.some(([t]) => t === 'execution_interrupted')) {
+      const worked = at('execution_interrupted') - at('execution_start')
+      throw new ComfyInterrupted(Number.isFinite(worked) ? Math.max(0, worked / 1000) : 0)
+    }
     const err = msgs.find(([t]) => t === 'execution_error')?.[1]
     throw new ComfyError(`ComfyUI: ${String(err?.exception_message ?? 'ошибка исполнения').trim().slice(0, 300)}`)
   }
-  // Время карты — по отметкам ComfyUI, не по нашим часам: ожидание за чужой задачей — не работа карты.
-  const at = (t: string) => Number(msgs.find(([n]) => n === t)?.[1]?.timestamp ?? NaN)
   const ms = at('execution_success') - at('execution_start')
   const files: ComfyFile[] = []
   for (const out of Object.values(entry.outputs ?? {})) {

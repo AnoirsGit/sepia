@@ -246,3 +246,58 @@ export async function markComfyBack(pool: pg.Pool): Promise<number> {
   )
   return r.rowCount ?? 0
 }
+
+export type CancelOutcome =
+  | { kind: 'not_found' }
+  | { kind: 'finished'; status: RunStatus } // «уже готово»: стоп опоздал
+  | { kind: 'cancelled' } // работы на карте не было — остановлен сразу
+  | { kind: 'cancelling' } // просьба записана, гасить задачу будет воркер
+
+/**
+ * «Стоп», слой 1 — база (урок 04). Только запись: флаг `cancel_requested`, статус и событие одной транзакцией.
+ * До карты отмену доводит воркер (он увидит флаг), сервер ComfyUI не зовёт.
+ *
+ * - Прогон ещё не трогал карту (`queued` без отправленных шагов, `waiting_approval`) — сразу `cancelled`, шаги тоже.
+ * - Идёт (`running`) или стоит в очереди, но его задача осталась на карте, — `cancelling`: это «просьба принята».
+ * - Уже `cancelling` — ничего не меняем и второго события не пишем: повторное нажатие безвредно.
+ * - Закончен — отказ: «готово» выиграло гонку.
+ *
+ * `FOR UPDATE` берёт замок строки: воркер, который в этот миг пишет «прогон готов», ждёт нашего коммита и
+ * перепроверяет своё условие `status = 'running'` уже на новой строке — и получает 0 строк. И наоборот. Поэтому
+ * исход гонки один, кто бы ни был первым; и событие пишется после обновления строки (порядок номеров = порядок коммитов).
+ */
+export async function requestCancel(pool: pg.Pool, id: string): Promise<CancelOutcome> {
+  if (!isUuid(id)) return { kind: 'not_found' }
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const { rows } = await c.query<{ status: RunStatus }>('SELECT status FROM runs WHERE id = $1 FOR UPDATE', [id])
+    const status = rows[0]?.status
+    let out: CancelOutcome
+    if (!status) out = { kind: 'not_found' }
+    else if (status === 'cancelling') out = { kind: 'cancelling' }
+    else if (status === 'succeeded' || status === 'failed' || status === 'cancelled') out = { kind: 'finished', status }
+    else {
+      const onCard = status === 'running'
+        || (await c.query("SELECT 1 FROM steps WHERE run_id = $1 AND status IN ('submitting', 'submitted') LIMIT 1", [id])).rowCount! > 0
+      if (onCard) {
+        // Аренду не трогаем: у идущего прогона её держит воркер, у отпущенного её нет — и claim такой возьмёт сразу.
+        await c.query("UPDATE runs SET status = 'cancelling', cancel_requested = true, updated_at = now() WHERE id = $1 AND status = $2", [id, status])
+        await addEvent(c, id, 'run.cancel_requested', { before: status })
+        out = { kind: 'cancelling' }
+      } else {
+        await c.query("UPDATE runs SET status = 'cancelled', cancel_requested = true, lease_owner = NULL, lease_until = NULL, updated_at = now() WHERE id = $1 AND status = $2", [id, status])
+        const skipped = await c.query("UPDATE steps SET status = 'cancelled', error = 'прогон остановлен до этого шага', updated_at = now() WHERE run_id = $1 AND seq > 0 AND status = 'pending'", [id])
+        await addEvent(c, id, 'run.cancelled', { before: status, spentCredits: 0, notStarted: skipped.rowCount ?? 0 })
+        out = { kind: 'cancelled' }
+      }
+    }
+    await c.query('COMMIT')
+    return out
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
