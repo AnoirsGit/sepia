@@ -57,7 +57,8 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   getRun: { live: true, stage: 1 },
   cancelRun: { live: true, stage: 4 },
   approveRun: { live: false, stage: 5 },
-  subscribe: { live: false, stage: 4 },
+  // Шаг 4б: поток событий с сервера — после обрыва продолжает с номера последнего полученного события.
+  subscribe: { live: true, stage: 4 },
 }
 
 /** Экраны без своего метода в `Api`. Сравнение двух файлов с диска работает сразу (шаг 0), сравнение по прогону — с картинками карты (1б). */

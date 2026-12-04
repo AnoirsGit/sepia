@@ -1,6 +1,7 @@
 // Прогоны в базе: создать (вместе со всеми шагами), прочитать список и один прогон.
 // Здесь нет ничего про аренду — это lease.ts. Здесь только «что лежит в таблицах и как это показать».
 import type pg from 'pg'
+import { EVENTS_CHANNEL } from './eventstream.ts'
 import type { FsMeta } from './fsitems.ts'
 import type { NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
 
@@ -34,9 +35,29 @@ export function itemOf(input: RunInput, seq: number): { item: string | number | 
   return { item: input.items[i] ?? null, variant: input.vary ? input.vary.values[v]! : null }
 }
 
-/** Пишет событие. Вызывать только внутри транзакции, где перед этим обновлена строка прогона (урок 04). */
+/**
+ * Пишет событие прогона. Одна команда делает две вещи по порядку: берёт замок строки прогона и только потом
+ * вставляет событие — номер (`id`) выдаётся при вставке, то есть уже под замком.
+ *
+ * Зачем замок (урок 04, п. 8). Номер выдаётся при вставке, а видно событие после коммита. Без замка два писателя
+ * могут закоммититься в обратном порядке: читатель увидит № 268, уйдёт курсором дальше, а № 267 появится позже —
+ * и пропадёт для него навсегда. С замком второй писатель ждёт коммита первого и получает номер больше: у одного
+ * прогона номера идут в порядке коммитов. Между разными прогонами порядок не нужен — поток читает один прогон.
+ *
+ * `pg_notify` — звонок потокам (`eventstream.ts`): внутри транзакции он уходит при коммите, не раньше.
+ */
 export async function addEvent(c: pg.PoolClient | pg.Pool, runId: string, type: RunEvent['type'], payload: Record<string, unknown> = {}) {
-  await c.query('INSERT INTO events (run_id, type, payload) VALUES ($1, $2, $3)', [runId, type, payload])
+  await c.query(
+    `WITH run AS (SELECT id FROM runs WHERE id = $1 FOR UPDATE)
+     INSERT INTO events (run_id, type, payload) SELECT id, $2::text, $3::jsonb FROM run`,
+    [runId, type, JSON.stringify(payload)],
+  )
+  await c.query('SELECT pg_notify($1, $2)', [EVENTS_CHANNEL, runId])
+}
+
+/** Позвонить потокам сразу нескольких прогонов (после массовой записи событий). */
+async function ring(pool: pg.Pool, runIds: string[]) {
+  if (runIds.length) await pool.query('SELECT pg_notify($1, x) FROM unnest($2::text[]) AS x', [EVENTS_CHANNEL, runIds])
 }
 
 /**
@@ -224,26 +245,35 @@ export async function hideRun(pool: pg.Pool, runId: string): Promise<boolean> {
  * уже последняя, — не повторяется. Одна запись на прогон за простой, не одна на каждый тик.
  */
 export async function markWaitingComfy(pool: pg.Pool, since: Date, reason = 'не отвечает'): Promise<number> {
-  const r = await pool.query(
-    `INSERT INTO events (run_id, type, payload)
-     SELECT q.id, 'run.waiting_comfy', jsonb_build_object('since', $1::text, 'reason', $2::text)
-     FROM runs q WHERE q.status = 'queued'
-       AND (COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> 'run.waiting_comfy'
-         -- причина сменилась (пауза → запуск): новая строка. Прежнее «не отвечает» не повторяется — одна запись на простой.
-         OR ($2::text <> 'не отвечает' AND COALESCE((SELECT e.payload->>'reason' FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> $2::text))`,
+  // Строки прогонов берутся под замок, как в addEvent: эти события пишет воркер или gate, а сервер в тот же миг может
+  // писать «Стоп» тому же прогону. ORDER BY — чтобы два таких запроса брали замки в одном порядке и не зашли в тупик.
+  const r = await pool.query<{ run_id: string }>(
+    `WITH q AS (
+       SELECT q.id FROM runs q WHERE q.status = 'queued'
+         AND (COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> 'run.waiting_comfy'
+           -- причина сменилась (пауза → запуск): новая строка. Прежнее «не отвечает» не повторяется — одна запись на простой.
+           OR ($2::text <> 'не отвечает' AND COALESCE((SELECT e.payload->>'reason' FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> $2::text))
+       ORDER BY q.id FOR UPDATE)
+     INSERT INTO events (run_id, type, payload)
+     SELECT q.id, 'run.waiting_comfy', jsonb_build_object('since', $1::text, 'reason', $2::text) FROM q
+     RETURNING run_id`,
     [since.toISOString(), reason],
   )
+  await ring(pool, r.rows.map((x) => x.run_id))
   return r.rowCount ?? 0
 }
 
 /** ComfyUI вернулся: у тех, кто ждал «из-за него», причина снимается (последнее событие перестаёт быть waiting_comfy). */
 export async function markComfyBack(pool: pg.Pool): Promise<number> {
-  const r = await pool.query(
-    `INSERT INTO events (run_id, type, payload)
-     SELECT q.id, 'run.comfy_back', '{}'::jsonb
-     FROM runs q WHERE q.status = 'queued'
-       AND (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) = 'run.waiting_comfy'`,
+  const r = await pool.query<{ run_id: string }>(
+    `WITH q AS (
+       SELECT q.id FROM runs q WHERE q.status = 'queued'
+         AND (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) = 'run.waiting_comfy'
+       ORDER BY q.id FOR UPDATE)
+     INSERT INTO events (run_id, type, payload) SELECT q.id, 'run.comfy_back', '{}'::jsonb FROM q
+     RETURNING run_id`,
   )
+  await ring(pool, r.rows.map((x) => x.run_id))
   return r.rowCount ?? 0
 }
 

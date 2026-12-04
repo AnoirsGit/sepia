@@ -22,32 +22,46 @@ export class LiveHub extends EventEmitter {
   }
 }
 
-/** Слушает канал в отдельном соединении; оборвалось — переподключается с нарастающей паузой. */
-export function listenProgress(url: string, hub: LiveHub, log: (m: string) => void = console.warn): { close: () => Promise<void> } {
+/**
+ * Слушает канал NOTIFY в отдельном соединении; оборвалось — переподключается с нарастающей паузой.
+ * `ready` — когда LISTEN встал в первый раз. Уведомления, пришедшие, пока соединения не было, теряются:
+ * кто на них полагается, обязан иметь запасной путь (опрос).
+ */
+export function listenChannel(url: string, channel: string, onPayload: (payload: string) => void, log: (m: string) => void = console.warn): { close: () => Promise<void>; ready: Promise<void> } {
   let closed = false
   let client: pg.Client | null = null
   let pause = 1000
+  let up: () => void = () => {}
+  const ready = new Promise<void>((r) => { up = r })
   const connect = async () => {
     if (closed) return
     const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: 2000 })
     c.on('notification', (n) => {
-      try { hub.push(JSON.parse(n.payload ?? '')) } catch { /* чужой или битый payload — пропускаем */ }
+      if (n.channel === channel) onPayload(n.payload ?? '')
     })
     const retry = () => { if (!closed) { client = null; setTimeout(connect, pause); pause = Math.min(pause * 2, 30_000) } }
     c.on('error', retry)
     c.on('end', retry)
     try {
       await c.connect()
-      await c.query('LISTEN sepia_progress')
+      await c.query(`LISTEN ${channel}`)
       client = c
       pause = 1000
+      up()
     } catch (e) {
-      log(`LISTEN не поднялся: ${e instanceof Error ? e.message : e}`)
+      log(`LISTEN ${channel} не поднялся: ${e instanceof Error ? e.message : e}`)
       c.removeAllListeners('end'); c.removeAllListeners('error'); c.on('error', () => {})
       c.end().catch(() => {})
       retry()
     }
   }
   void connect()
-  return { close: async () => { closed = true; await client?.end().catch(() => {}) } }
+  return { ready, close: async () => { closed = true; await client?.end().catch(() => {}) } }
+}
+
+/** Проценты задач ComfyUI от gate. */
+export function listenProgress(url: string, hub: LiveHub, log: (m: string) => void = console.warn): { close: () => Promise<void> } {
+  return listenChannel(url, 'sepia_progress', (payload) => {
+    try { hub.push(JSON.parse(payload)) } catch { /* чужой или битый payload — пропускаем */ }
+  }, log)
 }

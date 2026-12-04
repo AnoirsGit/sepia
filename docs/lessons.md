@@ -17,7 +17,7 @@
 | то же | `docs/notes.md` | живые цифры: 21 отправка на 20 картинок, дубль не виден по файлам | готово |
 | `agent-execution/03-checkpoints-resume` | `server/src/execute.ts` → `planOnce`, `executeSteps`; `guard.ts` → `placeOnce` | план имён — шаг журнала (`seq 0`): недетерминированное считается один раз; щель между «файл лёг» и «шаг записан»; сверка вида шага; тест с сорока `kill -9` | готово, [разбор](steps/03-resume-after-crash.md) |
 | `agent-execution/04-cancel-progress`, первая половина | `server/src/runs.ts` → `requestCancel`; `worker.ts` → `runOne`; `execute.ts` → `stopAtProvider`; `lease.ts` → `finishCancelled` | три слоя «Стоп»: флаг и статус в базе, воркер сам читает флаг, задача гасится по номеру; итог шага — из ответа ComfyUI; гонку «стоп» и «готово» решает условное обновление | готово, [разбор](steps/04-stop.md) |
-| то же, вторая половина | `events` в `db/schema.sql`, `server/src/live.ts` | события пишутся в той же транзакции после строки прогона; потока ещё нет | впереди, шаг 4б |
+| то же, вторая половина | `server/src/runs.ts` → `addEvent`; `server/src/eventstream.ts` → `streamRunEvents` | замок строки прогона перед вставкой события: номера идут в порядке коммитов; поток отдаёт `id > N`, продолжение по `Last-Event-ID`; процент — в поток без номера, мимо таблиц | готово, [разбор](steps/04b-event-stream.md) |
 | `agent-execution/05-execution-boundaries` | `lease.ts` → `writeStep` | `spent_credits` растёт по времени карты; бюджета и согласия ещё нет | впереди, шаг 5 |
 | `agent-execution/06-failed-runs` | `execute.ts` | шаг `failed` с причиной из ошибки ComfyUI; закрытого списка причин нет | впереди, шаг 6 |
 

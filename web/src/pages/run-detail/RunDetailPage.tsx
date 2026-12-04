@@ -59,8 +59,8 @@ export function RunDetailPage() {
     return () => { dead = true; off?.(); clearTimeout(timer.current) }
   }, [id, refetch])
 
-  // Поток событий (шаг 4) на сервере ещё не живой: пока он на подделке, прогон обновляется опросом раз в 2 секунды,
-  // иначе страница так и висела бы на «в очереди», пока сервер уже всё посчитал.
+  // Запасной путь на случай, если поток выключен в stages.ts: прогон обновляется опросом раз в 2 секунды.
+  // С шага 4б поток живой, и этот опрос не работает.
   const status = detail?.run.status
   useEffect(() => {
     if (stages.subscribe.live || !status || isFinished(status)) return

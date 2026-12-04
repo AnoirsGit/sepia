@@ -62,7 +62,6 @@ test('заглушки отвечают 501 с номером этапа из к
   const { app } = await testApp()
   const stubs: Array<[string, string, number]> = [
     ['POST', '/runs/abc/approve', 5],
-    ['GET', '/runs/abc/events', 4],
   ]
   for (const [method, url, stage] of stubs) {
     const res = await app.inject({ method: method as 'GET' | 'POST', url })

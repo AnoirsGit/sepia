@@ -28,6 +28,7 @@ import { hostAllowed } from './hosts.ts'
 import { gpuStatus } from './comfy.ts'
 import { clockOf, executorView, readRow, setDesired, setHold, viewOf } from './executor.ts'
 import type { LiveHub } from './live.ts'
+import { eventCursor, runExists, streamRunEvents, type EventBell } from './eventstream.ts'
 import { ping, schemaReady } from './db.ts'
 import { planOutputs } from './naming.ts'
 import { makeQuote, validateParams } from './quote.ts'
@@ -44,6 +45,8 @@ export interface Deps {
   info?: ObjectInfo // типы входов нод от ComfyUI с кэшем в data/; тесты подставляют свой
   families?: FamilyStore // ручной выбор семейства; без него — файл из config.familiesFile
   live?: LiveHub // проценты задач ComfyUI из NOTIFY gate; без него /comfy/live молчит, а в очереди нет процентов
+  bell?: EventBell // звонок «у прогона новое событие» (NOTIFY); без него поток событий живёт на одном опросе
+  eventsPollMs?: number // как часто поток событий заглядывает в базу сам, по умолчанию раз в 2 секунды
 }
 
 function fail(reply: FastifyReply, status: number, error: string, message: string, stage?: number) {
@@ -54,7 +57,6 @@ function fail(reply: FastifyReply, status: number, error: string, message: strin
 // Заглушки: адрес из контракта есть, настоящая работа — на этапе из таблицы контракта.
 const STUBS: Array<{ method: 'GET' | 'POST'; url: string; stage: number; note?: string }> = [
   { method: 'POST', url: '/runs/:id/approve', stage: 5 },
-  { method: 'GET', url: '/runs/:id/events', stage: 4 },
 ]
 
 /** Подпапки корня результатов до заданной глубины: `клиент`, `клиент/баннеры`. Скрытые пропускаем. */
@@ -602,6 +604,19 @@ export function buildApp(deps: Deps): FastifyInstance {
       const p = await prep(req.body, reply)
       if (!p) return reply
       return makeQuote(p.found.pipeline, p.req, p.meta)
+    })
+
+    // Поток событий прогона (шаг 4б). Первое подключение называет номер в адресе (`afterId`), при обрыве браузер сам
+    // присылает `Last-Event-ID`. Отдаём всё после номера и держим соединение: новые события идут по мере записи.
+    r.get<{ Params: { id: string }; Querystring: { afterId?: string } }>('/runs/:id/events', async (req, reply) => {
+      if (needDb(reply)) return reply
+      const header = req.headers['last-event-id']
+      const cursor = eventCursor(typeof header === 'string' ? header : undefined, req.query.afterId)
+      if (cursor === null) return fail(reply, 400, 'bad_cursor', 'Номер события (afterId или Last-Event-ID) должен быть целым числом от нуля.')
+      if (!(await runExists(pool!, req.params.id))) return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
+      reply.hijack()
+      streamRunEvents({ pool: pool!, runId: req.params.id, cursor, req: req.raw, res: reply.raw, bell: deps.bell, live: deps.live, pollMs: deps.eventsPollMs ?? 2000 })
+      return reply
     })
 
     for (const stub of STUBS) {

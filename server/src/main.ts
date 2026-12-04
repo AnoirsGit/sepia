@@ -5,6 +5,7 @@ import { loadConfig } from './config.ts'
 import { createPool, migrateUntilReady } from './db.ts'
 import { loadPipelines } from './pipelines.ts'
 import { LiveHub, listenProgress } from './live.ts'
+import { EventBell, listenEvents } from './eventstream.ts'
 
 const config = loadConfig()
 const catalog = await loadPipelines(config.pipelinesDir, config.minePipelinesDir)
@@ -20,7 +21,11 @@ void migrateUntilReady(pool)
 const live = new LiveHub()
 listenProgress(config.databaseUrl, live)
 
-const app = buildApp({ config, catalog, pool, live, civitaiToken: process.env.CIVITAI_TOKEN })
+// Звонок «у прогона новое событие»: одно соединение LISTEN на все открытые потоки (шаг 4б).
+const bell = new EventBell()
+listenEvents(config.databaseUrl, bell)
+
+const app = buildApp({ config, catalog, pool, live, bell, civitaiToken: process.env.CIVITAI_TOKEN })
 const servers = await listenAll(app, config.hosts, config.port)
 if (servers.length === 0) {
   console.error('ни один адрес не поднялся, выхожу')
