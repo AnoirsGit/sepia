@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { GuardError, mkdirIn, openNew, openUnique, readablePath, resolveIn, takenIn } from '../src/guard.ts'
+import { GuardError, mkdirIn, openNew, openUnique, placeOnce, readablePath, resolveIn, takenIn } from '../src/guard.ts'
 import { loadRoots, RootsError, validateRoots } from '../src/roots.ts'
 import { planZip } from '../src/zip.ts'
 import { testApp } from './helpers.ts'
@@ -77,6 +77,34 @@ test('существующий файл не перезаписывается; o
   assert.equal(await readFile(join(root, 'сюда', 'cat.png'), 'utf8'), '1')
   assert.equal(takenIn(root, 'сюда/cat.png'), true)
   assert.equal(takenIn(root, 'сюда/cat-9.png'), false)
+})
+
+test('placeOnce (шаг 3): повтор той же записи — тот же файл; чужое под этим именем — -2; половины файла под именем не бывает', async () => {
+  const { base, root } = await sandbox()
+  const bytes = Buffer.from('готовая картинка')
+  const first = await placeOnce(root, 'итог/cat.png', bytes)
+  assert.deepEqual([first.rel, first.reused], ['итог/cat.png', false])
+  // Воркер умер после записи файла, следующий пришёл с теми же байтами: второго файла нет.
+  const again = await placeOnce(root, 'итог/cat.png', bytes)
+  assert.deepEqual([again.rel, again.reused], ['итог/cat.png', true])
+  // Под этим именем лежит другое содержимое — это не наш файл: его не трогаем, свой кладём рядом.
+  const other = await placeOnce(root, 'итог/cat.png', Buffer.from('другая картинка'))
+  assert.deepEqual([other.rel, other.reused], ['итог/cat-2.png', false])
+  // …и повтор ЭТОЙ записи находит свой -2, а не плодит -3.
+  const otherAgain = await placeOnce(root, 'итог/cat.png', Buffer.from('другая картинка'))
+  assert.deepEqual([otherAgain.rel, otherAgain.reused], ['итог/cat-2.png', true])
+  assert.equal(await readFile(join(root, 'итог', 'cat.png'), 'utf8'), 'готовая картинка')
+  // Воркера убили посреди записи: остался временный файл с половиной. Под настоящим именем его нет, повтор его перезаписывает и убирает.
+  await writeFile(join(root, 'итог', '.dog.png.part'), 'полови')
+  assert.equal(takenIn(root, 'итог/dog.png'), false, 'половина не занимает имя')
+  const dog = await placeOnce(root, 'итог/dog.png', Buffer.from('целая собака'))
+  assert.deepEqual([dog.rel, dog.reused], ['итог/dog.png', false])
+  assert.equal(await readFile(join(root, 'итог', 'dog.png'), 'utf8'), 'целая собака')
+  assert.deepEqual((await readdir(join(root, 'итог'))).sort(), ['cat-2.png', 'cat.png', 'dog.png'], 'временных файлов не осталось')
+  // Те же запреты, что у остальной записи: наружу по ссылке нельзя.
+  assert.equal(await code(placeOnce(root, 'evil/new.png', bytes)), 'escape')
+  assert.equal(await code(placeOnce(root, '../x.png', bytes)), 'bad_path')
+  assert.deepEqual(await readdir(join(base, 'secret')), ['key.txt'])
 })
 
 test('нет корня — запись создаёт его, чтение даёт not_found', async () => {

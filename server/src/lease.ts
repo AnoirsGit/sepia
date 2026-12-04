@@ -171,3 +171,31 @@ export async function writeStep(
     c.release()
   }
 }
+
+/**
+ * Записать в журнал шаг плана (seq 0, вид `plan`) — один раз на прогон, под тем же ограждающим номером, что и writeStep.
+ * Возвращает то, что лежит в журнале ПОСЛЕ записи: если план уже записал прежний воркер, вернётся его план, а не наш
+ * (ON CONFLICT DO NOTHING). null — аренды больше нет.
+ */
+export async function journalPlan(pool: pg.Pool, lease: Lease, result: { files: unknown[] }): Promise<{ kind: string; result: unknown } | null> {
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const r = await c.query('UPDATE runs SET updated_at = now() WHERE id = $1 AND lease_owner = $2 AND attempt = $3', [lease.runId, lease.owner, lease.attempt])
+    if (r.rowCount !== 1) { await c.query('COMMIT'); return null }
+    const ins = await c.query(
+      `INSERT INTO steps (run_id, seq, kind, status, idempotency_key, result) VALUES ($1, 0, 'plan', 'succeeded', $2, $3)
+       ON CONFLICT (run_id, seq) DO NOTHING`,
+      [lease.runId, `${lease.runId}:0`, JSON.stringify(result)],
+    )
+    if (ins.rowCount === 1) await addEvent(c, lease.runId, 'run.planned', { files: result.files.length })
+    const { rows } = await c.query<{ kind: string; result: unknown }>('SELECT kind, result FROM steps WHERE run_id = $1 AND seq = 0', [lease.runId])
+    await c.query('COMMIT')
+    return rows[0]!
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}

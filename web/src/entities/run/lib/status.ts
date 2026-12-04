@@ -57,6 +57,7 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
     }
     case 'run.comfy_back': return 'ComfyUI снова отвечает'
     case 'run.reclaimed': return 'воркер упал, прогон подобрал другой'
+    case 'run.planned': return `имена файлов записаны в журнал${typeof payload.files === 'number' ? `: ${payload.files}` : ''}`
     case 'step.submitted': return `шаг ${seq} отправлен`
     case 'step.progress': return `шаг ${seq}: ${payload.progress}%`
     case 'step.succeeded': return `шаг ${seq} готов${payload.seconds ? ` за ${payload.seconds} с` : ''}`

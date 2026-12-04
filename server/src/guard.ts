@@ -19,9 +19,9 @@
 //  openat2(RESOLVE_BENEATH) или chroot, Node их не даёт.
 //  - Хардлинки на файлы вне корня guard не видит (создать их может только тот, у кого есть доступ и к цели).
 import { constants, existsSync, lstatSync, realpathSync } from 'node:fs'
-import { lstat, mkdir, open, realpath, stat } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readFile, realpath, stat, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 
 export type GuardCode = 'bad_path' | 'escape' | 'excluded' | 'not_found' | 'exists' | 'readonly'
 
@@ -222,6 +222,80 @@ export async function openUnique(root: string, rel: string, opts: GuardOptions =
       return { ...(await openNew(root, candidate, opts)), rel: candidate }
     } catch (e) {
       if (!(e instanceof GuardError && e.code === 'exists')) throw e
+    }
+  }
+  throw new GuardError('exists', 'Не нашлось свободного имени.')
+}
+
+export interface Placed {
+  real: string
+  /** Итоговый путь от корня: тот, что просили, или с -2, -3, … */
+  rel: string
+  /** Файл с таким содержимым под этим именем уже лежал — ничего не писали. */
+  reused: boolean
+}
+
+/**
+ * Положить готовый файл так, чтобы повтор той же записи не плодил копий (шаг 3, «щель» между «сделал» и «записал»).
+ *
+ * Воркер мог умереть в трёх местах: до записи файла, посреди неё и после — но до записи «шаг готов» в базу. Следующий
+ * воркер придёт сюда с теми же байтами и тем же именем. Поэтому:
+ *  - имя занято файлом с ТЕМ ЖЕ содержимым → это он и есть (наш же с прошлой попытки): берём его, `reused`;
+ *  - имя занято другим файлом → чужое не затираем, пробуем -2, -3, … (как openUnique);
+ *  - имя свободно → пишем во временный файл рядом (с точки: guard такие не показывает и не отдаёт) и ставим под
+ *    настоящее имя жёсткой ссылкой. `link` не затирает занятое имя и происходит целиком или никак: под настоящим
+ *    именем не бывает половины файла, даже если процесс убили посреди записи.
+ * Временный файл называется по имени результата, поэтому повтор перезаписывает его же, а не копит мусор.
+ * Диск без жёстких ссылок (exFAT, часть сетевых) — запись напрямую с O_EXCL, как раньше.
+ */
+export async function placeOnce(root: string, rel: string, bytes: Uint8Array, opts: GuardOptions = {}, maxTries = 100): Promise<Placed> {
+  const m = /^(.*?)(\.[A-Za-z0-9]{1,5})?$/.exec(rel.split('/').pop() ?? '')
+  const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : ''
+  const base = m?.[1] ?? rel
+  const ext = m?.[2] ?? ''
+  for (let n = 1; n <= maxTries; n++) {
+    const candidate = n === 1 ? rel : `${dir}${base}-${n}${ext}`
+    const parts = splitRel(candidate, opts)
+    if (parts.length === 0) throw new GuardError('bad_path', 'Нужно имя файла.')
+    const parent = await resolveIn(root, parts.slice(0, -1).join('/'), 'mkdir', opts)
+    await mkdir(parent.real, { recursive: true })
+    const { real, root: realRoot } = await resolveIn(root, candidate, 'write', opts)
+    for (;;) {
+      let there
+      try { there = await lstat(real) } catch (e) { if (!enoent(e)) throw e }
+      if (there) {
+        if (there.isFile() && there.size === bytes.length && Buffer.compare(await readFile(real), bytes) === 0) return { real, rel: candidate, reused: true }
+        break // занято другим — следующее имя
+      }
+      const part = join(dirname(real), `.${basename(real)}.part`)
+      const h = await open(part, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o644)
+      try {
+        await h.writeFile(bytes)
+        await h.sync() // сначала байты на диске, потом имя: иначе после сбоя питания под именем мог бы оказаться пустой файл
+      } finally {
+        await h.close()
+      }
+      try {
+        await link(part, real)
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code
+        await unlink(part).catch(() => {})
+        if (code === 'EEXIST') continue // имя заняли, пока писали: смотрим, чем
+        if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS' || code === 'EXDEV') {
+          const created = await openUnique(root, candidate, opts, maxTries)
+          try { await created.handle.writeFile(bytes) } finally { await created.handle.close() }
+          return { real: created.real, rel: created.rel, reused: false }
+        }
+        throw e
+      }
+      await unlink(part).catch(() => {})
+      try {
+        checkReal(realRoot, await realpath(real), opts) // папку над файлом могли подменить после проверки
+      } catch (e) {
+        if (e instanceof GuardError) throw new GuardError('escape', `Файл создан вне папки (${real}): путь подменили во время записи. guard ничего не удаляет, уберите вручную.`)
+        throw e
+      }
+      return { real, rel: candidate, reused: false }
     }
   }
   throw new GuardError('exists', 'Не нашлось свободного имени.')

@@ -2,8 +2,12 @@
 //
 // Шаг 2 («Дубля не будет»): граф уходит в ComfyUI под номером, посчитанным из ключа шага, а перед отправкой, если
 // шаг уже отправляли, мы СНАЧАЛА спрашиваем ComfyUI (сверка) и шлём заново, только когда доказано, что результата
-// нет и не будет. Не доказали — шаг `unknown`, решает человек (контракт, правила 1 и 2). Продолжение прогона с
-// правильного места (не пересчитывать готовое, не терять частичное) — шаг 3.
+// нет и не будет. Не доказали — шаг `unknown`, решает человек (контракт, правила 1 и 2).
+//
+// Шаг 3 («Продолжение после падения»): воркер могут убить в любой момент, следующий начинает этот же код с первой
+// строки. Всё, что при повторе дало бы другое, лежит в журнале шагов и берётся оттуда: готовые шаги (`succeeded` —
+// не трогаем), номер задачи у ComfyUI (шаг 2) и план имён файлов (шаг 0, `planOnce`): он читает часы и диск.
+// Файл результата кладётся так, что повтор той же записи не даёт второго файла (`placeOnce`).
 import { openAsBlob } from 'node:fs'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
@@ -11,12 +15,12 @@ import type pg from 'pg'
 import type { Media, NewRun } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
-import { writeStep, type Lease } from './lease.ts'
+import { journalPlan, writeStep, type Lease } from './lease.ts'
 import { itemOf, type RunInput } from './runs.ts'
 import { insertLoras } from './loras.ts'
 import { applyNodes } from './nodes.ts'
 import { mergeValues } from './effective.ts'
-import { openUnique, readablePath, takenIn } from './guard.ts'
+import { placeOnce, readablePath, takenIn } from './guard.ts'
 import { fsBase, isFsItem, openFsInput } from './fsitems.ts'
 import { placeLocal } from './localinput.ts'
 import type { Root } from './roots.ts'
@@ -36,6 +40,42 @@ export interface ExecDeps {
   log?: (m: string) => void
   /** Проверка на границе шагов: фраза — владелец играет, прогон надо отпустить; null — работаем дальше. */
   pause?: () => Promise<string | null>
+  /** Который час (для {date} и {time} в именах). Свои часы нужны только тестам. */
+  now?: () => Date
+}
+
+/** Что лежит в журнале шагом 0: имя файла для каждого шага, по порядку. `skip` — имя было занято при планировании. */
+interface PlannedFile { path: string; skip?: boolean }
+
+/**
+ * План имён файлов — один раз на прогон. Он недетерминирован: в шаблоне бывают {date} и {time}, а «занято ли имя»
+ * зависит от того, что лежит на диске прямо сейчас. Посчитай его заново после падения — и файл, который успел
+ * положить прежний воркер, станет «занятым»: повтор шага получит имя -2, а при save.onTaken = skip шаг вовсе
+ * «пропустится». Поэтому (урок 03, п. 4) результат пишется в журнал отдельным шагом (seq 0, вид `plan`), и при
+ * продолжении берётся оттуда. Запись — под ограждающим номером; если план успел записать другой воркер, берём его.
+ */
+async function planOnce(d: ExecDeps, lease: Lease, lp: LoadedPipeline, input: RunInput, root: Root, stepsTotal: number): Promise<PlannedFile[]> {
+  const seen = await d.pool.query<{ kind: string; result: { files?: PlannedFile[] } | null }>('SELECT kind, result FROM steps WHERE run_id = $1 AND seq = 0', [lease.runId])
+  let row: { kind: string; result: unknown } | undefined = seen.rows[0]
+  if (!row) {
+    const originals = new Map<string, string>()
+    for (const it of input.items) if (typeof it === 'string') originals.set(it, isFsItem(it) ? fsBase(it) : (await readOriginal(d.config.dataDir, it)) ?? it)
+    const req: NewRun = { pipelineId: input.pipeline, params: input.params, items: input.items, ...(input.vary ? { vary: input.vary } : {}), ...(input.save ? { save: input.save } : {}) }
+    const plan = planOutputs({
+      pipeline: lp.pipeline, req, runId: lease.runId, now: d.now?.() ?? new Date(), root: '',
+      originalOf: (n) => originals.get(n),
+      taken: (p) => takenIn(root.path, p),
+    })
+    const files: PlannedFile[] = plan.files.map((f) => ({ path: f.path, ...(f.skip ? { skip: true } : {}) }))
+    const written = await journalPlan(d.pool, lease, { files })
+    if (!written) throw new LeaseLost()
+    row = written
+  }
+  // Журнал писал другой код (шаг 0 оказался не планом) — не гадаем, что это, и не подставляем чужое (урок 03, п. 7).
+  if (row.kind !== 'plan') throw new Error(`шаг 0: в журнале ${row.kind}, в коде plan`)
+  const files = (row.result as { files?: PlannedFile[] } | null)?.files
+  if (!Array.isArray(files) || files.length !== stepsTotal) throw new Error(`план в журнале на ${Array.isArray(files) ? files.length : 0} файлов, а шагов в прогоне ${stepsTotal}: журнал и код разошлись`)
+  return files
 }
 
 /**
@@ -80,24 +120,19 @@ async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Pr
   const lp = d.catalog.items.get(input.pipeline)
   if (!lp) throw new Error(`нет пайплайна «${input.pipeline}»`)
 
-  // Куда класть результаты. План считается заново при каждом взятии прогона: файлы, которые положил прошлый
-  // воркер, теперь «заняты» — и повтор получит имя с -2. Это уберёт шаг 3 (продолжение с правильного места).
   // Корень записи: из save.root, по умолчанию outputs. Писать можно только в rw (запрос это уже проверил; здесь — на случай,
   // что roots.json поменяли между постановкой и шагом).
   const rootId = input.save?.root ?? 'outputs'
   const root = d.config.roots.find((r) => r.id === rootId)
   if (!root) throw new Error(`корня «${rootId}» больше нет в roots.json`)
   if (root.mode !== 'rw') throw new Error(`корень «${rootId}» только для чтения: туда не пишем`)
-  const originals = new Map<string, string>()
-  for (const it of input.items) if (typeof it === 'string') originals.set(it, isFsItem(it) ? fsBase(it) : (await readOriginal(d.config.dataDir, it)) ?? it)
-  const req: NewRun = { pipelineId: input.pipeline, params: input.params, items: input.items, ...(input.vary ? { vary: input.vary } : {}), ...(input.save ? { save: input.save } : {}) }
-  const plan = planOutputs({
-    pipeline: lp.pipeline, req, runId: lease.runId, now: new Date(), root: '',
-    originalOf: (n) => originals.get(n),
-    taken: (p) => takenIn(root.path, p),
-  })
 
-  const steps = await d.pool.query<{ seq: number; status: string }>('SELECT seq, status FROM steps WHERE run_id = $1 ORDER BY seq', [lease.runId])
+  // Журнал шагов: шаг 0 — план имён, дальше по шагу на файл и вариант. Вид шага сверяем до любой работы: если журнал
+  // писал другой код (вставили шаг, номера сдвинулись), останавливаемся, а не подставляем чужой результат.
+  const steps = await d.pool.query<{ seq: number; status: string; kind: string }>('SELECT seq, status, kind FROM steps WHERE run_id = $1 AND seq > 0 ORDER BY seq', [lease.runId])
+  const wrong = steps.rows.find((s) => s.kind !== 'generate')
+  if (wrong) throw new Error(`шаг ${wrong.seq}: в журнале ${wrong.kind}, в коде generate`)
+  const files = await planOnce(d, lease, lp, input, root, steps.rows.length)
   let failed = 0
   let unknown = 0
   for (const s0 of steps.rows) {
@@ -113,7 +148,7 @@ async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Pr
     if (why) throw new RunPaused(why)
     const { item, variant } = itemOf(input, s.seq)
     try {
-      const planned = plan.files[s.seq - 1]!
+      const planned = files[s.seq - 1]!
       if (planned.skip) {
         // save.onTaken = skip: имя занято на диске — не тратим карту, говорим об этом словами.
         const reason = `имя «${planned.path.split('/').pop()}» уже занято, а в запросе save.onTaken = skip`
@@ -287,16 +322,14 @@ async function doStep(
   // Подобранный файл мог дописаться не до конца (карту выключили посреди записи): картинку проверяем, не берём битую.
   if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)
   const done = { gpuSeconds }
-  // Через guard: wx — готовое не затирается (имя заняли между планом и записью — станет -2), симлинк наружу не пройдёт.
-  if (!alive()) throw new LeaseLost() // аренда ушла, пока качали: в папку результатов после этого не пишем (иначе осиротевший файл -2)
-  const created = await openUnique(root.path, outPath)
-  try {
-    await created.handle.writeFile(bytes)
-  } finally {
-    await created.handle.close()
-  }
-  const abs = created.real
-  outPath = created.rel
+  // Через guard: готовое не затирается (имя занял чужой файл — станет -2), симлинк наружу не пройдёт. Между этой
+  // записью и записью «шаг готов» ниже — щель: умри воркер здесь, следующий придёт сюда же с теми же байтами, и
+  // placeOnce узнает свой файл по содержимому, а не положит рядом второй (урок 03, п. 3).
+  if (!alive()) throw new LeaseLost() // аренда ушла, пока качали: в папку результатов после этого не пишем
+  const placed = await placeOnce(root.path, outPath, bytes)
+  if (placed.reused) d.log?.(`шаг ${seq}: файл ${placed.rel} уже лежит с прошлой попытки — второй раз не пишу`)
+  const abs = placed.real
+  outPath = placed.rel
 
   const media = await mediaOf(p.kind, abs, bytes)
   const url = root.id === 'outputs'

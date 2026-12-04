@@ -79,10 +79,11 @@ export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, 
 }
 
 // Одна выборка на список и на один прогон: место в очереди и число готовых шагов считает база.
+// `seq > 0`: шаг 0 — запись плана в журнале (шаг 3), не работа карты; в счётчики и списки шагов он не входит.
 const RUN_SELECT = `
   SELECT r.*,
-    (SELECT count(*) FROM steps s WHERE s.run_id = r.id)::int AS steps_total,
-    (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.status IN ('succeeded', 'failed', 'cancelled', 'skipped'))::int AS steps_done,
+    (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.seq > 0)::int AS steps_total,
+    (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.seq > 0 AND s.status IN ('succeeded', 'failed', 'cancelled', 'skipped'))::int AS steps_done,
     CASE WHEN r.status = 'queued' THEN
       (SELECT count(*) FROM runs q WHERE q.status = 'queued' AND (q.created_at, q.id) <= (r.created_at, r.id))::int
     END AS position,
@@ -178,7 +179,7 @@ function toStep(runId: string, input: RunInput, s: StepRow): Step {
 export async function recentRuns(pool: pg.Pool, limit: number): Promise<RunDetail[]> {
   const { rows } = await pool.query<RunRow>(`${RUN_SELECT} WHERE NOT r.hidden ORDER BY r.created_at DESC, r.id DESC LIMIT $1`, [limit])
   if (rows.length === 0) return []
-  const steps = await pool.query<StepRow>('SELECT * FROM steps WHERE run_id = ANY($1::uuid[]) ORDER BY run_id, seq', [rows.map((r) => r.id)])
+  const steps = await pool.query<StepRow>('SELECT * FROM steps WHERE run_id = ANY($1::uuid[]) AND seq > 0 ORDER BY run_id, seq', [rows.map((r) => r.id)])
   return rows.map((r) => ({
     run: toRun(r),
     steps: steps.rows.filter((s) => s.run_id === r.id).map((s) => toStep(r.id, r.input, s)),
@@ -192,7 +193,7 @@ export async function getRun(pool: pg.Pool, id: string): Promise<RunDetail | nul
   if (!rows[0]) return null
   const run = toRun(rows[0])
   const input = rows[0].input
-  const steps = await pool.query<StepRow>('SELECT * FROM steps WHERE run_id = $1 ORDER BY seq', [id])
+  const steps = await pool.query<StepRow>('SELECT * FROM steps WHERE run_id = $1 AND seq > 0 ORDER BY seq', [id])
   const events = await pool.query<{ id: string; type: RunEvent['type']; payload: Record<string, unknown>; created_at: Date }>(
     'SELECT * FROM events WHERE run_id = $1 ORDER BY id', [id])
   return {
