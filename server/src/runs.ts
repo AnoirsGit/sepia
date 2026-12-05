@@ -1,7 +1,9 @@
 // Прогоны в базе: создать (вместе со всеми шагами), прочитать список и один прогон.
 // Здесь нет ничего про аренду — это lease.ts. Здесь только «что лежит в таблицах и как это показать».
 import type pg from 'pg'
+import { SpanKind, type Span } from '@opentelemetry/api'
 import { EVENTS_CHANNEL } from './eventstream.ts'
+import { inSpan, traceCarrier } from './telemetry.ts'
 import type { FsMeta } from './fsitems.ts'
 import type { NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
 
@@ -66,8 +68,16 @@ async function ring(pool: pg.Pool, runIds: string[]) {
  *
  * `quote` — оценка этого запуска (шаг 5). Оценка выше лимита — прогон создаётся в `waiting_approval`: воркер такие
  * не берёт, а вопрос человеку («столько-то секунд карты на такой-то запуск?») лежит событием рядом.
+ *
+ * Шаг 8: создание — спан `sepia.run.create` (PRODUCER: прогон — сообщение в очередь). Его контекст (`traceparent`)
+ * пишется в событие `run.queued`: воркер возьмёт прогон позже, в другом процессе, и поставит на него ссылку. Это
+ * «контекст в заголовках сообщения» из урока 07 — только сообщение здесь строка таблицы. Без телеметрии поля нет.
  */
-export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
+export function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
+  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote), { kind: SpanKind.PRODUCER })
+}
+
+async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
   const input: RunInput = {
     pipeline: pipeline.id,
     params: req.params ?? {},
@@ -93,8 +103,9 @@ export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, 
       // Ключ шага пишется сейчас, до любого вызова провайдера: он один и тот же при любом повторе (урок 02).
       await c.query('INSERT INTO steps (run_id, seq, kind, idempotency_key) VALUES ($1, $2, $3, $4)', [runId, seq, 'generate' satisfies StepKind, `${runId}:${seq}`])
     }
-    await addEvent(c, runId, 'run.queued', { steps: n })
+    await addEvent(c, runId, 'run.queued', { steps: n, ...traceCarrier() })
     if (over) await addEvent(c, runId, 'run.waiting_approval', { credits: quote.credits, paramsHash: quote.paramsHash, budget, spent: 0, reason: 'оценка выше лимита' })
+    span.setAttributes({ 'sepia.run.id': runId, 'sepia.run.steps': n, 'sepia.run.status': over ? 'waiting_approval' : 'queued' })
     await c.query('COMMIT')
     return (await getRun(pool, runId))!.run
   } catch (e) {

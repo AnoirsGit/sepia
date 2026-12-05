@@ -1,0 +1,38 @@
+# OpenTelemetry Collector для sepia (шаг 8, docs/steps/08-observability.md). Принимает OTLP по HTTP от сервера,
+# воркера и gate и печатает всё в свой лог (exporter `debug`): смотреть — `docker compose logs -f otel`.
+# Образ — otel/opentelemetry-collector:0.162.0, как в уроке roadmap-devops/07. Проверка файла:
+#   docker run --rm -v "$PWD/ops/otel/collector.yaml:/c.yaml:ro" otel/opentelemetry-collector:0.162.0 validate --config=/c.yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        # 0.0.0.0 — внутри контейнера: опубликованный порт приходит не на localhost. Наружу порт открыт только на
+        # 127.0.0.1 (docker-compose.yml), так что с другой машины сюда не постучат.
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Пачками, а не по одному: пустая настройка — значения по умолчанию.
+  batch:
+
+exporters:
+  # Всё, что пришло, — в лог Collector, со всеми атрибутами. Хватает, чтобы увидеть дерево прогона и числа карты.
+  debug:
+    verbosity: detailed
+  # Jaeger — дерево спанов в браузере (http://127.0.0.1:16686). Описан, но не включён: образа Jaeger на машине нет.
+  # Включить: `docker compose --profile jaeger up -d jaeger`, затем добавить `otlp_grpc/jaeger` в `exporters`
+  # конвейера traces ниже и `docker compose restart otel`. Описанный, но не названный в конвейере exporter молчит.
+  otlp_grpc/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true # своя сеть контейнеров; наружу так нельзя
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug] # с Jaeger: [debug, otlp_grpc/jaeger]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]

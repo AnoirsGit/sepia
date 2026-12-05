@@ -11,6 +11,8 @@ import { loadConfig } from './config.ts'
 import { publishOffline } from './executor.ts'
 import { newMemory, tick, type GateIO } from './gate.ts'
 import { ComfyLive, comfyHttp, dbStore, progressNotifier, systemdUnit } from './gate-io.ts'
+import { startTelemetry } from './telemetry.ts'
+import { observeGate, type GateSnapshot } from './metrics.ts'
 
 const config = loadConfig()
 const name = config.executorName
@@ -72,14 +74,31 @@ const port = Number(new URL(config.comfyUrl).port || 80)
 const live = new ComfyLive(config.comfyUrl, progressNotifier(pool, log), log)
 const unit = systemdUnit(config.gate.unit)
 const comfy = comfyHttp(config.comfyUrl, port, undefined, process.env.COMFY_DIR ?? dirname(config.modelsRoot))
+// Шаг 8: метрики карты — только если задан OTEL_EXPORTER_OTLP_ENDPOINT. Снимок — то, что gate и так узнал за оборот:
+// отвечает ли ComfyUI (probe) и что опубликовано в `executors` (состояние, память, очередь). Лишних вызовов ComfyUI нет.
+const telemetry = await startTelemetry('sepia-gate', { attributes: { 'sepia.executor': name } })
+let snapshot: GateSnapshot | null = null
+let comfyUp = false
+const unobserve = telemetry ? observeGate(() => snapshot) : null
+const store = dbStore(pool, name)
 const io: GateIO = {
   now: Date.now,
   log,
-  store: dbStore(pool, name),
+  store: { ...store, publish: async (p) => { snapshot = { state: p.state, up: comfyUp, vramUsedMb: p.vramUsedMb, vramTotalMb: p.vramTotalMb, queue: p.queue }; await store.publish(p) } },
   unit,
   comfy: {
     free: comfy.free,
-    probe: async () => { const v = await comfy.probe(); live.ensure(v.up); return v },
+    probe: async () => {
+      try {
+        const v = await comfy.probe()
+        comfyUp = v.up
+        live.ensure(v.up)
+        return v
+      } catch (e) {
+        comfyUp = false
+        throw e
+      }
+    },
   },
 }
 
@@ -97,8 +116,11 @@ while (!stop.signal.aborted) {
   await sleep(config.gate.tickMs)
 }
 live.close()
+unobserve?.()
+await telemetry?.shutdown()
 await publishOffline(pool, name).catch(() => {})
 const held = lock as pg.Client | null
 lock = null // своё закрытие — не потеря замка
 await held?.end().catch(() => {})
 await pool.end()
+if (telemetry) process.exit(0) // повторы отправки в лежащий коллектор держали бы процесс ещё полминуты (как у воркера)

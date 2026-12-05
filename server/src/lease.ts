@@ -149,7 +149,7 @@ export async function release(pool: pg.Pool, lease: Lease, reason: string): Prom
 }
 
 /** Статусы, на которых шаг закончен и бронь под него пересчитывается по факту. */
-const SETTLED = new Set(['succeeded', 'failed', 'cancelled', 'unknown', 'skipped'])
+export const SETTLED = new Set(['succeeded', 'failed', 'cancelled', 'unknown', 'skipped'])
 
 /** Вернуть в бюджет брони шагов, которые так и не дошли до расчёта (прогон закончился или упал раньше). В транзакции вызывающего. */
 async function dropReservations(c: pg.PoolClient, runId: string) {

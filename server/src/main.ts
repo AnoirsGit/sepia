@@ -6,8 +6,16 @@ import { createPool, migrateUntilReady } from './db.ts'
 import { loadPipelines } from './pipelines.ts'
 import { LiveHub, listenProgress } from './live.ts'
 import { EventBell, listenEvents } from './eventstream.ts'
+import { startTelemetry } from './telemetry.ts'
 
 const config = loadConfig()
+// Шаг 8: спан POST /runs и `traceparent` в run.queued — только если задан OTEL_EXPORTER_OTLP_ENDPOINT. Включаем до
+// сборки приложения: первый же запрос должен попасть в трассу.
+const telemetry = await startTelemetry('sepia-server')
+if (telemetry) {
+  // Сервер не ловил сигналы — его гасили как есть. С телеметрией перед выходом надо дослать пачку спанов.
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => { void telemetry.shutdown().finally(() => process.exit(0)) })
+}
 const catalog = await loadPipelines(config.pipelinesDir, config.minePipelinesDir)
 for (const problem of catalog.problems) console.warn(problem)
 console.log(`пайплайнов загружено: ${catalog.items.size}`)

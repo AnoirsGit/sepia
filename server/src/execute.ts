@@ -13,14 +13,20 @@
 // в безопасных точках: перед каждым шагом и пока ждём задачу. Новые шаги не начинаются; задача, что уже на карте,
 // гасится по своему номеру (`stopAtProvider`), а итог шага берётся из ответа ComfyUI, не из намерения: досчиталась —
 // `succeeded` с результатом, прервана — `cancelled` и списано отработанное, молчит до срока — `unknown` и прогон `failed`.
+//
+// Шаг 8 («Наблюдаемость»): каждый захват прогона — трасса. Корень `sepia.run` со ссылкой на спан создания (контекст
+// сервер записал в `run.queued`), под ним план, проверка согласия и по спану на шаг; в шаге — фазы: бронь, вход, сверка,
+// отправка, ожидание, остановка, сбор, расчёт по факту. Итог шага (статус, секунды карты, вид сбоя) пишет в его спан и в
+// метрики `mustWrite` — то единственное место, где шаг записывается с итогом. Без телеметрии всё это — пустой API.
 import { openAsBlob } from 'node:fs'
+import { SpanKind, type Attributes, type Span } from '@opentelemetry/api'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type pg from 'pg'
-import type { Media, NewRun } from '../../shared/types.ts'
+import type { Failure, Media, NewRun } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
-import { journalPlan, NeedsApproval, parkForApproval, reserve, RunCancelled, useApproval, writeStep, type Lease } from './lease.ts'
+import { journalPlan, NeedsApproval, parkForApproval, reserve, RunCancelled, SETTLED, useApproval, writeStep, type Lease } from './lease.ts'
 import { estimateSteps, runHash, shapeSteps, type StepShape } from './estimate.ts'
 import { itemOf, type RunInput } from './runs.ts'
 import { insertLoras } from './loras.ts'
@@ -38,6 +44,8 @@ import { probeVideo } from './probe.ts'
 import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
 import { RunPaused } from './executor.ts'
+import { inSpan, linkTo, markError, telemetryOn, under, type Verdict } from './telemetry.ts'
+import { recordStep } from './metrics.ts'
 
 export interface ExecDeps {
   pool: pg.Pool
@@ -51,6 +59,13 @@ export interface ExecDeps {
   now?: () => Date
   /** Нажат ли «Стоп» (шаг 4): воркер читает флаг `cancel_requested` из базы и отдаёт его сюда. */
   stop?: () => boolean
+}
+
+/** То же плюс то, что нужно наблюдению за этим прогоном (шаг 8): метка метрик и спан каждого идущего шага. */
+interface RunDeps extends ExecDeps {
+  pipelineId: string
+  /** Спан шага по номеру: итог шага в него пишет `mustWrite`, из какой бы фазы её ни позвали. */
+  stepSpans: Map<number, Span>
 }
 
 /** Что лежит в журнале шагом 0: имя файла для каждого шага, по порядку. `skip` — имя было занято при планировании. */
@@ -142,22 +157,85 @@ export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Recor
   return wf
 }
 
-/** Выполнить шаги прогона; потеря аренды (LeaseLost) в любом месте — тихая остановка: всем владеет уже другой воркер. */
-export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean): Promise<void> {
-  try {
-    await executeSteps(d, lease, alive)
-  } catch (e) {
-    if (e instanceof LeaseLost) { d.log?.(e.message); return }
-    throw e
-  }
+/**
+ * Чем считать брошенное для спана (шаг 8). Сбой — статус ERROR и `error.type` из закрытого списка шага 6. «Стоп»,
+ * «ждёт согласия», «нет связи», «пауза», потеря аренды, пропавшая у ComfyUI задача, срок, неизвестный исход — не сбои
+ * этой фазы, а ход дел (теория шага 6): событие на спане. Итог шага (failed, unknown) пишет в его спан `mustWrite`.
+ * ComfyUnreachable и ComfyJobLost — подклассы ComfyError, поэтому проверяются раньше `failureOf`.
+ */
+function verdictOf(e: unknown): Verdict {
+  if (e instanceof StopRequested || e instanceof StepStopped || e instanceof RunCancelled) return { event: 'sepia.stop' }
+  if (e instanceof NeedsApproval) return { event: 'sepia.run.waiting_approval', attributes: { 'sepia.reason': e.message } }
+  if (e instanceof ComfyUnreachable) return { event: 'sepia.comfy.unreachable' }
+  if (e instanceof RunPaused) return { event: 'sepia.run.paused' }
+  if (e instanceof LeaseLost) return { event: 'sepia.lease.lost' }
+  if (e instanceof ComfyJobLost) return { event: 'sepia.comfy.job_lost' }
+  if (e instanceof StepDeadline || e instanceof StepOverdue) return { event: 'sepia.step.deadline' }
+  if (e instanceof StepUnknown || e instanceof StopUnconfirmed) return { event: 'sepia.step.unknown' }
+  return { error: failureOf(e).failure }
 }
 
-async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Promise<void> {
-  const log = d.log ?? (() => {})
-  const { rows } = await d.pool.query<{ input: RunInput }>('SELECT input FROM runs WHERE id = $1', [lease.runId])
+/** Для корня: прогон упал, если упали шаги (`step_failed`) или остановку не подтвердили (`outcome_unknown`). */
+function runVerdict(e: unknown): Verdict {
+  if (e instanceof StepsFailed) return { error: e.failed ? 'step_failed' : 'outcome_unknown', message: e.message }
+  if (e instanceof StopUnconfirmed) return { error: 'outcome_unknown' }
+  return verdictOf(e)
+}
+
+/** Чем кончился захват — атрибутом корня, словами из контракта: исход виден в трассе и без статуса ошибки. */
+function outcomeOf(e: unknown): string {
+  if (e instanceof RunCancelled) return 'cancelled'
+  if (e instanceof NeedsApproval) return 'waiting_approval'
+  if (e instanceof ComfyUnreachable) return 'waiting_comfy'
+  if (e instanceof RunPaused) return 'paused'
+  if (e instanceof LeaseLost) return 'lease_lost'
+  return 'failed'
+}
+
+/** Контекст спана, который создал прогон: сервер записал его в событие `run.queued` (шаг 8). */
+async function createdBy(pool: pg.Pool, runId: string): Promise<unknown> {
+  const { rows } = await pool.query<{ payload: unknown }>("SELECT payload FROM events WHERE run_id = $1 AND type = 'run.queued' ORDER BY id LIMIT 1", [runId])
+  return rows[0]?.payload
+}
+
+/**
+ * Выполнить шаги прогона; потеря аренды (LeaseLost) в любом месте — тихая остановка: всем владеет уже другой воркер.
+ *
+ * Шаг 8: каждый захват — своя трасса с корнем `sepia.run` (CONSUMER: прогон — сообщение из очереди). Прогон создал
+ * сервер, взял воркер позже, а мог и несколько раз (попытки): поэтому не дочерний спан, а ссылка (span link) на спан
+ * создания — его контекст лежит в `run.queued`. Без телеметрии в базу за ним не ходим.
+ */
+export async function executeRun(d: ExecDeps, lease: Lease, alive: () => boolean): Promise<void> {
+  const links = telemetryOn() ? linkTo(await createdBy(d.pool, lease.runId), { 'sepia.link': 'created' }) : []
+  const attrs: Attributes = { 'sepia.run.id': lease.runId, 'sepia.run.attempt': lease.attempt, ...(lease.cancelling ? { 'sepia.run.cancelling': true } : {}) }
+  await inSpan('sepia.run', attrs, async (span) => {
+    try {
+      await executeSteps(d, lease, alive, span)
+      span.setAttribute('sepia.run.outcome', alive() ? 'done' : 'lease_lost')
+    } catch (e) {
+      span.setAttribute('sepia.run.outcome', outcomeOf(e))
+      if (e instanceof LeaseLost) { span.addEvent('sepia.lease.lost'); d.log?.(e.message); return }
+      throw e
+    }
+  }, { kind: SpanKind.CONSUMER, links, judge: runVerdict })
+}
+
+/** Спан шага (шаг 8): номер и оценка сразу; итог (статус, секунды карты, вид сбоя) допишет `mustWrite`. */
+function inStep<T>(d: RunDeps, seq: number, attrs: Attributes, fn: () => Promise<T>): Promise<T> {
+  return inSpan('sepia.step', { 'sepia.step.seq': seq, ...attrs }, async (span) => {
+    d.stepSpans.set(seq, span)
+    try { return await fn() } finally { d.stepSpans.delete(seq) }
+  }, { judge: verdictOf })
+}
+
+async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, run: Span): Promise<void> {
+  const log = d0.log ?? (() => {})
+  const { rows } = await d0.pool.query<{ input: RunInput }>('SELECT input FROM runs WHERE id = $1', [lease.runId])
   const input = rows[0]!.input
-  const lp = d.catalog.items.get(input.pipeline)
+  run.setAttribute('sepia.pipeline.id', input.pipeline)
+  const lp = d0.catalog.items.get(input.pipeline)
   if (!lp) throw new Error(`нет пайплайна «${input.pipeline}»`)
+  const d: RunDeps = { ...d0, pipelineId: lp.pipeline.id, stepSpans: new Map() }
 
   // Корень записи: из save.root, по умолчанию outputs. Писать можно только в rw (запрос это уже проверил; здесь — на случай,
   // что roots.json поменяли между постановкой и шагом).
@@ -169,9 +247,14 @@ async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Pr
   // Журнал шагов: шаг 0 — план имён, дальше по шагу на файл и вариант. Вид шага сверяем до любой работы: если журнал
   // писал другой код (вставили шаг, номера сдвинулись), останавливаемся, а не подставляем чужой результат.
   const steps = await d.pool.query<{ seq: number; status: string; kind: string }>('SELECT seq, status, kind FROM steps WHERE run_id = $1 AND seq > 0 ORDER BY seq', [lease.runId])
+  run.setAttribute('sepia.run.steps', steps.rows.length)
   const wrong = steps.rows.find((s) => s.kind !== 'generate')
   if (wrong) throw new Error(`шаг ${wrong.seq}: в журнале ${wrong.kind}, в коде generate`)
-  const plan = await planOnce(d, lease, lp, input, root, steps.rows.length)
+  const plan = await inSpan('sepia.run.plan', {}, async (span) => {
+    const p = await planOnce(d, lease, lp, input, root, steps.rows.length)
+    span.setAttributes({ 'sepia.plan.est_seconds': p.est.reduce((a, b) => a + b, 0), 'sepia.plan.from_history': p.fromHistory })
+    return p
+  }, { judge: verdictOf })
   const files = plan.files
   // Сколько ещё нужно секунд карты: уже списанное плюс оценка шагов, которые не закончены.
   const needNow = async () => {
@@ -189,81 +272,102 @@ async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Pr
   // Согласие (урок 05, п. 4): если человека спрашивали, работа начинается только по его «да» — на этот же отпечаток,
   // не просроченному и покрывающему цену, как она считается сейчас. «Стоп» согласия не требует: он только гасит.
   if (!lease.cancelling) {
-    const refused = await useApproval(d.pool, lease, runHash(lp, input), await needNow())
-    if (refused === 'lost') throw new LeaseLost()
-    if (refused) await park(refused.reason)
+    await inSpan('sepia.run.approval', {}, async () => {
+      const refused = await useApproval(d.pool, lease, runHash(lp, input), await needNow())
+      if (refused === 'lost') throw new LeaseLost()
+      if (refused) await park(refused.reason)
+    }, { judge: verdictOf })
   }
   let failed = 0
   let unknown = 0
   let stopped = false
+  let before = 0 // шагов, готовых до этого захвата (продолжение после падения, шаг 3)
   for (const s0 of steps.rows) {
     if (!alive()) return
     // Список шагов мог устареть, пока шёл прошлый шаг: статус читаем заново, готовое и неясное не трогаем.
     const fresh = await d.pool.query<{ status: string; provider_job_id: string | null }>('SELECT status, provider_job_id FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, s0.seq])
     const s = { seq: s0.seq, status: fresh.rows[0]?.status ?? s0.status }
-    if (s.status === 'succeeded' || s.status === 'skipped' || s.status === 'cancelled') continue // готовое не трогаем; остальное — через сверку в doStep
-    if (s.status === 'unknown') { unknown++; continue } // исход не выяснен: сам не решаю, решает человек (правило 2)
+    if (s.status === 'succeeded' || s.status === 'skipped' || s.status === 'cancelled') { before++; continue } // готовое не трогаем; остальное — через сверку в doStep
+    if (s.status === 'unknown') { unknown++; before++; continue } // исход не выяснен: сам не решаю, решает человек (правило 2)
     if (!alive()) return
     // «Стоп» (безопасная точка — граница шага): новые шаги не начинаем. Если задача шага уже у ComfyUI — её надо погасить
     // и записать, чем кончилось; шаги, до которых не дошли, получат `cancelled` вместе с прогоном (finishCancelled).
     if (stopped || d.stop?.()) {
       stopped = true
       if (s.status !== 'submitting' && s.status !== 'submitted') continue
-      try {
-        const settled = await stopAtProvider(d, lease, s.seq, fresh.rows[0]?.provider_job_id ?? null, alive)
-        if (settled) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, settled, alive) // успела досчитаться — результат не теряем
-      } catch (e) {
-        if (e instanceof LeaseLost || e instanceof ComfyUnreachable) throw e
-        if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } }); throw e }
-        failed++
-        await writeFailed(d, lease, s.seq, e)
-      }
+      await inStep(d, s.seq, {}, async () => {
+        try {
+          const settled = await stopAtProvider(d, lease, s.seq, fresh.rows[0]?.provider_job_id ?? null, alive)
+          if (settled) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, settled, alive) // успела досчитаться — результат не теряем
+        } catch (e) {
+          if (e instanceof LeaseLost || e instanceof ComfyUnreachable) throw e
+          if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } }); throw e }
+          failed++
+          await writeFailed(d, lease, s.seq, e)
+        }
+      })
       continue
     }
     // «Играю до …»: текущий шаг дошёл до конца, новый не начинаем. RunPaused воркер превращает в release с этой причиной.
     const why = await d.pause?.()
     if (why) throw new RunPaused(why)
     const { item, variant } = itemOf(input, s.seq)
-    try {
-      const planned = files[s.seq - 1]!
-      if (planned.skip) {
-        // save.onTaken = skip: имя занято на диске — не тратим карту, говорим об этом словами.
-        const reason = `имя «${planned.path.split('/').pop()}» уже занято, а в запросе save.onTaken = skip`
-        await mustWrite(d, lease, s.seq, { status: 'skipped', error: reason }, { type: 'step.skipped', payload: { reason } })
-        continue
+    const est = plan.est[s.seq - 1]!
+    // Тело шага — в спане шага. `return` здесь — переход к следующему шагу, 'abandon' — аренды нет, выходим совсем.
+    const next = await inStep(d, s.seq, { 'sepia.step.est_seconds': est }, async (): Promise<'abandon' | void> => {
+      try {
+        const planned = files[s.seq - 1]!
+        if (planned.skip) {
+          // save.onTaken = skip: имя занято на диске — не тратим карту, говорим об этом словами.
+          const reason = `имя «${planned.path.split('/').pop()}» уже занято, а в запросе save.onTaken = skip`
+          await mustWrite(d, lease, s.seq, { status: 'skipped', error: reason }, { type: 'step.skipped', payload: { reason } })
+          return
+        }
+        // Бронь до шага (урок 05, п. 5): не хватает бюджета — на карту ничего не ставим, прогон ждёт согласия на новую цену.
+        const booked = await inSpan('sepia.step.reserve', { 'sepia.credits.reserved': est }, async (span) => {
+          const b = await reserve(d.pool, lease, s.seq, est)
+          span.setAttribute('sepia.reserve.result', b)
+          return b
+        }, { judge: verdictOf })
+        if (booked === 'lost') throw new LeaseLost()
+        if (booked === 'over') await park('бюджет кончился посреди прогона')
+        await doStep(d, lp, input, lease, root, s.seq, item, variant, planned.path, alive, { limitMs: stepLimitMs(est, plan.fromHistory, d.config.stepDeadline), est, shape: plan.shapes[s.seq - 1] ?? null })
+      } catch (e) {
+        // Связи нет — это не провал шага: шаг остаётся как был, прогон отпускает воркер (worker.ts → release).
+        if (e instanceof LeaseLost) throw e // тихая остановка — в executeRun
+        if (e instanceof ComfyUnreachable) throw e
+        if (e instanceof NeedsApproval) throw e // прогон уже стоит в waiting_approval — воркер его просто отпускает
+        if (e instanceof StepOverdue) { failed++; log(`шаг ${s.seq} упал: ${e.message}`); return } // срок вышел: шаг погашен и записан
+        if (e instanceof StepStopped) { stopped = true; return } // шаг остановлен и записан — дальше только разбор оставшихся
+        // Провайдер не подтвердил остановку до срока: задача могла остаться на карте. Шаг `unknown`, прогон — `failed` (воркер).
+        if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } }); throw e }
+        if (e instanceof StepUnknown) {
+          unknown++
+          log(`шаг ${s.seq}: исход неизвестен: ${e.message}`)
+          if (!alive()) return 'abandon'
+          await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } })
+          return
+        }
+        failed++
+        log(`шаг ${s.seq} упал: ${failureOf(e).failure}: ${failureOf(e).message}`)
+        if (!alive()) return 'abandon'
+        await writeFailed(d, lease, s.seq, e)
       }
-      // Бронь до шага (урок 05, п. 5): не хватает бюджета — на карту ничего не ставим, прогон ждёт согласия на новую цену.
-      const est = plan.est[s.seq - 1]!
-      const booked = await reserve(d.pool, lease, s.seq, est)
-      if (booked === 'lost') throw new LeaseLost()
-      if (booked === 'over') await park('бюджет кончился посреди прогона')
-      await doStep(d, lp, input, lease, root, s.seq, item, variant, planned.path, alive, { limitMs: stepLimitMs(est, plan.fromHistory, d.config.stepDeadline), est, shape: plan.shapes[s.seq - 1] ?? null })
-    } catch (e) {
-      // Связи нет — это не провал шага: шаг остаётся как был, прогон отпускает воркер (worker.ts → release).
-      if (e instanceof LeaseLost) throw e // тихая остановка — в executeRun
-      if (e instanceof ComfyUnreachable) throw e
-      if (e instanceof NeedsApproval) throw e // прогон уже стоит в waiting_approval — воркер его просто отпускает
-      if (e instanceof StepOverdue) { failed++; log(`шаг ${s.seq} упал: ${e.message}`); continue } // срок вышел: шаг погашен и записан
-      if (e instanceof StepStopped) { stopped = true; continue } // шаг остановлен и записан — дальше только разбор оставшихся
-      // Провайдер не подтвердил остановку до срока: задача могла остаться на карте. Шаг `unknown`, прогон — `failed` (воркер).
-      if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } }); throw e }
-      if (e instanceof StepUnknown) {
-        unknown++
-        log(`шаг ${s.seq}: исход неизвестен: ${e.message}`)
-        if (!alive()) return
-        await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } })
-        continue
-      }
-      failed++
-      log(`шаг ${s.seq} упал: ${failureOf(e).failure}: ${failureOf(e).message}`)
-      if (!alive()) return
-      await writeFailed(d, lease, s.seq, e)
-    }
+    })
+    if (next === 'abandon') return
   }
+  run.setAttribute('sepia.run.resumed_steps', before)
   // «Стоп» мог прийти и после последнего шага: человеку обещали остановку — итог `cancelled`, готовое остаётся готовым.
   if (stopped || d.stop?.()) throw new RunCancelled()
-  if (failed || unknown) {
-    throw new Error([failed ? `упало шагов: ${failed} из ${steps.rows.length}` : '', unknown ? `шагов с неизвестным исходом: ${unknown} — сверьте с ComfyUI вручную` : ''].filter(Boolean).join('; '))
+  if (failed || unknown) throw new StepsFailed(failed, unknown, steps.rows.length)
+}
+
+/** Прогон дошёл до конца, но не все шаги готовы: упали или исход неизвестен. Воркер пишет прогон `failed` с этим текстом. */
+class StepsFailed extends Error {
+  readonly failed: number
+  constructor(failed: number, unknown: number, total: number) {
+    super([failed ? `упало шагов: ${failed} из ${total}` : '', unknown ? `шагов с неизвестным исходом: ${unknown} — сверьте с ComfyUI вручную` : ''].filter(Boolean).join('; '))
+    this.failed = failed
   }
 }
 
@@ -272,16 +376,36 @@ export class LeaseLost extends Error {
   constructor() { super('аренда прогона потеряна: им уже владеет другой воркер') }
 }
 
-/** Фенсированная запись шага; не прошла — аренды больше нет, бросаем LeaseLost. */
-async function mustWrite(d: ExecDeps, lease: Lease, seq: number, ...rest: [Parameters<typeof writeStep>[3], Parameters<typeof writeStep>[4], number?]): Promise<void> {
-  if (!(await writeStep(d.pool, lease, seq, ...rest))) throw new LeaseLost()
+type StepSet = Parameters<typeof writeStep>[3]
+type StepEvent = Parameters<typeof writeStep>[4]
+
+/**
+ * Фенсированная запись шага; не прошла — аренды больше нет, бросаем LeaseLost.
+ *
+ * Запись с итогом (succeeded, failed, cancelled, unknown, skipped) — это расчёт по факту (урок 05): статус и списание
+ * одной транзакцией. В трассе это фаза `sepia.step.settle`, всегда прямо под спаном шага, откуда бы её ни звали; после
+ * записи, которая прошла, итог уходит в спан шага и в метрики (шаг 8). Не прошла — итог не наш, не считаем.
+ */
+async function mustWrite(d: RunDeps, lease: Lease, seq: number, set: StepSet, event: StepEvent, spent = 0): Promise<void> {
+  if (!SETTLED.has(set.status)) {
+    if (!(await writeStep(d.pool, lease, seq, set, event, spent))) throw new LeaseLost()
+    return
+  }
+  const step = d.stepSpans.get(seq)
+  await inSpan('sepia.step.settle', { 'sepia.step.status': set.status, 'sepia.credits.charged': Math.ceil(spent) }, async () => {
+    if (!(await writeStep(d.pool, lease, seq, set, event, spent))) throw new LeaseLost()
+  }, { judge: verdictOf, ...(step ? { parent: under(step) } : {}) })
+  const recovered = event?.payload?.recovered === true // файл подобран после перезапуска ComfyUI: секунды карты неизвестны
+  step?.setAttributes({ 'sepia.step.status': set.status, 'sepia.step.gpu_seconds': Math.round(spent * 10) / 10, 'sepia.credits.charged': Math.ceil(spent), ...(recovered ? { 'sepia.output.recovered': true } : {}) })
+  if (set.status === 'failed') markError(step, set.failure ?? 'internal')
+  recordStep(d.pipelineId, set.status, spent, (set.failure ?? null) as Failure | null, !recovered)
 }
 
 /**
  * Записать упавший шаг (шаг 6): вид из закрытого списка, текст для человека, и списать секунды, которые карта
  * отработала до сбоя, — она работала. В событии те же три вещи: по ним журнал считает сбои по видам.
  */
-async function writeFailed(d: ExecDeps, lease: Lease, seq: number, e: unknown): Promise<void> {
+async function writeFailed(d: RunDeps, lease: Lease, seq: number, e: unknown): Promise<void> {
   const f = failureOf(e)
   const secs = Math.round(f.gpuSeconds * 10) / 10
   await mustWrite(d, lease, seq, { status: 'failed', error: f.message, failure: f.failure }, { type: 'step.failed', payload: { error: f.message, failure: f.failure, gpuSeconds: secs } }, f.gpuSeconds)
@@ -313,46 +437,67 @@ const STOPPED = 'остановлен по «Стоп»'
  *   failed    → упала сама: обычная ошибка шага.
  *
  * Не стало конечным за `cancelTimeoutMs` (ComfyUI молчит или считает дальше) — StopUnconfirmed.
+ * В трассе — фаза `sepia.step.stop` (шаг 8): причина (стоп или срок), чем кончилась задача у ComfyUI.
  */
-async function stopAtProvider(d: ExecDeps, lease: Lease, seq: number, promptId: string | null, alive: () => boolean, as: StopAs = { status: 'cancelled', error: STOPPED }): Promise<Tracked | null> {
-  const log = d.log ?? (() => {})
-  const cancelled = async (gpuSeconds: number) => {
-    const secs = Math.round(gpuSeconds * 10) / 10
-    await mustWrite(d, lease, seq, { status: as.status, error: as.error, failure: as.failure ?? null },
-      as.status === 'cancelled' ? { type: 'step.cancelled', payload: { gpuSeconds: secs, ...(promptId ? { promptId } : {}) } } : { type: 'step.failed', payload: { error: as.error, failure: as.failure, gpuSeconds: secs, ...(promptId ? { promptId } : {}) } }, gpuSeconds)
-    return null
-  }
-  if (!promptId) return cancelled(0) // до отправки не дошло — гасить нечего
-  const deadline = Date.now() + d.config.cancelTimeoutMs
-  let asked = false
-  for (;;) {
-    if (!alive()) throw new LeaseLost()
-    try {
-      // Сначала спрашиваем: если задача уже досчиталась, «готово» выиграло гонку и гасить нечего.
-      const state = await d.comfy.job(promptId)
-      if (state === 'absent') return cancelled(0)
-      if (state === 'completed' || state === 'cancelled' || state === 'failed') {
-        try {
-          return { outcome: await d.comfy.wait(promptId, alive) } // история уже есть: вернётся сразу
-        } catch (e) {
-          if (e instanceof ComfyInterrupted) return cancelled(e.gpuSeconds)
-          throw e
-        }
-      }
-      // Ждёт или считается — гасим. Только своя задача и только по номеру (правило 8). Вызов безвреден при повторе:
-      // если ответ потерялся (ComfyUnreachable), `asked` останется false и вызов уйдёт ещё раз.
-      if (!asked) {
-        const sent = await d.comfy.cancel(promptId)
-        asked = true
-        log(`шаг ${seq}: ${as.status === 'cancelled' ? '«Стоп»' : 'срок вышел'} — ${sent ? 'остановка отправлена' : 'задача уже не идёт'} (${promptId})`)
-        continue // сразу спросить, чем кончилось
-      }
-    } catch (e) {
-      if (!(e instanceof ComfyUnreachable)) throw e // молчит — спрашиваем снова до срока
+function stopAtProvider(d: RunDeps, lease: Lease, seq: number, promptId: string | null, alive: () => boolean, as: StopAs = { status: 'cancelled', error: STOPPED }): Promise<Tracked | null> {
+  const attrs: Attributes = { 'sepia.stop.reason': as.status === 'cancelled' ? 'stop' : 'deadline', ...(promptId ? { 'sepia.comfy.prompt_id': promptId, ...comfyPeer(d) } : {}) }
+  return inSpan('sepia.step.stop', attrs, async (span): Promise<Tracked | null> => {
+    const log = d.log ?? (() => {})
+    const cancelled = async (gpuSeconds: number) => {
+      const secs = Math.round(gpuSeconds * 10) / 10
+      await mustWrite(d, lease, seq, { status: as.status, error: as.error, failure: as.failure ?? null },
+        as.status === 'cancelled' ? { type: 'step.cancelled', payload: { gpuSeconds: secs, ...(promptId ? { promptId } : {}) } } : { type: 'step.failed', payload: { error: as.error, failure: as.failure, gpuSeconds: secs, ...(promptId ? { promptId } : {}) } }, gpuSeconds)
+      return null
     }
-    if (Date.now() >= deadline) throw new StopUnconfirmed(`ComfyUI не подтвердил остановку задачи ${promptId} за ${Math.round(d.config.cancelTimeoutMs / 1000)} с — она могла остаться на карте`)
-    await new Promise((r) => setTimeout(r, Math.min(d.config.comfyPollMs, 200)))
-  }
+    if (!promptId) return cancelled(0) // до отправки не дошло — гасить нечего
+    const deadline = Date.now() + d.config.cancelTimeoutMs
+    let asked = false
+    for (;;) {
+      if (!alive()) throw new LeaseLost()
+      try {
+        // Сначала спрашиваем: если задача уже досчиталась, «готово» выиграло гонку и гасить нечего.
+        const state = await d.comfy.job(promptId)
+        span.setAttribute('sepia.comfy.state', state)
+        if (state === 'absent') return cancelled(0)
+        if (state === 'completed' || state === 'cancelled' || state === 'failed') {
+          try {
+            return { outcome: await d.comfy.wait(promptId, alive) } // история уже есть: вернётся сразу
+          } catch (e) {
+            if (e instanceof ComfyInterrupted) return cancelled(e.gpuSeconds)
+            throw e
+          }
+        }
+        // Ждёт или считается — гасим. Только своя задача и только по номеру (правило 8). Вызов безвреден при повторе:
+        // если ответ потерялся (ComfyUnreachable), `asked` останется false и вызов уйдёт ещё раз.
+        if (!asked) {
+          const sent = await d.comfy.cancel(promptId)
+          asked = true
+          span.addEvent('sepia.stop.sent', { 'sepia.stop.accepted': sent })
+          log(`шаг ${seq}: ${as.status === 'cancelled' ? '«Стоп»' : 'срок вышел'} — ${sent ? 'остановка отправлена' : 'задача уже не идёт'} (${promptId})`)
+          continue // сразу спросить, чем кончилось
+        }
+      } catch (e) {
+        if (!(e instanceof ComfyUnreachable)) throw e // молчит — спрашиваем снова до срока
+      }
+      if (Date.now() >= deadline) throw new StopUnconfirmed(`ComfyUI не подтвердил остановку задачи ${promptId} за ${Math.round(d.config.cancelTimeoutMs / 1000)} с — она могла остаться на карте`)
+      await new Promise((r) => setTimeout(r, Math.min(d.config.comfyPollMs, 200)))
+    }
+  }, { kind: SpanKind.CLIENT, judge: verdictOf })
+}
+
+/** Куда ходим (семантические конвенции `server.*`): адрес и порт ComfyUI у спанов-вызовов. */
+function comfyPeer(d: ExecDeps): Attributes {
+  const u = new URL(d.config.comfyUrl)
+  return { 'server.address': u.hostname, 'server.port': Number(u.port || (u.protocol === 'https:' ? 443 : 80)) }
+}
+
+/** Ожидание задачи у ComfyUI — своя фаза: в ней видно, сколько шаг стоял в чужой очереди и считался. */
+function waitFor(d: RunDeps, promptId: string, alive: () => boolean, limitMs?: number): Promise<ComfyOutcome> {
+  return inSpan('sepia.step.wait', { 'sepia.comfy.prompt_id': promptId, ...(limitMs ? { 'sepia.step.limit_seconds': Math.round(limitMs / 1000) } : {}) }, async (span) => {
+    const out = await d.comfy.wait(promptId, alive, d.stop, limitMs)
+    span.setAttribute('sepia.step.gpu_seconds', Math.round(out.gpuSeconds * 10) / 10)
+    return out
+  }, { judge: verdictOf })
 }
 
 /** Исход шага выяснить не удалось: слать заново нельзя (может выйти дубль), считать успехом — нечем. Причина — по-русски, её увидит человек. */
@@ -397,44 +542,58 @@ type Tracked = { outcome: ComfyOutcome }
  *     умрёт воркер посреди вызова — следующий увидит номер и сверится, а не пошлёт вслепую.
  *  3. Шлём. Ответ потерялся (ComfyUnreachable) — шаг остаётся `submitting`, прогон отпускается, а при следующем
  *     взятии работает п. 1.
+ *
+ * В трассе (шаг 8): сверка — фаза `sepia.step.reconcile` (что ответил ComfyUI), отправка — `sepia.step.submit`,
+ * ожидание — `sepia.step.wait`.
  */
 async function startOrReconcile(
-  d: ExecDeps, lp: LoadedPipeline, lease: Lease, seq: number, wf: Workflow, prefix: string, alive: () => boolean, limitMs?: number,
+  d: RunDeps, lp: LoadedPipeline, lease: Lease, seq: number, wf: Workflow, prefix: string, alive: () => boolean, limitMs?: number,
 ): Promise<Tracked | { recovered: ComfyFile }> {
   const log = d.log ?? (() => {})
   const { rows } = await d.pool.query<{ status: string; provider_job_id: string | null; submissions: number; idempotency_key: string }>(
     'SELECT status, provider_job_id, submissions, idempotency_key FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, seq])
   const row = rows[0]!
   if (row.provider_job_id) {
-    const state = await d.comfy.job(row.provider_job_id)
-    if (state !== 'absent') {
-      log(`шаг ${seq}: задача ${row.provider_job_id} у ComfyUI (${state}) — не шлю, жду`)
-      if (row.status === 'submitting') await mustWrite(d, lease, seq, { status: 'submitted' }, { type: 'step.reconciled', payload: { promptId: row.provider_job_id, state } })
-      return { outcome: await d.comfy.wait(row.provider_job_id, alive, d.stop, limitMs) }
-    }
-    // ComfyUI о задаче ничего не знает: не принял, перезапускался и забыл историю, или история обрезана. Различить нельзя —
-    // поэтому смотрим на единственное, что переживает перезапуск: файл результата.
-    const exts = outputExts(lp, wf)
-    if (!exts) throw new StepUnknown(`ComfyUI не помнит задачу ${row.provider_job_id}, а проверить, лежит ли результат, нечем: нода сохранения графа незнакома`)
-    const found = await d.comfy.findOutput(prefix, exts, row.submissions + 1)
-    if (found) {
-      log(`шаг ${seq}: ComfyUI забыл задачу, но файл ${found.filename} лежит — забираю его, заново не считаю`)
-      return { recovered: found }
-    }
-    if (row.submissions >= MAX_SUBMISSIONS) throw new StepUnknown(`шаг отправлялся ${row.submissions} раза, и каждый раз задача пропадала без результата — слать в четвёртый раз не буду`)
-    log(`шаг ${seq}: задачи ${row.provider_job_id} у ComfyUI нет и файла нет — результата не будет, отправляю заново`)
+    const jobId = row.provider_job_id
+    const seen = await inSpan('sepia.step.reconcile', { 'sepia.comfy.prompt_id': jobId, 'sepia.comfy.submission': row.submissions, ...comfyPeer(d) }, async (span) => {
+      const state = await d.comfy.job(jobId)
+      span.setAttribute('sepia.comfy.state', state)
+      if (state !== 'absent') {
+        log(`шаг ${seq}: задача ${jobId} у ComfyUI (${state}) — не шлю, жду`)
+        if (row.status === 'submitting') await mustWrite(d, lease, seq, { status: 'submitted' }, { type: 'step.reconciled', payload: { promptId: jobId, state } })
+        return 'known' as const
+      }
+      // ComfyUI о задаче ничего не знает: не принял, перезапускался и забыл историю, или история обрезана. Различить нельзя —
+      // поэтому смотрим на единственное, что переживает перезапуск: файл результата.
+      const exts = outputExts(lp, wf)
+      if (!exts) throw new StepUnknown(`ComfyUI не помнит задачу ${jobId}, а проверить, лежит ли результат, нечем: нода сохранения графа незнакома`)
+      const found = await d.comfy.findOutput(prefix, exts, row.submissions + 1)
+      if (found) {
+        log(`шаг ${seq}: ComfyUI забыл задачу, но файл ${found.filename} лежит — забираю его, заново не считаю`)
+        span.setAttribute('sepia.output.recovered', true)
+        return { recovered: found }
+      }
+      if (row.submissions >= MAX_SUBMISSIONS) throw new StepUnknown(`шаг отправлялся ${row.submissions} раза, и каждый раз задача пропадала без результата — слать в четвёртый раз не буду`)
+      log(`шаг ${seq}: задачи ${jobId} у ComfyUI нет и файла нет — результата не будет, отправляю заново`)
+      span.addEvent('sepia.step.resubmit')
+      return 'resubmit' as const
+    }, { kind: SpanKind.CLIENT, judge: verdictOf })
+    if (seen === 'known') return { outcome: await waitFor(d, jobId, alive, limitMs) }
+    if (seen !== 'resubmit') return seen
   }
   if (d.stop?.()) throw new StopRequested(null) // «Стоп» уже нажат — новую задачу на карту не ставим
   const n = row.submissions + 1
   const promptId = stepPromptId(row.idempotency_key, n)
-  await mustWrite(d, lease, seq, { status: 'submitting', providerJobId: promptId, submissions: n }, null)
-  await d.comfy.submit(wf, promptId)
-  await mustWrite(d, lease, seq, { status: 'submitted', providerJobId: promptId }, { type: 'step.submitted', payload: { promptId, submission: n } })
-  return { outcome: await d.comfy.wait(promptId, alive, d.stop, limitMs) }
+  await inSpan('sepia.step.submit', { 'sepia.comfy.prompt_id': promptId, 'sepia.comfy.submission': n, ...comfyPeer(d) }, async () => {
+    await mustWrite(d, lease, seq, { status: 'submitting', providerJobId: promptId, submissions: n }, null)
+    await d.comfy.submit(wf, promptId)
+    await mustWrite(d, lease, seq, { status: 'submitted', providerJobId: promptId }, { type: 'step.submitted', payload: { promptId, submission: n } })
+  }, { kind: SpanKind.CLIENT, judge: verdictOf })
+  return { outcome: await waitFor(d, promptId, alive, limitMs) }
 }
 
 async function doStep(
-  d: ExecDeps, lp: LoadedPipeline, input: RunInput, lease: Lease, root: Root, seq: number,
+  d: RunDeps, lp: LoadedPipeline, input: RunInput, lease: Lease, root: Root, seq: number,
   item: string | number | null, variant: string | number | null, outPath: string, alive: () => boolean,
   budget: { limitMs: number; est: number; shape: StepShape | null },
 ) {
@@ -448,21 +607,26 @@ async function doStep(
     if (!alive()) throw new LeaseLost()
     const ours = fp.name === p.each?.param ? item : input.params[fp.name]
     if (typeof ours !== 'string') continue
-    // Файл с этого ПК (fs:) — сверяем с тем, что видели при постановке; загруженный — берём из uploads через guard.
-    let real: string
-    try {
-      real = isFsItem(ours)
-        ? (await openFsInput(d.config.roots, ours, input.fsMeta?.[ours])).real
-        : await readablePath(join(d.config.dataDir, 'uploads'), ours)
-    } catch (e) {
-      throw new StepFailure('input_changed', `входной файл «${isFsItem(ours) ? fsBase(ours) : ours}»: ${e instanceof Error ? e.message : String(e)}`)
-    }
-    // Имя во входе ComfyUI — из номера прогона и шага: повтор шага перезапишет тот же файл, а не наплодит новых.
-    const name = `${lease.runId}-${seq}-${fp.name}${extname(ours)}`
-    // ComfyUI на этом же компьютере — файл ложится в его input ссылкой (без предела размера и без сети); иначе — загрузка потоком.
-    values[fp.name] = d.config.comfyInputDir
-      ? await placeLocal(d.config.comfyInputDir, real, name)
-      : await d.comfy.upload(await openAsBlob(real), name)
+    // Загрузка входа — фаза `sepia.step.input` (шаг 8): ссылкой в input ComfyUI или по HTTP. Имени файла в спане нет.
+    const local = d.config.comfyInputDir
+    values[fp.name] = await inSpan('sepia.step.input', { 'sepia.input.param': fp.name, 'sepia.input.via': local ? 'link' : 'upload', ...(local ? {} : comfyPeer(d)) }, async (span) => {
+      // Файл с этого ПК (fs:) — сверяем с тем, что видели при постановке; загруженный — берём из uploads через guard.
+      let real: string
+      try {
+        real = isFsItem(ours)
+          ? (await openFsInput(d.config.roots, ours, input.fsMeta?.[ours])).real
+          : await readablePath(join(d.config.dataDir, 'uploads'), ours)
+      } catch (e) {
+        throw new StepFailure('input_changed', `входной файл «${isFsItem(ours) ? fsBase(ours) : ours}»: ${e instanceof Error ? e.message : String(e)}`)
+      }
+      // Имя во входе ComfyUI — из номера прогона и шага: повтор шага перезапишет тот же файл, а не наплодит новых.
+      const name = `${lease.runId}-${seq}-${fp.name}${extname(ours)}`
+      // ComfyUI на этом же компьютере — файл ложится в его input ссылкой (без предела размера и без сети); иначе — загрузка потоком.
+      if (local) return placeLocal(local, real, name)
+      const blob = await openAsBlob(real)
+      span.setAttribute('sepia.input.bytes', blob.size)
+      return d.comfy.upload(blob, name)
+    }, { kind: local ? SpanKind.INTERNAL : SpanKind.CLIENT, judge: verdictOf })
   }
   if (p.each && typeof item === 'number') values[p.each.param] = item // сиды
 
@@ -499,9 +663,12 @@ async function doStep(
   await collect(d, lp, lease, root, seq, outPath, tracked, alive, budget.shape)
 }
 
-/** Забрать результат задачи и записать шаг готовым: скачать, положить под именем из плана, `succeeded` и списание — одной транзакцией. */
+/**
+ * Забрать результат задачи и записать шаг готовым: скачать, положить под именем из плана, `succeeded` и списание — одной транзакцией.
+ * В трассе (шаг 8): скачивание и запись — фаза `sepia.step.collect`, сама запись шага — `sepia.step.settle` в `mustWrite`.
+ */
 async function collect(
-  d: ExecDeps, lp: LoadedPipeline, lease: Lease, root: Root, seq: number, outPath: string,
+  d: RunDeps, lp: LoadedPipeline, lease: Lease, root: Root, seq: number, outPath: string,
   tracked: Tracked | { recovered: ComfyFile }, alive: () => boolean, shape: StepShape | null = null,
 ) {
   const p = lp.pipeline
@@ -515,21 +682,23 @@ async function collect(
     file = tracked.outcome.files[0]
     gpuSeconds = tracked.outcome.gpuSeconds
   }
-  if (!file) throw new StepFailure('no_result', 'ComfyUI закончил, но файла результата нет')
-  const bytes = await d.comfy.download(file)
-  // Подобранный файл мог дописаться не до конца (карту выключили посреди записи): картинку проверяем, не берём битую.
-  if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)
   const done = { gpuSeconds }
-  // Через guard: готовое не затирается (имя занял чужой файл — станет -2), симлинк наружу не пройдёт. Между этой
-  // записью и записью «шаг готов» ниже — щель: умри воркер здесь, следующий придёт сюда же с теми же байтами, и
-  // placeOnce узнает свой файл по содержимому, а не положит рядом второй (урок 03, п. 3).
-  if (!alive()) throw new LeaseLost() // аренда ушла, пока качали: в папку результатов после этого не пишем
-  const placed = await placeOnce(root.path, outPath, bytes)
-  if (placed.reused) d.log?.(`шаг ${seq}: файл ${placed.rel} уже лежит с прошлой попытки — второй раз не пишу`)
-  const abs = placed.real
+  const { placed, media } = await inSpan('sepia.step.collect', {}, async (span) => {
+    if (!file) throw new StepFailure('no_result', 'ComfyUI закончил, но файла результата нет')
+    const bytes = await d.comfy.download(file)
+    // Подобранный файл мог дописаться не до конца (карту выключили посреди записи): картинку проверяем, не берём битую.
+    if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)
+    // Через guard: готовое не затирается (имя занял чужой файл — станет -2), симлинк наружу не пройдёт. Между этой
+    // записью и записью «шаг готов» ниже — щель: умри воркер здесь, следующий придёт сюда же с теми же байтами, и
+    // placeOnce узнает свой файл по содержимому, а не положит рядом второй (урок 03, п. 3).
+    if (!alive()) throw new LeaseLost() // аренда ушла, пока качали: в папку результатов после этого не пишем
+    const placed = await placeOnce(root.path, outPath, bytes)
+    if (placed.reused) d.log?.(`шаг ${seq}: файл ${placed.rel} уже лежит с прошлой попытки — второй раз не пишу`)
+    span.setAttributes({ 'sepia.output.bytes': bytes.length, 'sepia.output.reused': placed.reused })
+    return { placed, media: await mediaOf(p.kind, placed.real, bytes) }
+  }, { judge: verdictOf })
   outPath = placed.rel
 
-  const media = await mediaOf(p.kind, abs, bytes)
   const url = root.id === 'outputs'
     ? `/api/files/outputs/${outPath.split('/').map(encodeURIComponent).join('/')}`
     : `/api/fs/file?root=${encodeURIComponent(root.id)}&path=${encodeURIComponent(outPath)}`

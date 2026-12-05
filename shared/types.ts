@@ -266,7 +266,7 @@ export interface RunEvent {
   id: number
   runId: string
   type:
-    | 'run.queued'
+    | 'run.queued' // payload.steps; с телеметрией ещё payload.traceparent — контекст спана создания по W3C (шаг 8)
     | 'run.claimed'
     | 'run.waiting_comfy' // нет связи с ComfyUI: прогон отпущен назад в очередь, не провален (payload.since — с какого часа)
     | 'run.comfy_back' // ComfyUI снова отвечает: прежняя причина ожидания снята
