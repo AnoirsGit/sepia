@@ -26,7 +26,8 @@ test('есть web/dist: корень и неизвестные пути отд�
   assert.match((await app.inject({ url: '/runs/abc' })).headers['content-type'] as string, /application\/json/) // без Accept: html — это API
   assert.match((await app.inject({ url: '/runs/abc', headers: { accept: 'text/html' } })).body, /<title>sepia/) // переход браузера
   assert.match((await app.inject({ url: '/pipelines', headers: { accept: 'text/html,*/*' } })).body, /<title>sepia/)
-  assert.match((await app.inject({ url: '/journal' })).body, /<title>sepia/) // запасной путь на index.html
+  assert.match((await app.inject({ url: '/somewhere' })).body, /<title>sepia/) // запасной путь на index.html
+  assert.match((await app.inject({ url: '/journal', headers: { accept: 'text/html' } })).body, /<title>sepia/) // страница «Журнал», хотя /journal — ещё и API
   const js = await app.inject({ url: '/assets/app.js' })
   assert.match(js.headers['content-type'] as string, /javascript/)
   assert.equal(js.body, 'console.log(1)')

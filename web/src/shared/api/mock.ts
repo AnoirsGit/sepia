@@ -4,7 +4,7 @@
 import { familyFromName } from '@/shared/lib/family'
 import { unzipSync } from 'fflate'
 import type {
-  Api, ComfyBatch, ComfyJob, ComfyQueue, Executor, ExecutorState, GpuStatus, LoraFile, LoraUse, Media, ModelFile, ModelKind, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
+  Api, ComfyBatch, ComfyJob, ComfyQueue, Executor, ExecutorState, Failure, FailureRow, GpuStatus, LoraFile, LoraUse, Media, ModelFile, ModelKind, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
 } from '@contract'
 import upscale from '@pipelines/upscale/pipeline.json'
 import productScene from '@pipelines/product-scene/pipeline.json'
@@ -249,7 +249,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     return Array.from({ length: items.length * V }, (_, k) => ({
       runId, seq: k + 1, kind: 'generate' as const, status: 'pending' as const, idempotencyKey: `${runId}:${k + 1}`,
       providerJobId: null, item: items[Math.floor(k / V)]!, variant: vary ? vary.values[k % V]! : null,
-      result: null, error: null, updatedAt: iso(at), starred: false,
+      result: null, error: null, failure: null, updatedAt: iso(at), starred: false,
     }))
   }
 
@@ -444,7 +444,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const r5 = makeRec('brand-banner', { image1: 'cream.png', prompt: 'травы, тёмный камень', width: 1024, height: 1280 }, [7], t - 90 * min, 'failed')
     r5.run.error = 'нет файла модели: loras/qwen/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors'
     r5.run.attempt = 1
-    r5.steps[0]!.status = 'failed'; r5.steps[0]!.error = r5.run.error
+    r5.steps[0]!.status = 'failed'; r5.steps[0]!.error = r5.run.error; r5.steps[0]!.failure = 'graph_rejected'
     emit(r5, 'run.queued', {}, t - 90 * min)
     emit(r5, 'run.claimed', { worker: 'w1' }, t - 90 * min + 1000)
     emit(r5, 'step.failed', { seq: 1, error: r5.run.error }, t - 90 * min + 3000)
@@ -474,7 +474,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r8, 'step.submitted', { seq: 1 }, t - 6 * min + 2000)
     emit(r8, 'step.succeeded', { seq: 1, seconds: 49 }, t - 5 * min)
     emit(r8, 'run.reclaimed', { from: 'w1', to: 'w2', reason: 'воркер умер, аренда истекла' }, t - 4 * min)
-    r8.steps[1]!.status = 'unknown'; r8.steps[1]!.providerJobId = `cf-${hex(6)}`
+    r8.steps[1]!.status = 'unknown'; r8.steps[1]!.failure = 'outcome_unknown'; r8.steps[1]!.providerJobId = `cf-${hex(6)}`
     emit(r8, 'step.submitted', { seq: 2 }, t - 4 * min + 5000)
     emit(r8, 'step.unknown', { seq: 2, reason: 'ответ провайдера потерялся, сверка не нашла задачу' }, t - 3 * min)
     // Карта одна — активный прогон один: прогон с неизвестным шагом остановлен до ручной проверки, а не «идёт».
@@ -488,7 +488,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     r9.steps.forEach((s, i) => {
       s.providerJobId = `cf-${hex(6)}`
       emit(r9, 'step.submitted', { seq: s.seq }, t - 24 * min + i * 8000)
-      if (i === 2) { s.status = 'failed'; s.error = 'файл повреждён: не открывается как картинка'; emit(r9, 'step.failed', { seq: 3, error: s.error }, t - 24 * min + i * 8000 + 3000) }
+      if (i === 2) { s.status = 'failed'; s.failure = 'execution_error'; s.error = 'ComfyUI: файл повреждён, не открывается как картинка'; emit(r9, 'step.failed', { seq: 3, error: s.error, failure: s.failure, gpuSeconds: 1 }, t - 24 * min + i * 8000 + 3000) }
       else { s.status = 'succeeded'; s.result = placeholderMedia(placeholder(String(s.item)), 6); r9.run.spentCredits += 6; emit(r9, 'step.succeeded', { seq: s.seq, seconds: 6 }, t - 24 * min + i * 8000 + 6000) }
     })
     emit(r9, 'run.failed', { error: r9.run.error }, t - 23 * min)
@@ -604,7 +604,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     if (step.status === 'unknown') {
       // Сверка: спросили провайдера, задача у него есть — продолжаем ждать её, заново НЕ отправляем.
       if (--rec.unknownTicks > 0) return
-      step.status = 'submitted'
+      step.status = 'submitted'; step.failure = null
       emit(rec, 'step.reconciled', { seq: step.seq, found: true })
       return
     }
@@ -616,7 +616,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         rec.run.attempt += 1
         emit(rec, 'run.reclaimed', { from: 'w1', to: 'w2', reason: 'воркер умер, аренда истекла' })
       } else if (r < chaos.died + chaos.unknown) {
-        step.status = 'unknown'; rec.unknownTicks = 3
+        step.status = 'unknown'; step.failure = 'outcome_unknown'; rec.unknownTicks = 3
         emit(rec, 'step.unknown', { seq: step.seq, reason: 'ответ провайдера потерялся' })
         return
       }
@@ -915,6 +915,44 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
         renumber()
       }
       return view(r)
+    },
+
+    async journal(days) {
+      // Подделка считает те же числа, что сервер (server/src/journal.ts), по своим прогонам — грубее: без отметок времени
+      // «готово» берёт время последнего события.
+      const from = days > 0 ? now() - days * 86_400_000 : -Infinity
+      const rs = [...recs.values()].filter((r) => Date.parse(r.run.createdAt) >= from)
+      const has = (r: Rec, type: string) => r.events.some((e) => e.type === type)
+      const done = rs.filter((r) => r.run.status === 'succeeded')
+      const stopped = rs.filter((r) => r.run.status === 'cancelled').length
+      const flying = rs.filter((r) => r.run.status === 'queued' || r.run.status === 'running' || r.run.status === 'cancelling').length
+      const spent = rs.reduce((a, r) => a + r.run.spentCredits, 0)
+      const times = done.map((r) => Math.round((Date.parse(r.events.at(-1)?.createdAt ?? r.run.createdAt) - Date.parse(r.run.createdAt)) / 1000)).sort((a, b) => a - b)
+      const rank = (p: number) => times[Math.max(0, Math.ceil((p / 100) * times.length) - 1)]!
+      const groups = new Map<Failure, FailureRow & { ids: Set<string> }>()
+      for (const r of rs) for (const s of r.steps) {
+        if (!s.failure) continue
+        const g = groups.get(s.failure) ?? { failure: s.failure, steps: 0, runs: 0, gpuSeconds: 0, ids: new Set<string>(), last: { runId: r.run.id, seq: s.seq, error: s.error, at: s.updatedAt } }
+        g.steps++; g.ids.add(r.run.id); g.last = { runId: r.run.id, seq: s.seq, error: s.error, at: s.updatedAt }
+        groups.set(s.failure, g)
+      }
+      const pipes = new Map<string, { pipelineId: string; runs: number; gpuSeconds: number }>()
+      for (const r of rs) { const p = pipes.get(r.run.pipelineId) ?? { pipelineId: r.run.pipelineId, runs: 0, gpuSeconds: 0 }; p.runs++; p.gpuSeconds += r.run.spentCredits; pipes.set(r.run.pipelineId, p) }
+      const denominator = rs.length - stopped - flying
+      return {
+        days,
+        runs: { total: rs.length, succeeded: done.length, failed: rs.filter((r) => r.run.status === 'failed').length, cancelled: stopped, open: flying + rs.filter((r) => r.run.status === 'waiting_approval').length },
+        doneShare: denominator > 0 ? done.length / denominator : null,
+        counted: denominator,
+        gpuSeconds: Math.round(spent),
+        costPerDone: done.length ? spent / done.length : null,
+        timeToDone: times.length ? { p50: rank(50), p95: rank(95), n: times.length } : null,
+        asked: rs.filter((r) => has(r, 'run.waiting_approval') || r.steps.some((s) => s.status === 'unknown')).length,
+        resubmitted: 0,
+        failures: [...groups.values()].map(({ ids, ...g }) => ({ ...g, runs: ids.size })).sort((a, b) => b.steps - a.steps),
+        incidents: { comfyDown: rs.filter((r) => has(r, 'run.waiting_comfy')).length, reclaimed: rs.filter((r) => has(r, 'run.reclaimed')).length, stopped, overBudget: rs.filter((r) => has(r, 'run.waiting_approval')).length },
+        pipelines: [...pipes.values()].map((p) => ({ ...p, gpuSeconds: Math.round(p.gpuSeconds) })).sort((a, b) => b.gpuSeconds - a.gpuSeconds),
+      }
     },
 
     async approveRun(id, hash) {

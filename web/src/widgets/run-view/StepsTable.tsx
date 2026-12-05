@@ -2,6 +2,7 @@ import type { Preset, RunDetail, Step } from '@contract'
 import { itemLabel, variantLabel } from '@/shared/lib/labels'
 import { StepStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { UNKNOWN_EXPLAIN } from '@/entities/run/lib/status'
+import { FAILURE_TEXT } from '@/entities/run/lib/failure'
 import { formatDuration } from '@/shared/lib/format'
 
 // Ключ показываем коротко, как в макете: «…a91f:1»; целиком — в подсказке и для копирования.
@@ -56,7 +57,7 @@ function Row({ s, names, presets, progress }: { s: Step; names: Record<string, s
       {s.status === 'failed' && s.error && (
         <tr className="border-b border-line">
           <td />
-          <td colSpan={4} className="px-3 pb-2 text-st-fail">{s.error}</td>
+          <td colSpan={4} className="px-3 pb-2 text-st-fail">{s.failure && <span className="font-medium">{FAILURE_TEXT[s.failure].title}: </span>}{s.error}</td>
         </tr>
       )}
     </>

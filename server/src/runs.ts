@@ -189,13 +189,13 @@ export async function listRuns(pool: pg.Pool): Promise<Run[]> {
 
 interface StepRow {
   run_id: string; seq: number; kind: StepKind; status: StepStatus; idempotency_key: string
-  provider_job_id: string | null; result: Step['result']; error: string | null; starred: boolean; updated_at: Date
+  provider_job_id: string | null; result: Step['result']; error: string | null; failure: Step['failure']; starred: boolean; updated_at: Date
 }
 
 function toStep(runId: string, input: RunInput, s: StepRow): Step {
   return {
     runId, seq: s.seq, kind: s.kind, status: s.status, idempotencyKey: s.idempotency_key,
-    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, starred: s.starred, updatedAt: s.updated_at.toISOString(),
+    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, failure: s.failure, starred: s.starred, updatedAt: s.updated_at.toISOString(),
   }
 }
 

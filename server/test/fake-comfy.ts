@@ -16,14 +16,18 @@ export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA
  * идущую прерывает (в истории — `execution_interrupted` с отметкой времени), на законченную и незнакомую отвечает
  * `{cancelled:false}`. `foreign(ms)` — чужая задача, которая занимает карту: наши встают за ней и ждут. `cancelMode`:
  * `ignore` — принять «стоп» и не остановить, `drop` — оборвать соединение. В `forbidden` копится всё, что звать нельзя.
+ * Шаг 6: `uploadLimit` — файл больше стольких байт загрузка отвергает ответом 413, как настоящий с `--max-upload-size`;
+ * `uploads` — имена принятых файлов. `failWith` — с чем падает задача (`exception_type`, `exception_message`); в истории
+ * упавшей задачи, как у настоящего, есть отметки начала и ошибки — по ним видно, сколько карта отработала.
  */
 export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   const prompts: Array<{ id: string; prompt: any }> = []
   const queued = new Map<string, { startAt: number; at: number; tick: number; prompt: any; fail: boolean }>() // в очереди (до startAt) или считается
   const history = new Map<string, any>() // закончено; стирается restart()
   const disk = new Set<string>() // «subfolder/filename» в output; перезапуск не стирает
-  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop', gpuMs: 2500 } // gpuMs — сколько «карта считала» по отметкам в истории // failNext — сколько следующих задач упадут с ошибкой исполнения
+  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop', gpuMs: 2500, uploadLimit: 0, failWith: { exception_message: 'нет памяти карты' } as Record<string, string> } // gpuMs — сколько «карта считала» по отметкам в истории // failNext — сколько следующих задач упадут с ошибкой исполнения
   const cancels: string[] = [] // номера задач, которые просили остановить
+  const uploads: string[] = [] // имена файлов, которые загрузка приняла
   const forbidden: string[] = [] // вызовы, которые задевают чужое: /interrupt, /free, правка очереди
   let busyUntil = 0 // до этого времени карту держит чужая задача
   let ticks = 0
@@ -41,7 +45,7 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
       const filename = `${prefix.slice(prefix.lastIndexOf('/') + 1)}_00001_.png`
       const failed = opts.fail || q.fail
       const status = failed
-        ? { status_str: 'error', completed: false, messages: [['execution_error', { exception_message: 'нет памяти карты' }]] }
+        ? { status_str: 'error', completed: false, messages: [['execution_start', { timestamp: q.at - flags.gpuMs }], ['execution_error', { ...flags.failWith, timestamp: q.at }]] }
         : { status_str: 'success', completed: true, messages: [['execution_start', { timestamp: q.at - flags.gpuMs }], ['execution_success', { timestamp: q.at }]] }
       if (!failed) disk.add(`${subfolder}/${filename}`)
       history.set(id, { status, outputs: { [saveId]: { images: [{ filename, subfolder, type: 'output' }] } } })
@@ -61,6 +65,8 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
     if (url.pathname === '/system_stats') return json(200, { devices: [] }) // воркер без gate спрашивает готовность напрямую
     if (url.pathname === '/upload/image') {
       const name = /filename="([^"]+)"/.exec(body.toString('latin1'))?.[1] ?? 'x.png'
+      if (flags.uploadLimit && body.length > flags.uploadLimit) { res.writeHead(413); return res.end() } // aiohttp: Request Entity Too Large
+      uploads.push(name)
       return json(200, { name, subfolder: 'sepia', type: 'input' })
     }
     if (url.pathname === '/prompt') {
@@ -108,7 +114,7 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   return {
-    url, prompts, disk, flags, cancels, forbidden,
+    url, prompts, disk, flags, cancels, forbidden, uploads,
     /** Чужая задача (владельца или другого агента) занимает карту на `ms`. Возвращает её номер. */
     foreign: (ms: number) => { const id = `чужая-${++n}`; busyUntil = Date.now() + ms; queued.set(id, { startAt: Date.now(), at: busyUntil, tick: ticks, prompt: {}, fail: false }); return id },
     /** Что с задачей: как ответил бы `/api/jobs/{id}`. */

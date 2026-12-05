@@ -7,6 +7,8 @@
 //
 // Чужие задачи в очереди ComfyUI не трогаем: ни /interrupt, ни /free, ни удаления (контракт, правило 8).
 
+import type { Failure } from '../../../shared/types.ts'
+
 export interface ComfyFile {
   filename: string
   subfolder: string
@@ -18,15 +20,22 @@ export interface ComfyOutcome {
   gpuSeconds: number // по отметкам самого ComfyUI: от начала до конца исполнения, без ожидания в очереди
 }
 
-export class ComfyError extends Error {}
+/**
+ * Ответ ComfyUI, который не «готово». `failure` — вид сбоя из закрытого списка (шаг 6), его ставит тот, кто понял, что
+ * случилось; по умолчанию — служебный вызов ответил не так. `gpuSeconds` — сколько карта отработала до сбоя.
+ */
+export class ComfyError extends Error {
+  readonly failure: Failure
+  readonly gpuSeconds: number
+  constructor(message: string, failure: Failure = 'provider_error', gpuSeconds = 0) { super(message); this.failure = failure; this.gpuSeconds = gpuSeconds }
+}
 
 /** Задача, которую мы ждали, пропала из очереди и истории ComfyUI (перезапуск, чистка истории). Это повод сверить, не повод ждать вечно. */
 export class ComfyJobLost extends ComfyError {}
 
 /** Задачу прервали (`execution_interrupted`): по нашему «Стоп» или руками в ComfyUI. Сколько карта успела поработать — в `gpuSeconds`. */
 export class ComfyInterrupted extends ComfyError {
-  gpuSeconds: number
-  constructor(gpuSeconds: number) { super('задачу прервали в ComfyUI до конца расчёта'); this.gpuSeconds = gpuSeconds }
+  constructor(gpuSeconds: number) { super('задачу прервали в ComfyUI до конца расчёта', 'interrupted', gpuSeconds) }
 }
 
 /** Пока ждали задачу, человек нажал «Стоп» (шаг 4). Не ошибка ComfyUI: исполнитель дальше гасит задачу по её номеру. */
@@ -143,7 +152,8 @@ export class ComfyClient {
       })
     }
     return callIdle(`${this.base}/upload/image`, { method: 'POST', headers: { 'content-type': `multipart/form-data; boundary=${boundary}` } }, this.idleMs, async (res) => {
-      if (res.status === 413) throw new ComfyError('файл больше, чем принимает ComfyUI: --max-upload-size')
+      // 02.12: три видео упали здесь. Починка уже есть — ComfyUI на этом же ПК получает файл ссылкой в свой input.
+      if (res.status === 413) throw new ComfyError('файл больше, чем принимает загрузка ComfyUI (--max-upload-size). ComfyUI на этом же ПК — запустите воркер с COMFY_INPUT_DIR=<папка input ComfyUI>, и файл ляжет туда ссылкой, без загрузки', 'input_too_large')
       if (!res.ok) throw new ComfyError(`загрузка файла: ответ ${res.status}`)
       const j = (await res.json()) as { name: string; subfolder?: string }
       return j.subfolder ? `${j.subfolder}/${j.name}` : j.name
@@ -162,7 +172,7 @@ export class ComfyClient {
     })
     const j = (await res.json().catch(() => ({}))) as { prompt_id?: string; error?: { message?: string }; node_errors?: unknown }
     if (!res.ok || !j.prompt_id) {
-      throw new ComfyError(`граф не принят: ${j.error?.message ?? res.status} ${j.node_errors ? JSON.stringify(j.node_errors).slice(0, 300) : ''}`)
+      throw new ComfyError(`граф не принят: ${j.error?.message ?? res.status} ${j.node_errors ? JSON.stringify(j.node_errors).slice(0, 300) : ''}`, 'graph_rejected')
     }
     return j.prompt_id
   }
@@ -266,6 +276,14 @@ export class ComfyClient {
   }
 }
 
+/**
+ * Не хватило памяти карты. PyTorch называет это `torch.OutOfMemoryError` (у старых — `torch.cuda.OutOfMemoryError`) и
+ * пишет «out of memory» в тексте; ноды, которые ловят его сами и бросают своё, оставляют только текст.
+ */
+export function isOutOfMemory(type: string, message: string): boolean {
+  return /OutOfMemory/i.test(type) || /out of memory|\bOOM\b/i.test(message)
+}
+
 interface HistoryEntry {
   status?: { status_str?: string; completed?: boolean; messages?: Array<[string, Record<string, unknown>]> }
   outputs?: Record<string, Record<string, unknown>>
@@ -281,8 +299,11 @@ function parse(entry: HistoryEntry): ComfyOutcome {
       const worked = at('execution_interrupted') - at('execution_start')
       throw new ComfyInterrupted(Number.isFinite(worked) ? Math.max(0, worked / 1000) : 0)
     }
+    // Упала сама. Карта работала от начала до ошибки — это время списывается, как у прерванной (шаг 6; до него шло 0).
     const err = msgs.find(([t]) => t === 'execution_error')?.[1]
-    throw new ComfyError(`ComfyUI: ${String(err?.exception_message ?? 'ошибка исполнения').trim().slice(0, 300)}`)
+    const text = String(err?.exception_message ?? 'ошибка исполнения').trim()
+    const worked = at('execution_error') - at('execution_start')
+    throw new ComfyError(`ComfyUI: ${text.slice(0, 300)}`, isOutOfMemory(String(err?.exception_type ?? ''), text) ? 'out_of_memory' : 'execution_error', Number.isFinite(worked) ? Math.max(0, worked / 1000) : 0)
   }
   const ms = at('execution_success') - at('execution_start')
   const files: ComfyFile[] = []

@@ -28,6 +28,7 @@ import { applyNodes } from './nodes.ts'
 import { mergeValues } from './effective.ts'
 import { placeOnce, readablePath, takenIn } from './guard.ts'
 import { fsBase, isFsItem, openFsInput } from './fsitems.ts'
+import { failureOf, StepFailure } from './failures.ts'
 import { placeLocal } from './localinput.ts'
 import type { Root } from './roots.ts'
 import { planOutputs } from './naming.ts'
@@ -213,10 +214,9 @@ async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Pr
         if (settled) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, settled, alive) // успела досчитаться — результат не теряем
       } catch (e) {
         if (e instanceof LeaseLost || e instanceof ComfyUnreachable) throw e
-        if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message }, { type: 'step.unknown', payload: { reason: e.message } }); throw e }
+        if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } }); throw e }
         failed++
-        const msg = e instanceof Error ? e.message : String(e)
-        await mustWrite(d, lease, s.seq, { status: 'failed', error: msg }, { type: 'step.failed', payload: { error: msg } })
+        await writeFailed(d, lease, s.seq, e)
       }
       continue
     }
@@ -246,19 +246,18 @@ async function executeSteps(d: ExecDeps, lease: Lease, alive: () => boolean): Pr
       if (e instanceof StepOverdue) { failed++; log(`шаг ${s.seq} упал: ${e.message}`); continue } // срок вышел: шаг погашен и записан
       if (e instanceof StepStopped) { stopped = true; continue } // шаг остановлен и записан — дальше только разбор оставшихся
       // Провайдер не подтвердил остановку до срока: задача могла остаться на карте. Шаг `unknown`, прогон — `failed` (воркер).
-      if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message }, { type: 'step.unknown', payload: { reason: e.message } }); throw e }
+      if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } }); throw e }
       if (e instanceof StepUnknown) {
         unknown++
         log(`шаг ${s.seq}: исход неизвестен: ${e.message}`)
         if (!alive()) return
-        await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message }, { type: 'step.unknown', payload: { reason: e.message } })
+        await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } })
         continue
       }
       failed++
-      const msg = e instanceof Error ? e.message : String(e)
-      log(`шаг ${s.seq} упал: ${msg}`)
+      log(`шаг ${s.seq} упал: ${failureOf(e).failure}: ${failureOf(e).message}`)
       if (!alive()) return
-      await mustWrite(d, lease, s.seq, { status: 'failed', error: msg }, { type: 'step.failed', payload: { error: msg } })
+      await writeFailed(d, lease, s.seq, e)
     }
   }
   // «Стоп» мог прийти и после последнего шага: человеку обещали остановку — итог `cancelled`, готовое остаётся готовым.
@@ -278,6 +277,16 @@ async function mustWrite(d: ExecDeps, lease: Lease, seq: number, ...rest: [Param
   if (!(await writeStep(d.pool, lease, seq, ...rest))) throw new LeaseLost()
 }
 
+/**
+ * Записать упавший шаг (шаг 6): вид из закрытого списка, текст для человека, и списать секунды, которые карта
+ * отработала до сбоя, — она работала. В событии те же три вещи: по ним журнал считает сбои по видам.
+ */
+async function writeFailed(d: ExecDeps, lease: Lease, seq: number, e: unknown): Promise<void> {
+  const f = failureOf(e)
+  const secs = Math.round(f.gpuSeconds * 10) / 10
+  await mustWrite(d, lease, seq, { status: 'failed', error: f.message, failure: f.failure }, { type: 'step.failed', payload: { error: f.message, failure: f.failure, gpuSeconds: secs } }, f.gpuSeconds)
+}
+
 /** Шаг остановлен по «Стоп», и это уже записано в его строке. */
 class StepStopped extends Error {}
 
@@ -285,7 +294,7 @@ class StepStopped extends Error {}
 class StepOverdue extends Error {}
 
 /** Как записать шаг, чью задачу погасили: по «Стоп» — `cancelled`, по сроку — `failed`. Время карты списывается в обоих случаях. */
-interface StopAs { status: 'cancelled' | 'failed'; error: string }
+interface StopAs { status: 'cancelled' | 'failed'; error: string; failure?: 'deadline' }
 
 /** ComfyUI не подтвердил остановку задачи до срока (молчит или продолжает считать). Не «нет связи»: прогон в очередь не возвращается. */
 export class StopUnconfirmed extends Error {}
@@ -309,8 +318,8 @@ async function stopAtProvider(d: ExecDeps, lease: Lease, seq: number, promptId: 
   const log = d.log ?? (() => {})
   const cancelled = async (gpuSeconds: number) => {
     const secs = Math.round(gpuSeconds * 10) / 10
-    await mustWrite(d, lease, seq, { status: as.status, error: as.error },
-      as.status === 'cancelled' ? { type: 'step.cancelled', payload: { gpuSeconds: secs, ...(promptId ? { promptId } : {}) } } : { type: 'step.failed', payload: { error: as.error, gpuSeconds: secs, ...(promptId ? { promptId } : {}) } }, gpuSeconds)
+    await mustWrite(d, lease, seq, { status: as.status, error: as.error, failure: as.failure ?? null },
+      as.status === 'cancelled' ? { type: 'step.cancelled', payload: { gpuSeconds: secs, ...(promptId ? { promptId } : {}) } } : { type: 'step.failed', payload: { error: as.error, failure: as.failure, gpuSeconds: secs, ...(promptId ? { promptId } : {}) } }, gpuSeconds)
     return null
   }
   if (!promptId) return cancelled(0) // до отправки не дошло — гасить нечего
@@ -440,9 +449,14 @@ async function doStep(
     const ours = fp.name === p.each?.param ? item : input.params[fp.name]
     if (typeof ours !== 'string') continue
     // Файл с этого ПК (fs:) — сверяем с тем, что видели при постановке; загруженный — берём из uploads через guard.
-    const real = isFsItem(ours)
-      ? (await openFsInput(d.config.roots, ours, input.fsMeta?.[ours])).real
-      : await readablePath(join(d.config.dataDir, 'uploads'), ours)
+    let real: string
+    try {
+      real = isFsItem(ours)
+        ? (await openFsInput(d.config.roots, ours, input.fsMeta?.[ours])).real
+        : await readablePath(join(d.config.dataDir, 'uploads'), ours)
+    } catch (e) {
+      throw new StepFailure('input_changed', `входной файл «${isFsItem(ours) ? fsBase(ours) : ours}»: ${e instanceof Error ? e.message : String(e)}`)
+    }
     // Имя во входе ComfyUI — из номера прогона и шага: повтор шага перезапишет тот же файл, а не наплодит новых.
     const name = `${lease.runId}-${seq}-${fp.name}${extname(ours)}`
     // ComfyUI на этом же компьютере — файл ложится в его input ссылкой (без предела размера и без сети); иначе — загрузка потоком.
@@ -474,7 +488,7 @@ async function doStep(
       // итог у провайдера: успела досчитаться — результат берём, прервана — шаг `failed`, отработанное списано.
       if (e instanceof StepDeadline) {
         const why = `срок шага вышел: карта считала дольше ${Math.round(e.limitMs / 1000)} с при оценке ${budget.est} с`
-        const settled = await stopAtProvider(d, lease, seq, e.promptId, alive, { status: 'failed', error: why })
+        const settled = await stopAtProvider(d, lease, seq, e.promptId, alive, { status: 'failed', error: why, failure: 'deadline' })
         if (!settled) throw new StepOverdue(why)
         tracked = settled
         break
@@ -501,7 +515,7 @@ async function collect(
     file = tracked.outcome.files[0]
     gpuSeconds = tracked.outcome.gpuSeconds
   }
-  if (!file) throw new Error('ComfyUI закончил, но файла результата нет')
+  if (!file) throw new StepFailure('no_result', 'ComfyUI закончил, но файла результата нет')
   const bytes = await d.comfy.download(file)
   // Подобранный файл мог дописаться не до конца (карту выключили посреди записи): картинку проверяем, не берём битую.
   if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)

@@ -18,6 +18,26 @@ export type StepStatus = 'pending' | 'submitting' | 'submitted' | 'succeeded' | 
 /** Слова курса. У нас работает `generate` (один на файл) и позже `assemble` — собрать результаты. */
 export type StepKind = 'plan' | 'quote' | 'approve' | 'generate' | 'assemble'
 
+/**
+ * Почему шаг упал — закрытый список (шаг 6). Тот же список — в ограничении базы `steps_failure_check`
+ * (db/migrations/006_step_failure.sql); тест сверяет одно с другим. У шага `failed` и `unknown` причина есть всегда,
+ * у остальных её нет (`steps_failure_needed`). Новая причина — правка здесь, миграция и подпись в интерфейсе.
+ */
+export const FAILURES = [
+  'input_too_large', // ComfyUI не принял файл: больше, чем пускает его загрузка (--max-upload-size)
+  'input_changed', // входной файл пропал или изменился после постановки
+  'graph_rejected', // ComfyUI не принял граф: нет ноды, модели, вход не того вида
+  'out_of_memory', // не хватило памяти карты
+  'execution_error', // нода упала при расчёте — всё остальное, что сказал ComfyUI
+  'interrupted', // задачу прервали в ComfyUI не мы
+  'deadline', // срок шага вышел: считалась намного дольше оценки (шаг 5)
+  'no_result', // ComfyUI сказал «готово», а файла результата нет
+  'provider_error', // служебный вызов ComfyUI ответил не так, как обещает его API
+  'outcome_unknown', // исход неизвестен: проверить нечем, решает человек (правило 2)
+  'internal', // ошибка внутри sepia: код, диск. Непредусмотренный сбой попадает сюда — это повод его прочитать
+] as const
+export type Failure = (typeof FAILURES)[number]
+
 /** Вид параметра пайплайна: от него зависит поле в форме и проверка. */
 export type ParamType = 'text' | 'image' | 'video' | 'int' | 'seed' | 'select' | 'model' | 'lora'
 
@@ -137,8 +157,40 @@ export interface Step {
   result: ({ url: string; path: string; root?: string; gpuSeconds: number } & Media) | null
   /** Почему шаг упал; у `skipped` — почему пропущен («имя занято, save.onTaken = skip»). */
   error: string | null
+  /** Вид сбоя из закрытого списка: есть у `failed` и `unknown`, у остальных null (шаг 6). */
+  failure: Failure | null
   updatedAt: string
   starred: boolean // отмечен владельцем как лучший; хранится на сервере, чтобы телефон и компьютер видели одно
+}
+
+/**
+ * Журнал (шаг 6) — числа урока `agent-execution/06-failed-runs` по своим прогонам за период. Секунды — секунды карты
+ * по отметкам ComfyUI, то же, что кредиты. Прогон попадает в период по времени постановки.
+ */
+export interface Journal {
+  days: number // 0 — за всё время
+  runs: { total: number; succeeded: number; failed: number; cancelled: number; open: number } // open — ещё идут или ждут согласия
+  /** Доля выполненных: выполнено / (все − остановленные человеком − ещё идущие). Ждущие согласия — в знаменателе. null — делить не на что. */
+  doneShare: number | null
+  counted: number // знаменатель доли: сколько прогонов в ней считалось
+  gpuSeconds: number // списано за период по всем прогонам, включая упавшие и остановленные
+  costPerDone: number | null // все траты / число выполненных: брак — часть цены того, что дошло
+  /** Секунды от постановки до «готово» у выполненных, ближайшим рангом: p50 — середина, p95 — медленный хвост. */
+  timeToDone: { p50: number; p95: number; n: number } | null
+  asked: number // прогонов, где система спросила человека: согласие на цену или «исход неизвестен»
+  resubmitted: number // шагов, отправленных в ComfyUI больше одного раза (после падений и пропаж)
+  failures: FailureRow[] // упавшие шаги по видам, частые сверху
+  /** Что случалось, но провалом не стало: ComfyUI не отвечал, воркер умирал, человек остановил, бюджет — спросили. */
+  incidents: { comfyDown: number; reclaimed: number; stopped: number; overBudget: number }
+  pipelines: Array<{ pipelineId: string; runs: number; gpuSeconds: number }> // секунды карты по пайплайнам, дорогие сверху
+}
+
+export interface FailureRow {
+  failure: Failure
+  steps: number
+  runs: number
+  gpuSeconds: number // сколько карта отработала на эти шаги до сбоя (до шага 6 не записывалось — там 0)
+  last: { runId: string; seq: number; error: string | null; at: string } // последний случай: открыть и прочитать
 }
 
 /** Событие прогона. `id` растёт: по нему поток продолжается после обрыва (Last-Event-ID). */
@@ -523,6 +575,8 @@ export interface Api {
   getRun(id: string): Promise<RunDetail>
   cancelRun(id: string): Promise<Run>
   approveRun(id: string, paramsHash: string): Promise<Run>
+  /** Журнал (шаг 6): что было с прогонами за последние `days` суток; 0 — за всё время. */
+  journal(days: number): Promise<Journal>
   /**
    * Поток событий; возвращает функцию «отписаться». `afterId` — с какого события продолжать.
    * `onState` сообщает, есть ли связь: по нему интерфейс рисует «связь потеряна, переподключаюсь».

@@ -94,7 +94,8 @@ test('загрузка: тишина дольше срока — ComfyUnreachabl
     await assert.rejects(new ComfyClient(hang.url, 10, 100).upload(new Uint8Array(10), 'f.png'), ComfyUnreachable)
     const e = await new ComfyClient(big.url, 10, 1000).upload(new Uint8Array(10), 'f.png').catch((x) => x)
     assert.ok(e instanceof ComfyError && !(e instanceof ComfyUnreachable))
-    assert.match(e.message, /файл больше, чем принимает ComfyUI: --max-upload-size/)
+    assert.match(e.message, /файл больше, чем принимает загрузка ComfyUI \(--max-upload-size\)/)
+    assert.equal(e.failure, 'input_too_large')
   } finally { await hang.close(); await big.close() }
 })
 

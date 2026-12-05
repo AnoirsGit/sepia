@@ -166,7 +166,9 @@ test('один шаг упал у ComfyUI — готовые не теряютс
     const detail = (await getRun(db.pool, run.id))!
     assert.deepEqual(detail.steps.map((s) => s.status), ['succeeded', 'failed', 'succeeded'])
     assert.deepEqual(await outDir('один-упал'), ['a__upscale.png', 'c__upscale.png'])
-    assert.equal(detail.run.spentCredits, 6, 'за упавший шаг не списано')
+    // Упавший шаг тоже списан: карта считала его 2,5 с до ошибки (шаг 6; раньше упавший шаг был бесплатным).
+    assert.equal(detail.run.spentCredits, 9, 'два готовых по 3 и упавший 3')
+    assert.equal(detail.steps[1]!.failure, 'execution_error')
   } finally {
     await comfy.close()
   }

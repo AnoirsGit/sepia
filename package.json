@@ -21,6 +21,7 @@
     "start": "ops/start.sh",
     "worker": "npm run worker -w server",
     "import:workflow": "node ops/import-workflow.mjs",
-    "gate": "npm run gate -w server"
+    "gate": "npm run gate -w server",
+    "journal": "npm run journal -w server --"
   }
 }

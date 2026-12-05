@@ -19,4 +19,5 @@
 | 4 | [04-stop.md](04-stop.md) | ✅ 04.12.2026 |
 | 4б | [04b-event-stream.md](04b-event-stream.md) | ✅ 05.12.2026 |
 | 5 | [05-boundaries.md](05-boundaries.md) | ✅ 05.12.2026 |
+| 6 | [06-failures.md](06-failures.md) | ✅ 05.12.2026 |
 | 3 из дизайна 02.12 | [03-gate-and-comfy-lifecycle.md](03-gate-and-comfy-lifecycle.md) — запуск ComfyUI по требованию, «Играю до …», «Карта» | ✅ 02.12.2026 (живой запуск службы ждёт слова владельца) |

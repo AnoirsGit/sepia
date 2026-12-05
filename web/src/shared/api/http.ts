@@ -114,6 +114,7 @@ export function createHttpApi(): Api {
     getRun: (id) => call(`/runs/${encodeURIComponent(id)}`),
     cancelRun: (id) => call(`/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
     approveRun: (id, paramsHash) => call(`/runs/${encodeURIComponent(id)}/approve`, json({ paramsHash })),
+    journal: (days) => call(`/journal?days=${days}`),
     subscribe(runId, afterId, onEvent, onState) {
       // Браузер сам переподключается и шлёт Last-Event-ID; на самый первый раз номер идёт в адресе.
       const es = new EventSource(`${BASE}/runs/${encodeURIComponent(runId)}/events?afterId=${afterId}`)

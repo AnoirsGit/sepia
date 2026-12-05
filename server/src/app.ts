@@ -33,6 +33,7 @@ import { ping, schemaReady } from './db.ts'
 import { planOutputs } from './naming.ts'
 import { validateParams } from './quote.ts'
 import { quoteRun, runHash } from './estimate.ts'
+import { journal } from './journal.ts'
 import { BadUpload, mediaKindOf, readOriginal, storeUpload } from './uploads.ts'
 
 export const VERSION = '0.0.0'
@@ -625,6 +626,14 @@ export function buildApp(deps: Deps): FastifyInstance {
       const detail = (await getRun(pool!, req.params.id))!
       await withNames([detail.run])
       return detail.run
+    })
+
+    // Журнал (шаг 6): исходы, числа урока 06 и сбои по видам за последние `days` суток; 0 — за всё время.
+    r.get<{ Querystring: { days?: string } }>('/journal', async (req, reply) => {
+      if (needDb(reply)) return reply
+      const days = req.query.days === undefined ? 7 : Number(req.query.days)
+      if (!Number.isInteger(days) || days < 0 || days > 3650) return fail(reply, 400, 'bad_params', 'days — целое число суток от 0 (за всё время) до 3650.')
+      return journal(pool!, days)
     })
 
     // Поток событий прогона (шаг 4б). Первое подключение называет номер в адресе (`afterId`), при обрыве браузер сам

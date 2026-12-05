@@ -75,5 +75,6 @@ export const api: Api = {
   getRun: (id) => pick('getRun').getRun(id),
   cancelRun: (id) => pick('cancelRun').cancelRun(id),
   approveRun: (id, h) => pick('approveRun').approveRun(id, h),
+  journal: (d) => pick('journal').journal(d),
   subscribe: (id, after, cb, st) => pick('subscribe').subscribe(id, after, cb, st),
 }

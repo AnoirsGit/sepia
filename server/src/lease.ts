@@ -5,6 +5,7 @@
 // опоздавший узнает об этом из rowCount, ничего не испортив. Это «ограждающий номер» (fencing token).
 import type pg from 'pg'
 import { addEvent } from './runs.ts'
+import type { Failure } from '../../shared/types.ts'
 
 /** Что воркер держит на руках, пока ведёт прогон. Без attempt нельзя отличить себя от себя же прошлого. */
 export interface Lease {
@@ -272,7 +273,7 @@ export async function writeStep(
   pool: pg.Pool,
   lease: Lease,
   seq: number,
-  set: { status: string; providerJobId?: string | null; submissions?: number; result?: unknown; error?: string | null },
+  set: { status: string; providerJobId?: string | null; submissions?: number; result?: unknown; error?: string | null; failure?: Failure | null },
   event: { type: Parameters<typeof addEvent>[2]; payload?: Record<string, unknown> } | null, // null — запись без события (намерение отправить)
   spentSeconds = 0,
 ): Promise<boolean> {
@@ -297,9 +298,11 @@ export async function writeStep(
            error = $6,
            submissions = COALESCE($7, submissions),
            reserved_credits = CASE WHEN $8 THEN 0 ELSE reserved_credits END,
+           failure = $9,
            updated_at = now()
          WHERE run_id = $1 AND seq = $2`,
-        [lease.runId, seq, set.status, set.providerJobId ?? null, set.result === undefined ? null : JSON.stringify(set.result), set.error ?? null, set.submissions ?? null, settle],
+        // Вид сбоя пишется вместе со статусом: у failed и unknown он есть, у остальных стирается (ограничение базы, миграция 006).
+        [lease.runId, seq, set.status, set.providerJobId ?? null, set.result === undefined ? null : JSON.stringify(set.result), set.error ?? null, set.submissions ?? null, settle, set.failure ?? null],
       )
       if (event) await addEvent(c, lease.runId, event.type, { seq, ...(event.payload ?? {}) })
     }

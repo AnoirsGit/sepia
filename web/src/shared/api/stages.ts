@@ -58,12 +58,14 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   cancelRun: { live: true, stage: 4 },
   // Шаг 5: согласие на цену — одноразовое, со сроком, привязано к отпечатку запуска.
   approveRun: { live: true, stage: 5 },
+  // Шаг 6: журнал — исходы, числа урока 06, сбои по видам из закрытого списка.
+  journal: { live: true, stage: 6 },
   // Шаг 4б: поток событий с сервера — после обрыва продолжает с номера последнего полученного события.
   subscribe: { live: true, stage: 4 },
 }
 
-/** Экраны без своего метода в `Api`. Сравнение двух файлов с диска работает сразу (шаг 0), сравнение по прогону — с картинками карты (1б). */
-export const screenStages = { journal: 6 as Stage, compareRun: '1б' as Stage }
+/** Экраны без своего метода в `Api`. Сравнение по прогону — с картинками карты (1б). */
+export const screenStages = { compareRun: '1б' as Stage }
 
 export type ApiMode = 'mock' | 'http'
 export const apiMode: ApiMode = import.meta.env.VITE_API === 'http' ? 'http' : 'mock'
