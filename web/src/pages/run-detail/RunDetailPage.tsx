@@ -5,7 +5,7 @@ import { api, errorText } from '@/shared/api'
 import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
 import { RunStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { runTitle } from '@/entities/run/lib/summary'
-import { isFinished, isPartial } from '@/entities/run/lib/status'
+import { attemptNumber, isFinished, isPartial } from '@/entities/run/lib/status'
 import { stages } from '@/shared/api'
 import { ContactSheet } from '@/features/contact-sheet/ui/ContactSheet'
 import { buildFiles } from '@/features/compare/lib/files'
@@ -90,7 +90,7 @@ export function RunDetailPage() {
         <div>
           <h1 className="text-lg font-semibold">{runTitle(run, p)}</h1>
           <p className="mt-1 text-mute">
-            поставлен <span className="num">{formatClock(run.createdAt)}</span> · попытка <span className="num">{run.attempt}</span> · потрачено{' '}
+            поставлен <span className="num">{formatClock(run.createdAt)}</span> · попытка <span className="num">{attemptNumber(run)}</span> · потрачено{' '}
             <span className="num">{formatDuration(run.spentCredits)}</span> из <span className="num">{formatDuration(run.budgetCredits)}</span>
             {run.status === 'running' && <></>}
           </p>

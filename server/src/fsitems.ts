@@ -5,6 +5,7 @@ import { openAsBlob } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { FS_FOLDER_MAX, FS_ITEM_PREFIX } from '../../shared/types.ts'
+import { brokenMessage, checkImageFile } from './imagecheck.ts'
 import { GuardError, readablePath, resolveIn } from './guard.ts'
 import type { Root } from './roots.ts'
 import { mediaKindOf } from './uploads.ts'
@@ -56,6 +57,11 @@ async function stampOf(roots: Root[], item: string): Promise<{ stamp: FsStamp; i
     const s = await stat(real)
     if (s.isDirectory()) return { stamp: { size: 0, mtime: Math.floor(s.mtimeMs) }, isDir: true }
     if (!mediaKindOf(real)) throw new FsItemError(`«${item}»: это не картинка и не видео (png, jpg, webp, mp4, mov, webm, mkv, m4v).`)
+    // Шаг 6б: битая картинка не должна дойти до очереди (видео не проверяем — см. imagecheck.ts).
+    if (mediaKindOf(real) === 'image') {
+      const reason = await checkImageFile(real, s.size, s.mtimeMs)
+      if (reason) throw new FsItemError(`«${item}»: ${brokenMessage(reason)}.`)
+    }
     return { stamp: { size: s.size, mtime: Math.floor(s.mtimeMs) }, isDir: false }
   })
 }

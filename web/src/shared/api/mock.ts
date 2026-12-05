@@ -225,6 +225,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
   function emit(rec: Rec, type: RunEvent['type'], payload: Record<string, unknown> = {}, at = now()) {
     const ev: RunEvent = { id: ++eventId, runId: rec.run.id, type, payload, createdAt: iso(at) }
+    if (type === 'run.reclaimed') rec.run.reclaims += 1 // как у сервера: подборы после падения считаются по событиям
     // step.progress приходит только живьём и после переподключения не повторяется (docs/contract.md).
     if (type !== 'step.progress') rec.events.push(ev)
     for (const s of subs) if (s.runId === rec.run.id && streamUp && ev.id > s.lastId) { s.lastId = ev.id; s.cb(ev) }
@@ -387,7 +388,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     const p = pipelineOf(pipelineId)
     const run: Run = {
       id, pipelineId, status, params, items, vary, save, itemNames: Object.fromEntries(items.filter((i): i is string => typeof i === 'string').map((i) => [i, itemBase(i)])), loras: [], nodes: {}, steps: items.length * (vary?.values.length ?? 1), doneSteps: 0, budgetCredits: DEFAULT_BUDGET, spentCredits: 0,
-      attempt: 0, cancelRequested: false, error: null, position: null, reason: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
+      attempt: 0, reclaims: 0, cancelRequested: false, error: null, position: null, reason: null, createdAt: iso(createdAt), updatedAt: iso(createdAt),
     }
     const total = Math.min(8, Math.max(3, Math.round(p.estSeconds / 8)))
     // Имена считаем сразу, при постановке: так «Получится» и итог совпадают, а занятые имена видны следующему прогону.

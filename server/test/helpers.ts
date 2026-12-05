@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
 import { buildApp } from '../src/app.ts'
 import { loadConfig } from '../src/config.ts'
 import { loadPipelines } from '../src/pipelines.ts'
@@ -42,4 +43,22 @@ export async function testApp(overrides: Record<string, string> = {}) {
   const config = loadConfig({ MODELS_ROOT: modelsRoot, SEPIA_ROOTS: join(dataDir, 'нет-roots.json'), DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9', WEB_DIST: join(dataDir, 'web-dist'), ...overrides })
   const catalog = await loadPipelines(config.pipelinesDir)
   return { app: buildApp({ config, catalog, pool: null }), config, dataDir }
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(8)
+  head.writeUInt32BE(data.length, 0)
+  head.write(type, 4, 'latin1')
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0)
+  return Buffer.concat([head, data, crc])
+}
+
+/** Настоящий целый PNG w×h (серый, 8 бит): с шага 6б загрузка и входы `fs:` проверяют картинку целиком, подделок из пары байт больше нет. */
+export function wholePng(w = 64, h = 64): Buffer {
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8
+  const raw = Buffer.alloc((w + 1) * h)
+  for (let i = 0; i < raw.length; i++) raw[i] = (i * 7) & 255 // не сжимается в ноль, чтобы файл был заметным
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk('IHDR', ihdr), pngChunk('IDAT', deflateSync(raw)), pngChunk('IEND', Buffer.alloc(0))])
 }

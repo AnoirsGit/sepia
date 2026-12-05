@@ -111,6 +111,7 @@ const RUN_SELECT = `
   SELECT r.*,
     (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.seq > 0)::int AS steps_total,
     (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.seq > 0 AND s.status IN ('succeeded', 'failed', 'cancelled', 'skipped'))::int AS steps_done,
+    (SELECT count(*) FROM events e WHERE e.run_id = r.id AND e.type = 'run.reclaimed')::int AS reclaims,
     CASE WHEN r.status = 'queued' THEN
       (SELECT count(*) FROM runs q WHERE q.status = 'queued' AND (q.created_at, q.id) <= (r.created_at, r.id))::int
     END AS position,
@@ -120,7 +121,7 @@ const RUN_SELECT = `
   FROM runs r`
 
 interface RunRow {
-  id: string; status: RunStatus; input: RunInput; budget_credits: number; spent_credits: number; attempt: number
+  id: string; status: RunStatus; input: RunInput; budget_credits: number; spent_credits: number; attempt: number; reclaims: number
   cancel_requested: boolean; error: string | null; created_at: Date; updated_at: Date
   steps_total: number; steps_done: number; position: number | null; last_event: string | null
 }
@@ -157,6 +158,7 @@ function toRun(r: RunRow): Run {
     budgetCredits: r.budget_credits,
     spentCredits: r.spent_credits,
     attempt: r.attempt,
+    reclaims: r.reclaims,
     cancelRequested: r.cancel_requested,
     error: r.error,
     position: r.position,

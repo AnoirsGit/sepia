@@ -77,3 +77,9 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
     default: return type
   }
 }
+
+/**
+ * Номер попытки для человека (шаг 6б): первая — 1, каждая следующая — после падения воркера (`run.reclaimed`).
+ * `attempt` с сервера не годится: он считает захваты, и «ComfyUI не отвечает» давало «попытка 12» без единого падения.
+ */
+export const attemptNumber = (run: { reclaims: number }): number => run.reclaims + 1

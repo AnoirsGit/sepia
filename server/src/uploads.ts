@@ -1,5 +1,6 @@
 // Приём загрузок: картинка, видео или zip с картинками. Каждая картинка и каждое видео — отдельный Upload.
 // Видео не помещаем в память целиком: оно течёт из запроса прямо в файл.
+import { brokenMessage, checkImageBytes } from './imagecheck.ts'
 import { randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -78,6 +79,12 @@ export async function readOriginal(dataDir: string, name: string): Promise<strin
   }
 }
 
+/** Шаг 6б: целая ли картинка. Обрезанную ComfyUI «посчитал бы» и дал треть кадра; отказ — до записи на диск. */
+async function ensureWhole(label: string, bytes: Uint8Array): Promise<void> {
+  const reason = await checkImageBytes(bytes)
+  if (reason) throw new BadUpload(`«${label}»: ${brokenMessage(reason)}.`)
+}
+
 async function saveImage(dir: string, original: string, bytes: Uint8Array): Promise<Upload> {
   const name = storedName(extOf(original))
   const { handle } = await openNew(dir, name) // wx: чужое имя не затрётся, симлинк на месте имени не пройдёт
@@ -142,7 +149,7 @@ async function storeUploadFiles(dataDir: string, originalName: string, source: R
 
   const body = await readLimited(source, MAX_BYTES)
   if (body.length === 0) throw new BadUpload('Файл пустой.')
-  if (ext !== 'zip') return [await saveImage(dir, original, body)]
+  if (ext !== 'zip') { await ensureWhole(original, body); return [await saveImage(dir, original, body)] }
 
   let entries: Record<string, Uint8Array>
   try {
@@ -156,6 +163,7 @@ async function storeUploadFiles(dataDir: string, originalName: string, source: R
   const names = Object.keys(entries).sort()
   if (names.length === 0) throw new BadUpload('В архиве нет картинок (png, jpg, webp).')
   if (names.length > MAX_IMAGES) throw new BadUpload(`В архиве больше ${MAX_IMAGES} картинок.`)
+  for (const entry of names) await ensureWhole(entry, entries[entry]!) // сперва все: одна битая — отказ целиком, на диске ничего
   const out: Upload[] = []
   for (const entry of names) out.push(await saveImage(dir, cleanOriginal(entry), entries[entry]!)) // имя записи — только как подпись
   return out

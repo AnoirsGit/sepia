@@ -5,9 +5,9 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig } from '../src/config.ts'
-import { testApp } from './helpers.ts'
+import { testApp, wholePng } from './helpers.ts'
 
-const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 7, 0, 0, 0, 5, 8, 6, 0, 0, 0])
+const png = wholePng(7, 5)
 const post = (app: Awaited<ReturnType<typeof testApp>>['app'], url: string, payload: object) => app.inject({ method: 'POST', url, payload })
 
 test('OUTPUT_ROOT: по умолчанию внутри DATA_DIR, ~ раскрывается', () => {

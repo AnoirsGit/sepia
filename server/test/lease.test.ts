@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import type pg from 'pg'
-import { claim, finish, heartbeat } from '../src/lease.ts'
+import { claim, finish, heartbeat, release, type Lease } from '../src/lease.ts'
 import { createRun, getRun, itemOf, stepCount, type RunInput } from '../src/runs.ts'
 import { runOne } from '../src/worker.ts'
 import { loadPipelines } from '../src/pipelines.ts'
@@ -154,4 +154,26 @@ test('API: POST /runs создаёт прогон, GET /runs и /runs/:id его
   assert.equal((await app.inject({ url: `/api/runs/${run.id}` })).json().steps.length, 2)
   assert.equal((await app.inject({ url: '/api/runs/00000000-0000-0000-0000-000000000000' })).statusCode, 404)
   assert.equal((await app.inject({ method: 'POST', url: '/api/runs', payload: { pipelineId: 'нет-такого' } })).statusCode, 404)
+})
+
+// Шаг 6б, находка 3 (05.12): «попытка 12» у прогона, у которого воркер ни разу не падал. `attempt` считает захваты и остаётся
+// ограждающим номером; человеку нужно другое — сколько раз прогон подобрали после падения воркера (`reclaims`).
+test('reclaims считает только подборы после падения, а attempt — все захваты', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await db.pool.query("UPDATE runs SET status = 'cancelled', lease_owner = NULL, lease_until = NULL WHERE status IN ('queued', 'running', 'cancelling')") // claim берёт самый старый: чужие прогоны прежних тестов не мешают
+  const run = await newRun()
+  assert.equal(run.reclaims, 0)
+  for (let i = 0; i < 3; i++) { // три раза «ComfyUI не отвечает»: воркер жив, прогон возвращается в очередь
+    const got: Lease = (await claim(db.pool, "w1", 60))!
+    assert.equal(await release(db.pool, got, 'ComfyUI не отвечает'), true)
+  }
+  const fourth = (await claim(db.pool, 'w1', 60))!
+  assert.equal(fourth.attempt, 4, 'захватов четыре: ограждающий номер растёт, как и раньше')
+  assert.equal((await getRun(db.pool, run.id))!.run.reclaims, 0, 'а воркер не падал ни разу')
+  await db.pool.query("UPDATE runs SET lease_until = now() - interval '1 second' WHERE id = $1", [run.id]) // воркер умер
+  const fifth = (await claim(db.pool, 'w2', 60))!
+  assert.equal(fifth.attempt, 5)
+  const after = (await getRun(db.pool, run.id))!.run
+  assert.equal(after.reclaims, 1)
+  assert.equal(after.attempt, 5)
 })

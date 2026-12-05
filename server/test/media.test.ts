@@ -8,7 +8,7 @@ import { Readable } from 'node:stream'
 import { probeVideo } from '../src/probe.ts'
 import { parseRange } from '../src/files.ts'
 import { storeUpload } from '../src/uploads.ts'
-import { testApp } from './helpers.ts'
+import { testApp, wholePng } from './helpers.ts'
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true } catch { return false } })()
 
@@ -71,7 +71,7 @@ test('оборванная загрузка видео не оставляет �
 
 test('картинка в загрузке получает размер из заголовка', async () => {
   const { app } = await testApp()
-  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 7, 0, 0, 0, 5, 8, 6, 0, 0, 0])
+  const png = wholePng(7, 5)
   const [u] = (await app.inject({ method: 'POST', url: '/uploads?name=a.png', headers: { 'content-type': 'image/png' }, payload: Buffer.from(png) })).json()
   assert.deepEqual({ kind: u.kind, width: u.width, height: u.height, seconds: u.seconds, bytes: u.bytes }, { kind: 'image', width: 7, height: 5, seconds: null, bytes: png.length })
 })

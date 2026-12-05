@@ -25,7 +25,7 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   const queued = new Map<string, { startAt: number; at: number; tick: number; prompt: any; fail: boolean }>() // в очереди (до startAt) или считается
   const history = new Map<string, any>() // закончено; стирается restart()
   const disk = new Set<string>() // «subfolder/filename» в output; перезапуск не стирает
-  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop', gpuMs: 2500, uploadLimit: 0, failWith: { exception_message: 'нет памяти карты' } as Record<string, string> } // gpuMs — сколько «карта считала» по отметкам в истории // failNext — сколько следующих задач упадут с ошибкой исполнения
+  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop', gpuMs: 2500, uploadLimit: 0, rejectEarly: false, failWith: { exception_message: 'нет памяти карты' } as Record<string, string> } // gpuMs — сколько «карта считала» по отметкам в истории // failNext — сколько следующих задач упадут с ошибкой исполнения
   const cancels: string[] = [] // номера задач, которые просили остановить
   const uploads: string[] = [] // имена файлов, которые загрузка приняла
   const forbidden: string[] = [] // вызовы, которые задевают чужое: /interrupt, /free, правка очереди
@@ -52,6 +52,8 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
     }
   }
   const server: Server = createServer(async (req, res) => {
+    // Шаг 6б, rejectEarly: как aiohttp с --max-upload-size — 413 сразу по заголовку, тело не читается и не сливается.
+    if (flags.rejectEarly && req.url === '/upload/image') { res.writeHead(413); return void res.end() }
     const chunks: Buffer[] = []
     try {
       for await (const c of req) chunks.push(c as Buffer)

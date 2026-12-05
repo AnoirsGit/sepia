@@ -3,9 +3,9 @@ import { test } from 'node:test'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { zipSync, strToU8 } from 'fflate'
-import { testApp } from './helpers.ts'
+import { testApp, wholePng } from './helpers.ts'
 
-const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+const png = wholePng(7, 5)
 
 test('одна картинка — один Upload, и файл отдаётся обратно', async () => {
   const { app, dataDir } = await testApp()

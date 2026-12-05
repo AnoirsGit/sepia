@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { buildApp } from '../src/app.ts'
 import { loadConfig } from '../src/config.ts'
 import { loadPipelines } from '../src/pipelines.ts'
-import { repoPipelines } from './helpers.ts'
+import { repoPipelines, wholePng } from './helpers.ts'
 import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
 
-const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 7, 0, 0, 0, 5, 8, 6, 0, 0, 0])
+const png = wholePng(7, 5)
 let db: TestDb | null = null
 let app: ReturnType<typeof buildApp>
 before(async () => {

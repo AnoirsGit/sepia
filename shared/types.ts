@@ -134,7 +134,8 @@ export interface Run {
   doneSteps: number // сколько из них закончено — чтобы список очереди не запрашивал каждый прогон отдельно
   budgetCredits: number
   spentCredits: number
-  attempt: number // сколько раз прогон брали в работу
+  attempt: number // сколько раз прогон брали в работу: ограждающий номер аренды, растёт и при «ComfyUI не отвечает»; человеку не показывается
+  reclaims: number // сколько раз прогон подобрали после падения воркера (события `run.reclaimed`): «попытка» в интерфейсе = это + 1
   cancelRequested: boolean
   error: string | null
   position: number | null // место в очереди, пока queued

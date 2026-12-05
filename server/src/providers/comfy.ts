@@ -74,7 +74,8 @@ const unreachable = (e: unknown) => new ComfyUnreachable(`ComfyUI не отве�
 async function callIdle<T>(url: string, init: RequestInit, idleMs: number, run: (res: Response, touch: () => void) => Promise<T>, body?: (touch: () => void) => BodyInit): Promise<T> {
   const ac = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
-  const touch = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(new Error(`${idleMs / 1000} с без данных`)), idleMs) }
+  let finished = false // после конца вызова тело запроса могло ещё дёрнуть touch — нового таймера тишины заводить нельзя
+  const touch = () => { if (finished) return; clearTimeout(timer); timer = setTimeout(() => ac.abort(new Error(`${idleMs / 1000} с без данных`)), idleMs) }
   touch()
   try {
     const res = await fetch(url, { ...init, ...(body ? { body: body(touch), duplex: 'half' } : {}), signal: ac.signal } as RequestInit)
@@ -84,7 +85,13 @@ async function callIdle<T>(url: string, init: RequestInit, idleMs: number, run: 
     if (e instanceof ComfyError) throw e
     throw unreachable(ac.signal.aborted ? ac.signal.reason : e)
   } finally {
+    finished = true
     clearTimeout(timer)
+    // Шаг 6б: ответ получен и разобран (или отвергнут) — тело запроса больше не нужно. ComfyUI на 413 отвечает, не дочитав
+    // тело, а наш поток тела продолжал звать touch() и заново заводил таймер тишины — он и держал процесс после SIGTERM
+    // (`finished` выше). Отмена вдобавок закрывает сокет и останавливает поток тела. Ответ к этому месту уже прочитан
+    // целиком внутри `run`, так что ей нечего оборвать.
+    ac.abort()
   }
 }
 
