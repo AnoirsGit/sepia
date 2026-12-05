@@ -1,0 +1,16 @@
+{
+  "1": { "class_type": "LoadImage", "inputs": { "image": "input.png" }, "_meta": { "title": "Input image" } },
+  "2": {
+    "class_type": "RTXVideoSuperResolution",
+    "inputs": {
+      "images": ["1", 0],
+      "resize_type": "scale by multiplier",
+      "resize_type.scale": 2.0,
+      "quality": "ULTRA",
+      "strength": 1.0,
+      "image_encoding": "8-bit RGB"
+    },
+    "_meta": { "title": "RTX upscale" }
+  },
+  "3": { "class_type": "SaveImage", "inputs": { "images": ["2", 0], "filename_prefix": "sepia/rtx-upscale-image" }, "_meta": { "title": "Save" } }
+}

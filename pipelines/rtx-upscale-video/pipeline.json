@@ -1,0 +1,49 @@
+{
+  "id": "rtx-upscale-video",
+  "title": "Апскейл видео (NVIDIA RTX)",
+  "description": "Увеличить ролик апскейлером NVIDIA RTX Video Super Resolution: быстрый, без диффузии, звук и частота кадров сохраняются. Кусок 3 с 1504×1120 при 60 к/с в 2 раза — 20–40 с карты (замер 05.12). Деталей не дорисовывает: картинка как исходник, только крупнее.",
+  "kind": "video",
+  "params": [
+    {
+      "name": "video",
+      "type": "video",
+      "label": "Ролики",
+      "node": "Input video",
+      "input": "file",
+      "required": true,
+      "hint": "mp4, mov, webm. Кадры лежат в памяти несжатыми: длинный ролик гнать кусками"
+    },
+    {
+      "name": "scale",
+      "type": "int",
+      "label": "Во сколько раз",
+      "node": "RTX upscale",
+      "input": "resize_type.scale",
+      "default": 2,
+      "min": 2,
+      "max": 4,
+      "hint": "Целые 2–4 (сама нода берёт и дробные от 1 до 4)"
+    },
+    {
+      "name": "quality",
+      "type": "select",
+      "label": "Режим",
+      "node": "RTX upscale",
+      "input": "quality",
+      "default": "ULTRA",
+      "options": ["ULTRA", "HIGH", "MEDIUM", "LOW", "HIGHBITRATE_ULTRA", "HIGHBITRATE_HIGH", "HIGHBITRATE_MEDIUM", "HIGHBITRATE_LOW"],
+      "hint": "Без приставки — под сжатое видео, шум в исходнике усиливает; HIGHBITRATE_* — под чистое или сгенерированное, не сушит текстуру"
+    }
+  ],
+  "each": {
+    "param": "video",
+    "max": 50
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 4,
+  "estSeconds": 40,
+  "models": []
+}

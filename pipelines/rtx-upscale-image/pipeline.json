@@ -1,0 +1,49 @@
+{
+  "id": "rtx-upscale-image",
+  "title": "Апскейл фото (NVIDIA RTX)",
+  "description": "Увеличить картинку апскейлером NVIDIA RTX Video Super Resolution: быстро, без диффузии. Дал архив — увеличит каждую картинку. 896×1152 в 2 раза — меньше секунды карты (замер 05.12). Деталей не дорисовывает.",
+  "kind": "image",
+  "params": [
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Картинки",
+      "node": "Input image",
+      "input": "image",
+      "required": true,
+      "hint": "Одна картинка или zip с картинками"
+    },
+    {
+      "name": "scale",
+      "type": "int",
+      "label": "Во сколько раз",
+      "node": "RTX upscale",
+      "input": "resize_type.scale",
+      "default": 2,
+      "min": 2,
+      "max": 4,
+      "hint": "Целые 2–4 (сама нода берёт и дробные от 1 до 4)"
+    },
+    {
+      "name": "quality",
+      "type": "select",
+      "label": "Режим",
+      "node": "RTX upscale",
+      "input": "quality",
+      "default": "ULTRA",
+      "options": ["ULTRA", "HIGH", "MEDIUM", "LOW", "HIGHBITRATE_ULTRA", "HIGHBITRATE_HIGH", "HIGHBITRATE_MEDIUM", "HIGHBITRATE_LOW"],
+      "hint": "Без приставки — под сжатое изображение, шум усиливает; HIGHBITRATE_* — под чистое или сгенерированное"
+    }
+  ],
+  "each": {
+    "param": "image",
+    "max": 500
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 4,
+  "estSeconds": 1,
+  "models": []
+}
