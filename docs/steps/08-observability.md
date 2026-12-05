@@ -373,6 +373,33 @@ npm run obs:down
 `sepia.run` с этим `sepia.run.id`. `sepia.step.wait` должен быть почти всем временем шага, а
 `sepia.step.gpu_seconds` — совпасть со списанным в карточке прогона.
 
+**Проверено на карте** (06.12, 00:14, после слияния). Collector — `docker compose --profile obs up -d --pull never otel`.
+Gate, сервер и воркер перезапущены с `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` и
+`OTEL_METRIC_EXPORT_INTERVAL=10000`. Один апскейл RTX VSR поставлен через MCP (`npm run -s mcp:check … --start`), прогон
+`460f1f8e`. Дерево из лога Collector:
+
+```
+POST /api/runs        sepia-server  SERVER    76 мс  http.response.status_code=201
+├─ sepia.run.quote                             1 мс  sepia.quote.credits=1, basis=manifest
+└─ sepia.run.create                 PRODUCER  74 мс  ID a6cd02687198b1c9, trace 1cdb0e79…
+sepia.run              sepia-worker  CONSUMER 1632 мс  outcome=done, attempt=1; link → 1cdb0e79…/a6cd02687198b1c9 (created)
+├─ sepia.run.plan                              7 мс  est_seconds=1, from_history=false
+├─ sepia.run.approval                          2 мс
+└─ sepia.step                                1620 мс  status=succeeded, gpu_seconds=1.1, credits.charged=2
+   ├─ sepia.step.reserve                       1 мс  reserved=1, result=ok
+   ├─ sepia.step.input                         1 мс  via=link
+   ├─ sepia.step.submit            CLIENT     25 мс  server.address=127.0.0.1, server.port=8188
+   ├─ sepia.step.wait                       1547 мс  gpu_seconds=1.1, limit_seconds=21600
+   ├─ sepia.step.collect                      36 мс  output.bytes=10255522
+   └─ sepia.step.settle                        7 мс  status=succeeded, credits.charged=2
+```
+
+`sepia.step.wait` — 95% времени шага, как и ждали. Секунды карты в спане (1,1) и в гистограмме
+`sepia.step.gpu.duration` (count 1, sum 1,093) совпали с карточкой прогона. `sepia.credits.spent` = 2 = `spentCredits`
+прогона: шаг списывается вверх до целой секунды. Gate: `hw.gpu.memory.usage` 1 271 922 688 из
+`hw.gpu.memory.limit` 16 593 715 200 (`hw.id` gpu0). Потом всё вернул: три процесса без `OTEL_*`, `npm run obs:down`.
+Gate с работающим Collector вышел по SIGTERM за 0,25 с.
+
 ### Строка для собеседования
 
 «Каждый захват прогона — трасса OpenTelemetry: корень, по спану на шаг, в шаге фазы — бронь, загрузка, отправка,
