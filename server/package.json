@@ -14,15 +14,19 @@
     "check:pipelines": "node src/cli/check-pipelines.ts",
     "worker": "node src/worker-main.ts",
     "gate": "node src/gate-main.ts",
-    "journal": "node src/cli/journal.ts"
+    "journal": "node src/cli/journal.ts",
+    "mcp": "node src/mcp-main.ts",
+    "mcp:check": "node src/cli/mcp-check.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
     "fastify": "^5.0.0",
     "fflate": "^0.8.2",
     "pg": "^8.13.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.11.0",
     "typescript": "^5.7.0"
