@@ -22,6 +22,9 @@ before(async () => {
   outRoot = join(dataDir, 'outputs')
   const config = loadConfig({ DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9' })
   app = buildApp({ config, catalog: await loadPipelines(repoPipelines), pool: db.pool })
+  // Прогон создаётся только из загруженных файлов (05.12): кладём их в uploads заранее.
+  await mkdir(join(dataDir, 'uploads'))
+  for (let i = 0; i < 4; i++) await writeFile(join(dataDir, 'uploads', `f${i}.png`), 'x')
 })
 after(async () => { await db?.drop() })
 

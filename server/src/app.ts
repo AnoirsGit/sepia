@@ -187,13 +187,42 @@ export function buildApp(deps: Deps): FastifyInstance {
       }
       const found = checkRun(req, reply)
       if (!found) return null
-      const files = found.pipeline.params.filter((p) => p.type === 'image' || p.type === 'video').map((p) => req.params?.[p.name]).filter(isFsItem)
+      const fileSpecs = found.pipeline.params.filter((p) => p.type === 'image' || p.type === 'video')
+      const files = fileSpecs.map((p) => req.params?.[p.name]).filter(isFsItem)
       if (files.length) await stampParams(config.roots, files, meta)
+      // Пустое имя файла не бывает верным ни в оценке, ни в прогоне (05.12: так в очередь попали два прогона без файла).
+      if (fileSpecs.some((p) => p.name === found.pipeline.each?.param) && (req.items ?? []).some((v) => v === '')) {
+        fail(reply, 400, 'bad_params', 'В items пустое имя файла.')
+        return null
+      }
       return { found, req, meta }
     } catch (e) {
       if (e instanceof FsItemError) { fail(reply, 400, 'bad_params', e.message); return null }
       throw e
     }
+  }
+
+  /**
+   * Первое загруженное имя из запроса, которого нет в uploads, или null. Зовётся только при создании прогона (05.12):
+   * без неё прогон вставал в очередь и падал на шаге как input_changed — «Файла нет», хотя отказать можно было сразу.
+   * Оценка (/quote) файлов не требует: это цена «что если», карта по ней не тратится. Путь — через guard, как у воркера.
+   */
+  async function missingUpload(found: NonNullable<ReturnType<typeof checkRun>>, req: NewRun): Promise<string | null> {
+    const fileSpecs = found.pipeline.params.filter((p) => p.type === 'image' || p.type === 'video')
+    const eachIsFile = fileSpecs.some((p) => p.name === found.pipeline.each?.param)
+    const names = [
+      ...(eachIsFile ? req.items ?? [] : []),
+      ...fileSpecs.map((p) => req.params?.[p.name]),
+    ].filter((v): v is string => typeof v === 'string' && v !== '' && !isFsItem(v))
+    for (const name of new Set(names)) {
+      try {
+        await readablePath(join(config.dataDir, 'uploads'), name)
+      } catch (e) {
+        if (!(e instanceof GuardError)) throw e
+        return name
+      }
+    }
+    return null
   }
 
   /** Отказ guard → ответ. Выход за корень и «нет файла» — один и тот же 404: не подсказываем, что снаружи что-то есть. */
@@ -477,6 +506,8 @@ export function buildApp(deps: Deps): FastifyInstance {
       if (needDb(reply)) return reply
       const p = await prep(req.body, reply)
       if (!p) return reply
+      const gone = await missingUpload(p.found, p.req)
+      if (gone !== null) return fail(reply, 400, 'bad_params', `Файла «${gone}» нет среди загруженных — загрузите его снова.`)
       // Оценка считается при создании (шаг 5): выше лимита — прогон встаёт ждать согласия, а не в очередь.
       const quote = await quoteRun(pool, config, p.found, p.req, p.meta)
       return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote)]))[0])

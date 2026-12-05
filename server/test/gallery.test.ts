@@ -1,7 +1,7 @@
 // Лента главного экрана и имена файлов в прогонах — на настоящей базе.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildApp } from '../src/app.ts'
@@ -19,6 +19,9 @@ before(async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'sepia-gal-'))
   const config = loadConfig({ DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9' })
   app = buildApp({ config, catalog: await loadPipelines(repoPipelines), pool: db.pool })
+  // Файлы, положенные в uploads мимо POST /uploads: без записи об исходном имени. С 05.12 прогон без файла не создаётся.
+  await mkdir(join(dataDir, 'uploads'))
+  for (const f of ['нет-записи.png', 'a.png', 'b.png']) await writeFile(join(dataDir, 'uploads', f), png)
 })
 after(async () => { await db?.drop() })
 
@@ -58,4 +61,22 @@ test('/runs/recent: свежие сверху, с шагами, без собы�
   assert.equal((await app.inject({ url: '/runs/recent?limit=abc' })).statusCode, 400)
   assert.equal((await app.inject({ url: '/runs/recent?limit=1000' })).json().length >= 3, true) // потолок 100, не ошибка
   assert.equal((await app.inject({ url: '/runs/00000000-0000-0000-0000-000000000000' })).statusCode, 404)
+})
+
+// 05.12: прогон с пустым именем вставал в очередь и падал на шаге как input_changed («Файла нет»). Теперь отказ сразу:
+// пустое имя — и в оценке, и в прогоне; имени нет среди загруженных — при создании прогона (оценка — цена «что если»).
+test('прогон без загруженного файла не создаётся; пустое имя не принимает и оценка', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const was = (await app.inject({ url: '/runs' })).json().length
+  const gone = await post(['a.png', 'нет-такого.png'])
+  assert.equal(gone.statusCode, 400)
+  assert.match(gone.json().message, /«нет-такого\.png» нет среди загруженных/)
+  assert.equal((await post([''])).statusCode, 400)
+  assert.match((await post([''])).json().message, /пустое имя/)
+  const quote = await app.inject({ method: 'POST', url: '/quote', payload: { pipelineId: 'upscale', params: {}, items: [''] } })
+  assert.equal(quote.statusCode, 400)
+  assert.equal((await app.inject({ method: 'POST', url: '/quote', payload: { pipelineId: 'upscale', params: {}, items: ['нет-такого.png'] } })).statusCode, 200, 'оценка файла не требует')
+  assert.equal((await post(['../a.png'])).statusCode, 400, 'выход из uploads — тоже «нет среди загруженных»')
+  assert.equal((await app.inject({ url: '/runs' })).json().length, was, 'ни одного лишнего прогона')
+  assert.equal((await post(['a.png'])).statusCode, 201, 'загруженный файл проходит')
 })
