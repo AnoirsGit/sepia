@@ -65,12 +65,79 @@ export interface PipelineParam {
   hint?: string
 }
 
+/**
+ * Задача — что человек хочет сделать с файлом (шаг 6в): закрытый список, как `FAILURES`. Его же знает схема
+ * pipeline.json на сервере; подписи — `TASK_LABELS` в shared/tasks.ts. Новая задача — строка здесь и подпись там.
+ * `other` — «Другое»: сюда попадает пайплайн без `task` (например, свой, импортированный), иначе его нельзя было бы выбрать.
+ */
+export const TASKS = ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'other'] as const
+export type TaskId = (typeof TASKS)[number]
+
+/** Строка списка «Модель» в pipeline.json: человеческое название и одна строка описания. */
+export interface ModelChoice {
+  id: string // ключ модели, общий для пайплайнов: krea2-pn, qwen-edit-2511, seedvr2-3b
+  label: string // «Krea 2 · PN»
+  hint: string // «реализм, люди и кожа»
+  /** Значение параметра `model` этого пайплайна. Нет — модель зашита в граф (у «Товара в сцене» и «Баннера»). */
+  value?: string
+}
+
+/**
+ * «Все файлы с диска»: каждый файл вида параметра `model` (`GET /models?kind=`) становится строкой списка. Только у видов
+ * без семейств (`upscale`, `seedvr2`): чужого семейства там не бывает. `notes` — строка описания для знакомых файлов.
+ */
+export interface DiskChoice {
+  disk: true
+  notes?: Record<string, string>
+}
+
+/** Куда ведёт выбор «задача × модель»: обычный прогон. `params` — значение параметра модели; пусто — модель в графе. */
+export interface TaskTarget {
+  pipelineId: string
+  params: Record<string, string>
+}
+
+/** Галочка у модели («Доводить лица»): с ней прогон идёт через другой пайплайн той же модели. */
+export interface TaskToggle {
+  id: string
+  label: string
+  hint?: string
+  target: TaskTarget
+}
+
+/** Строка «Модель» в каталоге задач. */
+export interface TaskModel {
+  id: string // ключ из pipeline.json; у файла с диска — имя файла (4x-UltraSharp.pth)
+  label: string
+  hint: string
+  source: 'manifest' | 'disk' // объявлена в pipeline.json или найдена на диске
+  media: 'image' | 'video' | null // какие файлы ждёт пайплайн; null — файлов не ждёт
+  target: TaskTarget
+  toggles: TaskToggle[]
+}
+
+/** Задача каталога (`GET /tasks`): что видят форма и агент. Первая модель — по умолчанию. */
+export interface Task {
+  id: TaskId
+  label: string
+  models: TaskModel[]
+}
+
 /** Пайплайн — граф ComfyUI в API-формате плюс описание того, что в нём можно менять. */
 export interface Pipeline {
   id: string // имя папки в pipelines/
   title: string
   description: string
   kind: 'image' | 'video' | 'tool'
+  /** Задача, в которой пайплайн виден в форме (шаг 6в). Нет — попадает в «Другое» (`other`) одной строкой. */
+  task?: TaskId
+  /** Строки списка «Модель», которые даёт этот пайплайн в своей задаче. */
+  choices?: Array<ModelChoice | DiskChoice>
+  /**
+   * Галочка: этот пайплайн — та же модель, что базовый пайплайн задачи, и что-то сверху. `krea2-face` — это
+   * `krea2-i2i` и FaceDetailer, галочка «Доводить лица». Форма выбирает его, когда галочка стоит.
+   */
+  toggle?: { id: string; label: string; hint?: string }
   /**
    * Воркфлоу одного замысла в нескольких вариантах («простой», «с лицами», «только лица»): пайплайны с одним
    * `group.id` — варианты друг друга. Интерфейс показывает группу одним пунктом и переключает вариант на месте.
@@ -522,6 +589,8 @@ export interface Api {
   comfyQueue(): Promise<ComfyQueue>
   listPipelines(): Promise<Pipeline[]>
   getPipeline(id: string): Promise<Pipeline>
+  /** Каталог «задача × модель» (шаг 6в): задачи, их модели и галочки, у каждой — пайплайн и параметр, куда она ведёт. */
+  listTasks(): Promise<Task[]>
   /** Картинка, видео или zip с картинками. */
   upload(file: Blob, name: string): Promise<Upload[]>
   /** Папки, которые уже есть в корне результатов, — подсказки для поля «папка». */

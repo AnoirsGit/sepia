@@ -151,12 +151,19 @@ test('каталог: свои пайплайны читаются вторым 
   p.title = 'Мой апскейл'
   await writeFile(join(mine, 'upscale', 'pipeline.json'), JSON.stringify(p))
   await cp(join(repoPipelines, 'upscale'), join(mine, 'only-mine'), { recursive: true })
-  await writeFile(join(mine, 'only-mine', 'pipeline.json'), JSON.stringify({ ...p, id: 'only-mine' }))
+  // Импортированный граф задачи не знает (её не пишет importer) — он попадёт в «Другое» и ни с кем не спорит.
+  await writeFile(join(mine, 'only-mine', 'pipeline.json'), JSON.stringify({ ...p, id: 'only-mine', task: undefined, choices: undefined }))
   const c = await loadPipelines(repoPipelines, mine)
   assert.deepEqual(c.problems, [])
   assert.equal(c.items.get('upscale')!.pipeline.title, 'Мой апскейл')
   assert.ok(c.items.has('only-mine'))
   assert.ok(c.items.has('krea2-face'))
+  // Копия с той же задачей и теми же строками «Модель» работает, но каталог задач называет нестыковку (шаг 6в).
+  await writeFile(join(mine, 'only-mine', 'pipeline.json'), JSON.stringify({ ...p, id: 'only-mine' }))
+  const twin = await loadPipelines(repoPipelines, mine)
+  assert.ok(twin.items.has('only-mine'))
+  assert.match(twin.problems.join('\n'), /каталог задач: .*модель «4x-UltraSharp\.pth» есть и у/)
+  await writeFile(join(mine, 'only-mine', 'pipeline.json'), JSON.stringify({ ...p, id: 'only-mine', task: undefined, choices: undefined }))
   // нет папки своих — не ошибка
   assert.deepEqual((await loadPipelines(repoPipelines, join(mine, 'нет'))).problems, [])
   // сломанный свой не прячет встроенный

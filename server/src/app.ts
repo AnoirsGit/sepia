@@ -21,6 +21,7 @@ import type pg from 'pg'
 import type { ApiError, NewRun, OutputPlan, PipelineParam, Run } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog } from './pipelines.ts'
+import { buildTasks, diskKinds } from '../../shared/tasks.ts'
 import { sendFile } from './files.ts'
 import { GuardError, readablePath, resolveIn, takenIn } from './guard.ts'
 import { publicRoots, type Root } from './roots.ts'
@@ -282,9 +283,16 @@ export function buildApp(deps: Deps): FastifyInstance {
     })
 
     // Быстрые сверху: первым идёт то, что запускают чаще и что дешевле по времени карты (апскейл).
-    r.get('/pipelines', async () =>
-      [...catalog.items.values()].map((x) => x.pipeline).sort((p, q) => p.estSeconds - q.estSeconds || p.id.localeCompare(q.id)),
-    )
+    const ordered = () => [...catalog.items.values()].map((x) => x.pipeline).sort((p, q) => p.estSeconds - q.estSeconds || p.id.localeCompare(q.id))
+    r.get('/pipelines', async () => ordered())
+
+    // Каталог «задача × модель» (шаг 6в): та же функция, что у формы и у агента. Файлы с диска читаются на каждый
+    // запрос — скачал апскейлер, и он уже строка в «Модели».
+    r.get('/tasks', async () => {
+      const pipelines = ordered()
+      const disk = Object.fromEntries(diskKinds(pipelines).map((k) => [k, listModels(config.modelsRoot, k, families)]))
+      return buildTasks(pipelines, disk).tasks
+    })
 
     r.get<{ Params: { id: string }; Querystring: { all?: string } }>('/pipelines/:id/nodes', async (req, reply) => {
       const found = catalog.items.get(req.params.id)

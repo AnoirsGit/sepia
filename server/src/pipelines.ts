@@ -3,8 +3,11 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { Pipeline } from '../../shared/types.ts'
+import { TASKS, type Pipeline } from '../../shared/types.ts'
+import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
+import { familyFromName } from './families.ts'
+import { NO_FAMILY_KINDS } from './models.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
@@ -30,11 +33,20 @@ const presetSchema = z.object({
   values: z.record(z.string(), z.union([z.string(), z.number()])),
 })
 
+const slug = z.string().regex(/^[a-z0-9_-]{1,40}$/)
+
+// Строки «Модель» (шаг 6в). Строгие объекты: опечатка в ключе («valeu») — ошибка описания, а не тихо пропавшее значение.
+const modelChoiceSchema = z.strictObject({ id: slug, label: z.string().min(1), hint: z.string(), value: z.string().min(1).optional() })
+const diskChoiceSchema = z.strictObject({ disk: z.literal(true), notes: z.record(z.string(), z.string()).optional() })
+
 export const pipelineSchema = z.object({
   id: z.string().min(1),
   title: z.string(),
   description: z.string(),
   kind: z.enum(['image', 'video', 'tool']),
+  task: z.enum(TASKS).optional(),
+  choices: z.array(z.union([diskChoiceSchema, modelChoiceSchema])).min(1).optional(),
+  toggle: z.strictObject({ id: slug, label: z.string().min(1), hint: z.string().optional() }).optional(),
   group: z.object({ id: z.string().regex(/^[a-z0-9_-]{1,40}$/), label: z.string().optional(), order: z.number().int().optional() }).optional(),
   variant: z.string().min(1).max(40).optional(),
   params: z.array(paramSchema),
@@ -94,6 +106,54 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
   if (p.each && !p.params.some((x) => x.name === p.each!.param)) {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }
+  errors.push(...checkChoices(p))
+  return errors
+}
+
+/** Семейство значения по одному имени, как у файлов моделей: первая папка пути, в корне — догадка по имени. */
+const familyOfValue = (v: string): string | null => (v.includes('/') ? v.split('/')[0]! : familyFromName(v))
+
+/**
+ * Задача и строки «Модель» (шаг 6в). Здесь держится «модель чужого семейства в форму не попадёт»: строка ведёт в тот
+ * пайплайн, который её объявил, а её значение должно подходить его параметру `model` — семейством и форматом.
+ */
+export function checkChoices(p: Pipeline): string[] {
+  const errors: string[] = []
+  if (!p.task) {
+    if (p.choices) errors.push('choices: строки «Модель» без задачи (task)')
+    if (p.toggle) errors.push('toggle: галочка без задачи (task)')
+    return errors
+  }
+  const choices = p.choices ?? []
+  if (!choices.length) return ['task: у задачи нужна хотя бы одна строка «Модель» (choices)']
+  const prm = p.params.find((x) => x.name === MODEL_PARAM && x.type === 'model')
+  const seen = new Set<string>()
+  for (const c of choices) {
+    if (isDiskChoice(c)) {
+      if (seen.has('<disk>')) errors.push('choices: «с диска» объявлено дважды')
+      seen.add('<disk>')
+      if (!prm?.kind) errors.push(`choices: «с диска» нужен параметр «${MODEL_PARAM}» типа model с видом (kind)`)
+      else if (!NO_FAMILY_KINDS.includes(prm.kind)) errors.push(`choices: «с диска» — только для видов без семейств (${NO_FAMILY_KINDS.join(', ')}), а у «${MODEL_PARAM}» вид «${prm.kind}»: файлы других семейств попали бы в форму`)
+      continue
+    }
+    const at = `choices «${c.id}»`
+    if (seen.has(c.id)) errors.push(`${at}: ключ повторяется`)
+    seen.add(c.id)
+    if (c.value === undefined) {
+      if (choices.length > 1) errors.push(`${at}: без значения (value) строка может быть только одна — иначе строки ничем не отличались бы`)
+      continue
+    }
+    if (!prm) { errors.push(`${at}: значение есть, а параметра «${MODEL_PARAM}» типа model у пайплайна нет`); continue }
+    const err = checkValue(prm, c.value, at)
+    if (err) errors.push(err)
+    const fam = familyOfValue(c.value)
+    if (prm.family && fam && fam !== prm.family) errors.push(`${at}: «${c.value}» — файл семейства «${fam}», а параметру «${MODEL_PARAM}» нужно «${prm.family}»`)
+    // Формат — по значению по умолчанию, как в форме: загрузчик GGUF не откроет .safetensors и наоборот.
+    const def = String(prm.default ?? '').toLowerCase()
+    if (prm.kind === 'diffusion' && def && def.endsWith('.gguf') !== c.value.toLowerCase().endsWith('.gguf')) errors.push(`${at}: «${c.value}» — не тот формат: загрузчик ждёт ${def.endsWith('.gguf') ? '.gguf' : '.safetensors'}`)
+  }
+  // Несколько строк одного пайплайна сравниваются одним прогоном по параметру модели (`vary`), а сервер сравнивает только `compare`.
+  if ((choices.length > 1 || choices.some(isDiskChoice)) && prm && !prm.compare) errors.push(`choices: строк несколько, а параметр «${MODEL_PARAM}» без compare — сравнить их одним прогоном нельзя`)
   return errors
 }
 
@@ -134,9 +194,16 @@ async function loadDir(dir: string, optional: boolean): Promise<Catalog> {
  */
 export async function loadPipelines(dir: string, mineDir?: string): Promise<Catalog> {
   const catalog = await loadDir(dir, false)
-  if (!mineDir) return catalog
+  if (!mineDir) return withTaskProblems(catalog)
   const mine = await loadDir(mineDir, true)
   for (const [id, item] of mine.items) catalog.items.set(id, item)
   catalog.problems.push(...mine.problems)
+  return withTaskProblems(catalog)
+}
+
+/** Нестыковки между пайплайнами в каталоге задач (одна модель у двух пайплайнов, галочка без базового) — в общий список. */
+function withTaskProblems(catalog: Catalog): Catalog {
+  const { problems } = buildTasks([...catalog.items.values()].map((x) => x.pipeline))
+  catalog.problems.push(...problems.map((x) => `каталог задач: ${x}`))
   return catalog
 }

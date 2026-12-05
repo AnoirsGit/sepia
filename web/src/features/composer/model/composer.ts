@@ -1,25 +1,12 @@
-import type { NewRun, Pipeline, PipelineParam, Run, Upload } from '@contract'
+import type { NewRun, Pipeline, Run, Upload } from '@contract'
 import { familyOfName } from '@/shared/lib/family'
+import { mediaParam } from '@/entities/pipeline/lib/media'
 import { familyFits, valueFits } from '@/features/new-run/model/models'
 import { buildRequest, defaultValues, loadSave, selectPreset, setPresetVary, type Draft } from '@/features/new-run/model/request'
 
-/** Главные кнопки полосы: известные пайплайны получают человеческое слово; остальные уходят в «Ещё». */
-export const PRIMARY: Record<string, { word: string; kind: 'image' | 'video' }> = {
-  upscale: { word: 'Апскейл', kind: 'image' },
-  // Стили — на Krea 2 по графу владельца (PN); Qwen Edit остаётся в «Ещё» (решение 03.12).
-  'krea2-i2i': { word: 'Стили', kind: 'image' },
-  'upscale-video': { word: 'Видео', kind: 'video' },
-}
-
-/** Параметр, в который кладутся файлы: первый с типом image/video. */
-export const mediaParam = (p: Pipeline): PipelineParam | undefined => p.params.find((x) => x.type === 'image' || x.type === 'video')
-
-/** Подходит ли пайплайн к загруженным файлам: вид совпал, а если файл один-единственный параметр (не «каждый файл — шаг») — файл должен быть один. */
-export function accepts(p: Pipeline, kind: 'image' | 'video', count: number): boolean {
-  const m = mediaParam(p)
-  if (!m || m.type !== kind) return false
-  return p.each?.param === m.name || count === 1
-}
+// Какие файлы ждёт пайплайн — общее с каталогом задач, поэтому живёт ниже, в entities. Кнопки «Что сделать» —
+// задачи каталога (шаг 6в), а не список пайплайнов: прежние «главные кнопки» и «Ещё» убраны.
+export { accepts, mediaParam } from '@/entities/pipeline/lib/media'
 
 export function emptyDraft(p: Pipeline): Draft {
   return { values: defaultValues(p), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: loadSave(p.id) }

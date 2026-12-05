@@ -44,6 +44,7 @@ export const api: Api = {
   comfyQueue: () => pick('comfyQueue').comfyQueue(),
   listPipelines: () => pick('listPipelines').listPipelines(),
   getPipeline: (id) => pick('getPipeline').getPipeline(id),
+  listTasks: () => pick('listTasks').listTasks(),
   upload: (f, n) => pick('upload').upload(f, n),
   quote: (r) => pick('quote').quote(r),
   listOutputDirs: () => pick('listOutputDirs').listOutputDirs(),

@@ -3,6 +3,11 @@
   "title": "Krea 2 — с лицами",
   "description": "То же, что «Krea 2 — реализм и стили», и сразу после — FaceDetailer: находит лица и перерисовывает каждое отдельно в большем размере. По графу PN KR2 i2i FaceDetailer.",
   "kind": "image",
+  "task": "restyle",
+  "choices": [
+    { "id": "krea2-pn", "label": "Krea 2 · PN", "hint": "реализм, люди и кожа", "value": "krea2/krea2_pn_fp8.safetensors" }
+  ],
+  "toggle": { "id": "faces", "label": "Доводить лица", "hint": "после перерисовки FaceDetailer находит лица и перерисовывает каждое крупнее" },
   "group": {
     "id": "krea2",
     "label": "Krea 2",

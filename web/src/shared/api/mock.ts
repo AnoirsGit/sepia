@@ -14,6 +14,9 @@ import styleEdit from '@pipelines/style-edit/pipeline.json'
 import krea2 from '@pipelines/krea2-i2i/pipeline.json'
 import krea2Face from '@pipelines/krea2-face/pipeline.json'
 import krea2FaceOnly from '@pipelines/krea2-face-only/pipeline.json'
+import seedvr2Image from '@pipelines/seedvr2-image/pipeline.json'
+import seedvr2Video from '@pipelines/seedvr2-video/pipeline.json'
+import { buildTasks, diskKinds } from '@tasks'
 import { mockNodes } from './mock-nodes'
 import demoManifest from './demo-manifest.json'
 import { ApiFail } from './errors'
@@ -49,7 +52,8 @@ export interface MockApi extends Api {
 }
 
 // Апскейл идёт первым: он главный сценарий (docs/ui.md), остальные — как лежат в pipelines/.
-const pipelines = [upscale, upscaleVideo, styleEdit, krea2, krea2Face, krea2FaceOnly, productScene, brandBanner] as unknown as Pipeline[]
+// SeedVR2 — ради «Апскейла»: в «Модели» он строки рядом с апскейлерами с диска (шаг 6в).
+const pipelines = [upscale, upscaleVideo, seedvr2Image, seedvr2Video, styleEdit, krea2, krea2Face, krea2FaceOnly, productScene, brandBanner] as unknown as Pipeline[]
 
 // Что показывает страница «Пайплайны» в отметке проверки: одна на месте, одна не проверена, у одной нет модели.
 const CHECKS: Record<string, Pipeline['check']> = {
@@ -714,6 +718,11 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
     async listPipelines() { return pipelines.map((p) => pipelineOf(p.id)) },
     async getPipeline(id) { return pipelineOf(id) },
+    // Та же функция, что у сервера: файлы «с диска» — из списка моделей подделки.
+    async listTasks() {
+      const disk = Object.fromEntries(diskKinds(pipelines).map((k) => [k, models.filter((m) => m.kind === k).map((m) => ({ ...m }))]))
+      return structuredClone(buildTasks(pipelines.map((p) => pipelineOf(p.id)), disk).tasks)
+    },
 
     async upload(file, name): Promise<Upload[]> {
       if (/\.zip$/i.test(name) || file.type === 'application/zip' || file.type === 'application/x-zip-compressed') {

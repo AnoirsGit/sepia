@@ -3,6 +3,11 @@
   "title": "SeedVR2",
   "description": "Восстановить и увеличить ролик диффузионным апскейлером SeedVR2: кадры считаются пачками для ровного движения; звук и частота кадров сохраняются.",
   "kind": "video",
+  "task": "upscale-video",
+  "choices": [
+    { "id": "seedvr2-3b", "label": "SeedVR2 3B", "hint": "диффузия: достраивает детали; мерцает сильнее ESRGAN", "value": "seedvr2_ema_3b_fp8_e4m3fn.safetensors" },
+    { "id": "seedvr2-7b-sharp", "label": "SeedVR2 7B sharp", "hint": "резче и тяжелее: ~19 мин на 3 с ролика", "value": "seedvr2_ema_7b_sharp_fp8_e4m3fn_mixed_block35_fp16.safetensors" }
+  ],
   "group": {
     "id": "seedvr2",
     "label": "SeedVR2",

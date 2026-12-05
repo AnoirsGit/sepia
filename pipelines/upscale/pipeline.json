@@ -3,6 +3,21 @@
   "title": "Апскейл",
   "description": "Увеличить картинку моделью-апскейлером в два или четыре раза. Дал архив — увеличит каждую картинку в нём. Можно прогнать один файл сразу на нескольких моделях и сравнить.",
   "kind": "image",
+  "task": "upscale",
+  "choices": [
+    {
+      "disk": true,
+      "notes": {
+        "4x-UltraSharp.pth": "резкость и детали",
+        "4x_NMKD-Siax_200k.pth": "мягче, меньше шума",
+        "4xLSDIR.pth": "для фото",
+        "RealESRGAN_x2plus.pth": "вдвое, быстрее всех",
+        "RealESRGAN_x4plus.pth": "вчетверо, классический ESRGAN",
+        "realesr-general-x4v3.pth": "вчетверо, лёгкая общая",
+        "realesr-animevideov3.pth": "лёгкая, для аниме и рисованного"
+      }
+    }
+  ],
   "params": [
     {
       "name": "image",

@@ -3,6 +3,10 @@
   "title": "Krea 2 — реализм и стили",
   "description": "Перерисовка картинки поверх неё же (img2img) на Krea 2 Turbo: доводит до фото или переводит в стиль по официальной LoRA Krea. Денойз — насколько сильно менять: 0,3–0,4 бережно, 0,6–0,7 сильно. По образцу графа PN KR2 i2i.",
   "kind": "image",
+  "task": "restyle",
+  "choices": [
+    { "id": "krea2-pn", "label": "Krea 2 · PN", "hint": "реализм, люди и кожа", "value": "krea2/krea2_pn_fp8.safetensors" }
+  ],
   "group": {
     "id": "krea2",
     "label": "Krea 2",

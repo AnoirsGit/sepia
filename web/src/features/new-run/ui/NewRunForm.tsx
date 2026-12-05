@@ -1,8 +1,4 @@
-import { useMemo, useState } from 'react'
-import { usePipelines } from '@/entities/pipeline/model/store'
-import { variantsOf } from '@/entities/pipeline/lib/groups'
-import { carryVariant } from '../model/variants'
-import { VariantSwitch } from './VariantSwitch'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import type { Pipeline } from '@contract'
 import { api, errorText } from '@/shared/api'
@@ -17,11 +13,17 @@ import { ParamFieldList } from './ParamFieldList'
 import { PresetPicker } from './PresetPicker'
 import { SaveBlock } from './SaveBlock'
 
-/** Форма строится из `params` описания пайплайна: новый пайплайн не требует нового кода. */
-export function NewRunForm({ pipeline, initial, onSwitch }: { pipeline: Pipeline; initial?: Draft; onSwitch?: (pipelineId: string, draft: Draft) => void }) {
+/**
+ * Форма строится из `params` описания пайплайна: новый пайплайн не требует нового кода. Какой пайплайн — решает выбор
+ * «задача × модель» над формой (страница «Новый прогон»); ей форма сообщает свой черновик (`onDraft`), чтобы при смене
+ * модели перенести его в другой пайплайн.
+ */
+export function NewRunForm({ pipeline, initial, onSwitch, onDraft }: {
+  pipeline: Pipeline; initial?: Draft; onSwitch?: (pipelineId: string, draft: Draft) => void; onDraft?: (draft: Draft) => void
+}) {
   const nav = useNavigate()
-  const all = usePipelines((s) => s.pipelines)
   const [draft, setDraft] = useState<Draft>(() => initial ?? ({ values: defaultValues(pipeline), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: loadSave(pipeline.id) }))
+  useEffect(() => { onDraft?.(draft) }, [draft, onDraft])
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -47,7 +49,6 @@ export function NewRunForm({ pipeline, initial, onSwitch }: { pipeline: Pipeline
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit() }} className="flex flex-col gap-4">
-      <VariantSwitch variants={variantsOf(all, pipeline)} current={pipeline} onPick={(to) => onSwitch?.(to.id, carryVariant(pipeline, to, draft, () => pipeline.lora?.family))} />
       {pipeline.presets?.length ? <PresetPicker pipeline={pipeline} draft={draft} onChange={setDraft} /> : null}
 
       <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />

@@ -1,96 +1,116 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import type { Pipeline, Upload } from '@contract'
+import type { Upload } from '@contract'
+import { choiceOf, MODEL_PARAM } from '@tasks'
 import { api, errorText, originalUrl } from '@/shared/api'
 import { launchRun, overBudget } from '@/features/approve-run/lib/launch'
 import { usePipelines } from '@/entities/pipeline/model/store'
-import { collapseGroups, entryTitle, sameGroup, variantsOf } from '@/entities/pipeline/lib/groups'
-import { formatDuration } from '@/shared/lib/format'
+import { useTasks } from '@/entities/task/model/store'
+import { offerFor } from '@/entities/task/lib/offer'
+import { countWord, formatDuration } from '@/shared/lib/format'
 import { IconUpload } from '@/shared/ui/icons'
 import { Notice } from '@/shared/ui/Panel'
 import { selectPreset, setPresetVary, stepsFormula, missingFields, rememberSave, type Draft } from '@/features/new-run/model/request'
-import { useQuote } from '@/features/new-run/model/useQuote'
+import { useQuotes } from '@/features/new-run/model/useQuote'
 import { carryVariant } from '@/features/new-run/model/variants'
 import { ALL, useLoras } from '@/features/new-run/model/useLoras'
-import { VariantSwitch } from '@/features/new-run/ui/VariantSwitch'
 import { ParamFieldList } from '@/features/new-run/ui/ParamFieldList'
 import { SaveBlock } from '@/features/new-run/ui/SaveBlock'
-import { compareRequests } from '../model/compare'
+import { TaskPicker } from '@/features/task-pick/ui/TaskPicker'
+import { fitPick, pickOfRun, primaryTarget, type TaskPick } from '@/features/task-pick/model/pick'
+import { requestsFor, withTarget } from '../model/compare'
 import { PcFilesPicker } from '@/features/pc-files/ui/PcFilesPicker'
 import { mergePicked, uploadOfFile } from '@/features/fs-browser/model/paths'
 import { parsePc } from '@/entities/comfy/lib/feed'
-import { PRIMARY, accepts, draftFromRun, loadLast, mediaParam, needsStyle, pickedStyles, rememberLast, requestOf, withUploads } from '../model/composer'
+import { accepts, draftFromRun, loadLast, mediaParam, needsStyle, pickedStyles, rememberLast, withUploads } from '../model/composer'
 
 const big = 'min-h-11 cursor-pointer rounded-lg border px-4 py-2 text-[15px] font-medium transition'
 const idle = 'border-line bg-panel text-ink hover:bg-raise'
 const on = 'border-accent bg-accent-soft text-accent'
 
 /**
- * Полоса постановки сверху ленты: кинул файлы → видишь миниатюры → жмёшь, что с ними сделать → «Запустить».
- * Модель, LoRA, сила, сид, размер, папка и имя — в «⚙ тонко» со значениями по умолчанию.
+ * Полоса постановки сверху ленты: кинул файлы → видишь миниатюры → «Что сделать» (задача) и «Модель» → «Запустить».
+ * Стиль — чипами; сид, сила LoRA, размер, папка и имя — в «Настройках» со значениями по умолчанию.
  */
 export function Composer({ onCreated }: { onCreated: () => void }) {
   const pipelines = usePipelines((s) => s.pipelines)
+  const { tasks, load: loadTasks } = useTasks()
+  useEffect(() => { void loadTasks() }, [loadTasks])
   const [params, setParams] = useSearchParams()
   const [uploads, setUploads] = useState<Upload[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [over, setOver] = useState(false)
-  const [pid, setPid] = useState<string | null>(null)
+  const [rawPick, setPick] = useState<TaskPick | null>(null)
+  const [compare, setCompare] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [fine, setFine] = useState(false)
-  const [more, setMore] = useState(false)
   const [sending, setSending] = useState(false)
   const loraList = useLoras(ALL).list
   const input = useRef<HTMLInputElement>(null)
 
   const kind = uploads[0]?.kind ?? null
-  const pipeline = pipelines.find((p) => p.id === pid)
-  const draft = useMemo(() => (pipeline ? withUploads(pipeline, drafts[pipeline.id] ?? loadLast(pipeline), uploads) : null), [pipeline, drafts, uploads])
+  // Что можно сделать с этими файлами: задачи и модели, чей пайплайн их примет. Выбор сверяется с этим списком.
+  const offer = useMemo(() => (kind ? offerFor(tasks, pipelines, kind, uploads.length) : []), [tasks, pipelines, kind, uploads.length])
+  const pick = fitPick(offer, rawPick)
+  const task = offer.find((t) => t.id === pick?.task)
+  const target = task && pick ? primaryTarget(task, pick) : null
+  const targetKey = JSON.stringify(target)
+  const pipeline = target ? pipelines.find((p) => p.id === target.pipelineId) : undefined
+  // Черновик главной модели: значение модели — из строки «Модель», а не из запомненного.
+  const draft = useMemo(() => (pipeline && target ? withTarget(withUploads(pipeline, drafts[pipeline.id] ?? loadLast(pipeline), uploads), target) : null),
+    // target сравнивается по содержимому
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pipeline, drafts, uploads, targetKey])
   const setDraft = useCallback((f: Draft | ((d: Draft) => Draft)) => {
-    if (!pipeline) return
+    if (!pipeline || !target) return
     setDrafts((all) => {
-      const cur = withUploads(pipeline, all[pipeline.id] ?? loadLast(pipeline), uploads)
+      const cur = withTarget(withUploads(pipeline, all[pipeline.id] ?? loadLast(pipeline), uploads), target)
       const next = typeof f === 'function' ? f(cur) : f
       rememberLast(pipeline, next)
       return { ...all, [pipeline.id]: next }
     })
-  }, [pipeline, uploads])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pipeline, uploads, targetKey])
 
-  // «Повторить с другими настройками»: ссылка ?repeat=<прогон> кладёт файлы и настройки прогона в полосу.
+  // «Повторить с другими настройками»: ссылка ?repeat=<прогон> кладёт файлы, выбор и настройки прогона в полосу.
   const repeat = params.get('repeat')
   useEffect(() => {
-    if (!repeat || !pipelines.length) return
+    if (!repeat || !pipelines.length || !tasks.length) return
     let dead = false
     api.getRun(repeat).then((d) => {
       const p = pipelines.find((x) => x.id === d.run.pipelineId)
       if (!p || dead) return
       const r = draftFromRun(p, d.run, originalUrl)
+      const back = pickOfRun(tasks, d.run)
+      // Сравнение моделей прогона стало «сравнить модели» в выборе — в черновике его больше нет.
+      const draft = back?.compare && r.draft.vary?.param === MODEL_PARAM ? { ...r.draft, vary: null } : r.draft
       setUploads(r.uploads.map((u) => ({ ...u, url: u.url || '' })))
-      setDrafts((all) => ({ ...all, [p.id]: r.draft }))
-      setPid(p.id); setFine(true)
+      setDrafts((all) => ({ ...all, [p.id]: draft }))
+      setPick(back?.pick ?? null); setCompare(!!back?.compare); setFine(true)
       const next = new URLSearchParams(params); next.delete('repeat'); setParams(next, { replace: true })
     }, (e) => { if (!dead) setError(errorText(e)) })
     return () => { dead = true }
     // params меняем сами, повторный запуск не нужен
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repeat, pipelines])
+  }, [repeat, pipelines, tasks])
 
   // «Увеличить это» и «В sepia…» из ленты ComfyUI: ?pc=comfy/<путь>&kind=image[&pipeline=upscale] кладёт файл входом `fs:` в полосу.
   const pc = params.get('pc')
   const pcPipeline = params.get('pipeline')
   useEffect(() => {
     const f = parsePc(pc)
-    if (!pc || !f || !pipelines.length) return
+    if (!pc || !f || !pipelines.length || !tasks.length) return
     const kind = params.get('kind') === 'video' ? 'video' : 'image'
     const up = uploadOfFile(f.root, f.dir, { name: f.name, kind, size: 0 }, api.fsThumbUrl)
-    const all = [up]
-    setUploads(all); setError(null)
+    setUploads([up]); setError(null)
     const want = pcPipeline ? pipelines.find((p) => p.id === pcPipeline) : undefined
-    setPid(want && accepts(want, kind, 1) ? want.id : null)
+    // Пайплайн из ссылки → строка каталога: модель — та, что выбирали в нём последней.
+    const c = want && accepts(want, kind, 1) ? choiceOf(tasks, want.id, loadLast(want).values) : null
+    setPick(c ? { task: c.task, models: [c.model], toggles: c.toggles } : null); setCompare(false)
     const next = new URLSearchParams(params); next.delete('pc'); next.delete('kind'); next.delete('pipeline'); setParams(next, { replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pc, pipelines])
+  }, [pc, pipelines, tasks])
 
   async function take(files: File[]) {
     if (!files.length) return
@@ -100,7 +120,6 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
       const all = [...uploads, ...got]
       if (all.some((u) => u.kind !== all[0]!.kind)) throw new Error('Картинки и видео вместе не берём: брось что-то одно.')
       setUploads(all)
-      if (pid && pipeline && !accepts(pipeline, all[0]!.kind, all.length)) setPid(null)
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -115,75 +134,83 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
     const all = mergePicked(uploads, got).list
     if (all.some((u) => u.kind !== all[0]!.kind)) { setError('Картинки и видео вместе не берём: брось что-то одно.'); return }
     setUploads(all)
-    if (pid && pipeline && all[0] && !accepts(pipeline, all[0].kind, all.length)) setPid(null)
   }
 
-  const options = useMemo(() => (kind ? pipelines.filter((p) => accepts(p, kind, uploads.length)) : []), [pipelines, kind, uploads.length])
-  const primary = options.filter((p) => PRIMARY[p.id])
-  // Группа воркфлоу, у которой один вариант уже на главной кнопке (Krea 2 → «Стили»), в «Ещё» не повторяется:
-  // остальные её варианты — переключателем «Воркфлоу» внутри той же кнопки.
-  const primaryGroups = new Set(primary.map((p) => p.group?.id).filter(Boolean))
-  const others = collapseGroups(options.filter((p) => !PRIMARY[p.id] && !(p.group && primaryGroups.has(p.group.id)))) // группа — одним пунктом
-  const variants = pipeline ? variantsOf(options, pipeline) : []
   const familyOf = useCallback((name: string) => loraList?.find((l) => l.name === name)?.family ?? pipeline?.lora?.family, [loraList, pipeline])
   const eachParam = pipeline ? mediaParam(pipeline) : undefined
 
+  /**
+   * Другая модель или галочка в той же задаче: черновик переезжает в её пайплайн (подсказка, файлы, сид, папка), как
+   * раньше при смене варианта воркфлоу. Другая задача — у неё свой черновик, ничего не переносится.
+   */
+  function choose(next: TaskPick | null) {
+    const nextTask = offer.find((t) => t.id === next?.task)
+    const to = nextTask && next ? primaryTarget(nextTask, next) : null
+    const toP = to ? pipelines.find((p) => p.id === to.pipelineId) : undefined
+    if (pipeline && draft && toP && toP.id !== pipeline.id && next?.task === pick?.task) {
+      const carried = carryVariant(pipeline, toP, draft, familyOf)
+      rememberLast(toP, carried)
+      setDrafts((all) => ({ ...all, [toP.id]: carried }))
+    }
+    if (next?.task !== pick?.task) setCompare(false)
+    setPick(next)
+  }
+
+  const plan = useMemo(() => (pick && pipeline && draft ? requestsFor(offer, pipelines, pick, { pipeline, draft }, uploads, familyOf) : null), [offer, pipelines, pick, pipeline, draft, uploads, familyOf])
+  const runs = plan?.runs ?? []
+  const { quotes, error: quoteError } = useQuotes(runs.map((r) => r.req))
+  const ready = runs.length > 0 && quotes.length === runs.length && quotes.every((q) => !!q)
+  const seconds = quotes.reduce((s, q) => s + (q?.seconds ?? 0), 0)
+  const steps = quotes.reduce((s, q) => s + (q?.steps ?? 0), 0)
+  const overRuns = runs.filter((_, i) => quotes[i] && overBudget(quotes[i]!))
+  const overLimit = overRuns.length > 0
+  const label = (ids: string[]) => ids.map((id) => task?.models.find((m) => m.id === id)?.label ?? id).join(', ')
   const missing = pipeline && draft ? missingFields(pipeline, draft) : []
-  const req = pipeline && draft && !missing.length && !needsStyle(pipeline, draft) ? requestOf(pipeline, draft) : null
-  const { quote, error: quoteError } = useQuote(req)
-  const overLimit = !!quote && overBudget(quote)
 
+  function reset() { setUploads([]); setPick(null); setCompare(false); setFine(false) }
+
+  /**
+   * Поставить все прогоны выбора. Цену человек видел — сумму и, если дороже лимита, кнопку «Разрешить и запустить»:
+   * каждому прогону уходит согласие на его показанную оценку (`launchRun`), один раз на все.
+   */
   async function launch() {
-    if (!req || !quote) return
+    if (!ready) return
     setSending(true); setError(null)
+    let done = 0
     try {
-      // Дороже лимита — кнопка называлась «Разрешить и запустить»: согласие уходит на отпечаток показанной оценки.
-      await launchRun(api, req, quote)
-      setUploads([]); setPid(null); setFine(false)
+      for (const [i, r] of runs.entries()) { await launchRun(api, r.req, quotes[i]!); done++ }
+      reset()
       onCreated()
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (e) {
-      setError(errorText(e))
+      // Часть уже стоит в очереди: форму очищаем, чтобы повторное нажатие не поставило их второй раз.
+      if (done > 0) { reset(); onCreated() }
+      setError(done > 0 ? `Поставлено ${done} из ${runs.length}: ${errorText(e)}` : errorText(e))
     } finally {
       setSending(false)
     }
   }
 
-  /** Переключить воркфлоу группы: файлы, подсказка и одноимённые параметры переезжают в черновик нового варианта. */
-  function pickVariant(to: Pipeline) {
-    if (!pipeline || !draft) return
-    const next = carryVariant(pipeline, to, draft, familyOf)
-    rememberLast(to, next)
-    setDrafts((all) => ({ ...all, [to.id]: next }))
-    setPid(to.id)
+  function toggleStyle(id: string) {
+    if (!pipeline?.presets || !draft) return
+    const cur = pickedStyles(draft)
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : pipeline.presets.map((x) => x.id).filter((x) => x === id || cur.includes(x))
+    setDraft((d) => (next.length > 1 ? setPresetVary(d, next) : next.length === 1 ? selectPreset(pipeline, { ...d, vary: null }, next[0]!) : selectPreset(pipeline, { ...d, vary: null }, null)))
   }
 
-  const compare = pipeline && draft ? compareRequests(options, pipeline, draft, uploads, familyOf) : null
-
-  /** «Сравнить варианты»: N обычных прогонов подряд, по одному на вариант; название варианта видно в заголовке ленты. */
-  async function launchAll() {
-    if (!compare?.runs.length) return
-    setSending(true); setError(null);
-    try {
-      for (const r of compare.runs) {
-        // Цену каждого варианта человек здесь не видел, поэтому согласия нет: вариант дороже лимита встанет ждать
-        // «да» на своей странице, остальные пойдут сразу.
-        await launchRun(api, r.req, null)
-      }
-      setUploads([]); setPid(null); setFine(false)
-      onCreated()
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setSending(false)
+  /** Строка оценки: одна модель — как раньше, «3 файла × 4 стиля = 12 шагов»; несколько прогонов — их число и сумма. */
+  function estimate() {
+    if (!pipeline || !draft) return null
+    if (plan?.error) return <span role="alert" className="font-sans text-st-fail">{plan.error}</span>
+    if (!runs.length) {
+      return needsStyle(pipeline, draft) ? <span className="font-sans text-mute">Выбери стиль (или несколько — «Все»).</span>
+        : missing.length ? <span className="font-sans text-mute">Не хватает: {missing.join(', ')} — в «Настройки».</span>
+        : <span className="font-sans text-mute">Нечего запускать: {plan?.skipped.map((s) => `${label(s.models)} — ${s.why}`).join('; ')}</span>
     }
-  }
-
-  function toggleStyle(p: Pipeline, id: string) {
-    const cur = pickedStyles(draft!)
-    const next = cur.includes(id) ? cur.filter((x) => x !== id) : p.presets!.map((x) => x.id).filter((x) => x === id || cur.includes(x))
-    setDraft((d) => (next.length > 1 ? setPresetVary(d, next) : next.length === 1 ? selectPreset(p, { ...d, vary: null }, next[0]!) : selectPreset(p, { ...d, vary: null }, null)))
+    if (quoteError) return <span role="alert" className="font-sans text-st-fail">{quoteError}</span>
+    if (!ready) return <span className="font-sans text-mute">Считаю…</span>
+    if (runs.length === 1) return <>{stepsFormula(runs[0]!.pipeline, runs[0]!.req, quotes[0]!.steps)} · ~{formatDuration(seconds)} карты</>
+    return <>{countWord(runs.length, 'прогон', 'прогона', 'прогонов')} · {countWord(steps, 'шаг', 'шага', 'шагов')} · ~{formatDuration(seconds)} карты <span className="font-sans text-mute">всего</span></>
   }
 
   return (
@@ -208,7 +235,7 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <ul className="flex min-w-0 flex-1 gap-2 overflow-x-auto px-1 pb-1 pt-2" aria-label="Загруженные файлы">
+            <ul className="flex min-w-0 flex-1 basis-full gap-2 overflow-x-auto px-1 pb-1 pt-2 sm:basis-0" aria-label="Загруженные файлы">
               {uploads.map((u) => (
                 <li key={u.name} className="relative shrink-0">
                   {u.thumb
@@ -223,45 +250,19 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
             </ul>
             <button type="button" disabled={busy} onClick={() => input.current?.click()} className="min-h-9 cursor-pointer rounded-md border border-line px-3 text-mute hover:bg-raise hover:text-ink">{busy ? 'Загружаю…' : '+ ещё'}</button>
             <PcFilesPicker compact onPick={addPicked} />
-            <button type="button" onClick={() => { setUploads([]); setPid(null) }} className="cursor-pointer text-[12px] text-mute underline hover:text-ink">убрать всё</button>
+            <button type="button" onClick={reset} className="cursor-pointer text-[12px] text-mute underline hover:text-ink">убрать всё</button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Что сделать">
-            {primary.map((p) => (
-              <button key={p.id} type="button" aria-pressed={pid === p.id} onClick={() => setPid(pid === p.id ? null : p.id)} className={`${big} ${pid === p.id ? on : idle}`}>
-                {PRIMARY[p.id]!.word}{p.presets?.length ? ' ▾' : ''}
-              </button>
-            ))}
-            {others.length > 0 && (
-              <div className="relative">
-                <button type="button" aria-expanded={more} onClick={() => setMore((v) => !v)} className={`${big} ${others.some((o) => sameGroup(pipeline, o)) ? on : idle}`}>Ещё ▾</button>
-                {more && (
-                  <ul className="absolute left-0 top-full z-20 mt-1 min-w-52 rounded-md border border-line bg-panel p-1 shadow-lg">
-                    {others.map((p) => (
-                      <li key={p.id}><button type="button" onClick={() => { setPid(p.id); setMore(false) }} className="block min-h-9 w-full cursor-pointer rounded px-3 py-1.5 text-left hover:bg-raise">{entryTitle(options, p)}</button></li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            {primary.length + others.length === 0 && <span className="text-mute">Для таких файлов нет пайплайна.</span>}
-          </div>
+          <TaskPicker tasks={offer} pick={pick} onPick={choose} compare={compare}
+            onCompare={(v) => { setCompare(v); if (!v && pick) setPick({ ...pick, models: pick.models.slice(0, 1) }) }} />
 
           {pipeline && draft && (
             <>
-              {variants.length > 1 && (
-                <VariantSwitch variants={variants} current={pipeline} onPick={pickVariant}
-                  extra={compare && compare.runs.length > 1 ? (
-                    <button type="button" disabled={sending} onClick={() => void launchAll()} title={`Те же файлы через каждый воркфлоу: по прогону на вариант, один за другим${compare.skipped.length ? `. Пропущено (не подходит или не хватает стиля): ${compare.skipped.map((x) => x.variant ?? x.title).join(', ')}` : ''}`}
-                      className="min-h-9 cursor-pointer rounded-md border border-line px-3 text-[13px] text-mute hover:bg-raise hover:text-ink disabled:cursor-not-allowed disabled:opacity-50">
-                      сравнить варианты ({compare.runs.length})
-                    </button>
-                  ) : null} />
-              )}
               {pipeline.presets?.length ? (
-                <div role="group" aria-label="Стили" className="flex flex-wrap items-center gap-1.5">
+                <div role="group" aria-label="Стиль" className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[13px] text-mute">Стиль</span>
                   {pipeline.presets.map((p) => (
-                    <button key={p.id} type="button" title={p.hint} aria-pressed={pickedStyles(draft).includes(p.id)} onClick={() => toggleStyle(pipeline, p.id)}
+                    <button key={p.id} type="button" title={p.hint} aria-pressed={pickedStyles(draft).includes(p.id)} onClick={() => toggleStyle(p.id)}
                       className={`min-h-9 cursor-pointer rounded-full border px-3 py-1 ${pickedStyles(draft).includes(p.id) ? on + ' font-medium' : 'border-line text-mute hover:bg-raise hover:text-ink'}`}>{p.label}</button>
                   ))}
                   <button type="button" aria-pressed={pickedStyles(draft).length === pipeline.presets.length} onClick={() => setDraft((d) => setPresetVary(d, pipeline.presets!.map((p) => p.id)))}
@@ -271,28 +272,29 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
               ) : null}
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className="min-w-0 flex-1 text-[13px]" aria-live="polite">
-                  {needsStyle(pipeline, draft) ? <span className="font-sans text-mute">Выбери стиль (или несколько — «Все»).</span>
-                    : missing.length ? <span className="font-sans text-mute">Не хватает: {missing.join(', ')} — в «Настройки».</span>
-                    : quoteError ? <span role="alert" className="font-sans text-st-fail">{quoteError}</span>
-                    : quote && req ? <>{stepsFormula(pipeline, req, quote.steps)} · ~{formatDuration(quote.seconds)} карты</>
-                    : <span className="font-sans text-mute">Считаю…</span>}
-                </p>
-                <button type="button" aria-expanded={fine} onClick={() => setFine((v) => !v)} className="min-h-10 cursor-pointer rounded-md px-2 text-mute hover:text-ink">Настройки</button>
-                <button type="button" disabled={!req || !quote || sending} onClick={() => void launch()} className={`${big} border-transparent bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50`}>
-                  {sending ? 'Ставлю…' : overLimit ? 'Разрешить и запустить' : 'Запустить'}
+                <p className="num min-w-0 flex-1 basis-full text-[13px] sm:basis-0" aria-live="polite">{estimate()}</p>
+                <button type="button" aria-expanded={fine} onClick={() => setFine((v) => !v)} className="ml-auto min-h-10 cursor-pointer rounded-md px-2 text-mute hover:text-ink">Настройки</button>
+                <button type="button" disabled={!ready || sending} onClick={() => void launch()} className={`${big} border-transparent bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50`}>
+                  {sending ? 'Ставлю…' : overLimit ? 'Разрешить и запустить' : runs.length > 1 ? `Запустить ${runs.length}` : 'Запустить'}
                 </button>
               </div>
-              {overLimit && quote && (
+              {runs.length > 1 && plan?.skipped.length ? (
+                <p className="text-[12px] text-mute">Не пойдут: {plan.skipped.map((s) => `${label(s.models)} — ${s.why}`).join('; ')}.</p>
+              ) : null}
+              {overLimit && (
                 <p role="status" className="text-[12px] text-st-cancelling">
-                  Дороже лимита: ~{formatDuration(quote.seconds)} карты при лимите {formatDuration(quote.budget)}. Кнопка — согласие на этот запуск и до этой цены.
+                  {runs.length === 1
+                    ? <>Дороже лимита: ~{formatDuration(quotes[0]!.seconds)} карты при лимите {formatDuration(quotes[0]!.budget)}. Кнопка — согласие на этот запуск и до этой цены.</>
+                    : <>Дороже лимита: {overRuns.map((r) => { const q = quotes[runs.indexOf(r)]!; return `${label(r.models)} — ~${formatDuration(q.seconds)} при лимите ${formatDuration(q.budget)}` }).join('; ')}. Кнопка — согласие на эти запуски и до этих цен.</>}
                 </p>
               )}
               {fine && (
                 <div className="flex flex-col gap-4 border-t border-line pt-3">
-                  <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft} skip={(p) => p.name === eachParam?.name || (p.type === 'image' || p.type === 'video')} />
-                  <SaveBlock save={draft.save} compare={!!draft.vary} req={req} onChange={(save) => { rememberSave(pipeline.id, save); setDraft((d) => ({ ...d, save })) }} />
-                  <p className="text-[12px] text-mute">Значения по умолчанию; последние выборы запоминаются. <Link to={`/new?pipeline=${pipeline.id}`} className="underline hover:text-ink">Подробная форма</Link></p>
+                  {/* Модель выбрана выше списком «Модель» — здесь её поля нет, чтобы выбор был в одном месте. */}
+                  <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft}
+                    skip={(p) => p.name === eachParam?.name || p.type === 'image' || p.type === 'video' || (p.name === MODEL_PARAM && (target?.params[MODEL_PARAM] !== undefined || compare))} />
+                  <SaveBlock save={draft.save} compare={!!draft.vary || runs.length > 1} req={runs[0]?.req ?? null} onChange={(save) => { rememberSave(pipeline.id, save); setDraft((d) => ({ ...d, save })) }} />
+                  <p className="text-[12px] text-mute">Значения по умолчанию; последние выборы запоминаются. <Link to={`/new?${new URLSearchParams({ pipeline: pipeline.id, ...(pick ? { model: pick.models[0]! } : {}) })}`} className="underline hover:text-ink">Подробная форма</Link></p>
                 </div>
               )}
             </>

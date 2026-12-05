@@ -3,6 +3,8 @@
   "title": "Товар в сцене",
   "description": "Одно фото товара на белом фоне → тот же товар в сцене: шёлк, вода, мрамор. Qwen-Image-Edit 2511, 4 шага.",
   "kind": "image",
+  "task": "product-scene",
+  "choices": [{ "id": "qwen-edit-2511", "label": "Qwen Edit 2511", "hint": "правка по инструкции: тот же товар в новой сцене" }],
   "params": [
     { "name": "image", "type": "image", "label": "Фото товара", "node": "Packshot 1", "input": "image", "required": true, "hint": "PNG или JPG, товар целиком в кадре" },
     { "name": "prompt", "type": "text", "label": "Сцена", "node": "Positive (scene prompt)", "input": "prompt", "required": true, "hint": "Что вокруг товара, свет, материал. Сам товар не описывать" },

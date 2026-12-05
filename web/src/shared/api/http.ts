@@ -50,6 +50,7 @@ export function createHttpApi(): Api {
     comfyQueue: () => call('/comfy/queue'),
     listPipelines: () => call('/pipelines'),
     getPipeline: (id) => call(`/pipelines/${encodeURIComponent(id)}`),
+    listTasks: () => call('/tasks'),
     async upload(file, name) {
       // Сервер берёт сырое тело файла, а настоящее имя — в ?name= (не FormData).
       const list = await call<Upload[]>(`/uploads?name=${encodeURIComponent(name)}`, {

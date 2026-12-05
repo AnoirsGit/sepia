@@ -3,6 +3,8 @@
   "title": "Баннер бренда",
   "description": "Три товара в одной сцене, сверху оставлен воздух под заголовок. Qwen-Image-Edit 2511, 4 шага.",
   "kind": "image",
+  "task": "banner",
+  "choices": [{ "id": "qwen-edit-2511", "label": "Qwen Edit 2511", "hint": "правка по инструкции: три товара в одной сцене" }],
   "params": [
     { "name": "image1", "type": "image", "label": "Товар 1", "node": "Packshot 1", "input": "image", "required": true },
     { "name": "image2", "type": "image", "label": "Товар 2", "node": "Packshot 2", "input": "image", "required": true },

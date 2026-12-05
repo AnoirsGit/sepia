@@ -3,6 +3,10 @@
   "title": "Krea 2 — только лица",
   "description": "Картинка не перерисовывается: FaceDetailer находит лица и доводит только их. По графу PN KR2 i2i only FaceDetailer.",
   "kind": "image",
+  "task": "faces",
+  "choices": [
+    { "id": "krea2-pn", "label": "Krea 2 · PN", "hint": "реализм, люди и кожа", "value": "krea2/krea2_pn_fp8.safetensors" }
+  ],
   "group": {
     "id": "krea2",
     "label": "Krea 2",

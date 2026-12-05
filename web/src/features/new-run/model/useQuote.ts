@@ -24,3 +24,29 @@ export function useQuote(req: NewRun | null) {
 
   return { quote, error }
 }
+
+/**
+ * Оценки нескольких прогонов разом — для «сравнить модели»: цена показывается суммой, и согласие спрашивается один
+ * раз на все. Пока считается — пустой список; одна оценка не прошла — ошибка с её текстом, без частичной суммы.
+ */
+export function useQuotes(reqs: NewRun[]): { quotes: Quote[]; error: string | null } {
+  // Оценки помнят, к каким запросам они относятся: старая оценка не попадёт в согласие на изменённый запуск.
+  const [got, setGot] = useState<{ key: string; quotes: Quote[]; error: string | null }>({ key: '', quotes: [], error: null })
+  const key = JSON.stringify(reqs)
+
+  useEffect(() => {
+    if (!reqs.length) return
+    let stale = false
+    const t = setTimeout(() => {
+      Promise.all(reqs.map((r) => api.quote(r))).then(
+        (quotes) => { if (!stale) setGot({ key, quotes, error: null }) },
+        (e) => { if (!stale) setGot({ key, quotes: [], error: errorText(e) }) },
+      )
+    }, 250)
+    return () => { stale = true; clearTimeout(t) }
+    // reqs приходят новыми объектами на каждый рендер — сравниваем по содержимому.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+
+  return got.key === key ? { quotes: got.quotes, error: got.error } : { quotes: [], error: null }
+}

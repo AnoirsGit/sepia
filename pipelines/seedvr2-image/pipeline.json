@@ -3,6 +3,11 @@
   "title": "SeedVR2",
   "description": "Восстановить и увеличить картинку диффузионным апскейлером SeedVR2: достраивает детали, а не просто растягивает. Можно сравнить 3B и 7B на одном снимке.",
   "kind": "image",
+  "task": "upscale",
+  "choices": [
+    { "id": "seedvr2-3b", "label": "SeedVR2 3B", "hint": "диффузия: достраивает детали, ~11 с на фото", "value": "seedvr2_ema_3b_fp8_e4m3fn.safetensors" },
+    { "id": "seedvr2-7b-sharp", "label": "SeedVR2 7B sharp", "hint": "резче и тяжелее, с выгрузкой блоков", "value": "seedvr2_ema_7b_sharp_fp8_e4m3fn_mixed_block35_fp16.safetensors" }
+  ],
   "group": {
     "id": "seedvr2",
     "label": "SeedVR2",

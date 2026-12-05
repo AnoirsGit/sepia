@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Pipeline } from '@contract'
 import { carryVariant } from './variants'
-import { compareRequests } from '@/features/composer/model/compare'
 
 const prm = (name: string, type: string, extra: object = {}) => ({ name, type, label: name, node: name, input: 'x', ...extra })
 const mk = (id: string, variant: string, order: number, params: object[]): Pipeline =>
@@ -38,18 +37,26 @@ describe('переключение воркфлоу', () => {
   })
 })
 
-describe('«сравнить варианты»', () => {
-  it('по запросу на вариант группы, в её порядке, с теми же файлами', () => {
-    const { runs, skipped } = compareRequests([face, only, simple], face, draft(), [up], fam)
-    expect(runs.map((r) => r.pipeline.id)).toEqual(['s', 'f', 'o'])
-    expect(runs.every((r) => r.req.items?.[0] === 'cat.png')).toBe(true)
-    expect(runs[0]!.req.params.prompt).toBe('кот')
-    expect(skipped).toEqual([])
+describe('перенос к другой модели (шаг 6в)', () => {
+  const styled = (id: string, prompts: Record<string, string>): Pipeline => ({ ...simple, id, presets: Object.entries(prompts).map(([k, v]) => ({ id: k, label: k, values: { prompt: v } })) }) as Pipeline
+  const krea = styled('krea', { photo: 'Krea photo', tarot: 'Krea tarot' })
+  const qwen = styled('qwen', { photo: 'Qwen photo', anime: 'Qwen anime' })
+  it('значение по умолчанию старого пайплайна не переезжает: у нового своё', () => {
+    const k = { ...simple, params: simple.params.map((x) => (x.name === 'prompt' ? { ...x, default: 'фото, как у Krea' } : x)) } as Pipeline
+    const q = { ...simple, id: 'q', params: simple.params.map((x) => (x.name === 'prompt' ? { ...x, default: 'Convert…' } : x)) } as Pipeline
+    expect(carryVariant(k, q, draft({ values: { prompt: 'фото, как у Krea' } }), fam).values.prompt).toBe('Convert…')
+    expect(carryVariant(k, q, draft({ values: { prompt: 'кот' } }), fam).values.prompt).toBe('кот')
   })
-  it('вариант, которому файлы не подходят, пропускается', () => {
-    const single = { ...only, each: undefined } as Pipeline
-    const { runs, skipped } = compareRequests([simple, single], simple, draft(), [up, { name: 'b.png', original: 'b.png', kind: 'image', url: '/b' } as never], fam)
-    expect(runs.map((r) => r.pipeline.id)).toEqual(['s'])
-    expect(skipped.map((x) => x.id)).toEqual(['o'])
+  it('стиль с тем же ключом остаётся — со значениями нового; чужой стиль не тащит свою подсказку', () => {
+    const photo = carryVariant(krea, qwen, draft({ preset: 'photo', values: { prompt: 'Krea photo' } }), fam)
+    expect([photo.preset, photo.values.prompt]).toEqual(['photo', 'Qwen photo'])
+    const tarot = carryVariant(krea, qwen, draft({ preset: 'tarot', values: { prompt: 'Krea tarot' } }), fam)
+    expect([tarot.preset, tarot.values.prompt]).toEqual([null, 'p'])
+  })
+  it('сравнение стилей — по тем, что у нового есть; один остался — обычный стиль', () => {
+    const two = carryVariant(krea, { ...qwen, presets: [...qwen.presets!, { id: 'tarot', label: 't', values: { prompt: 'Qwen tarot' } }] } as Pipeline, draft({ vary: { param: 'preset', values: ['photo', 'tarot'] } }), fam)
+    expect(two.vary).toEqual({ param: 'preset', values: ['photo', 'tarot'] })
+    const one = carryVariant(krea, qwen, draft({ vary: { param: 'preset', values: ['photo', 'tarot'] } }), fam)
+    expect([one.vary, one.preset, one.values.prompt]).toEqual([null, 'photo', 'Qwen photo'])
   })
 })

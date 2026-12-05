@@ -9,7 +9,7 @@ import type { Api } from '@contract'
  *
  * `stage` — на каком шаге метод оживает; по нему рисуется метка «шаг N» у кнопок.
  */
-export type Stage = 0 | 1 | '1б' | '1д' | 2 | 3 | 4 | 5 | 6
+export type Stage = 0 | 1 | '1б' | '1д' | 2 | 3 | 4 | 5 | 6 | '6в'
 
 export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   health: { live: true, stage: 0 },
@@ -21,6 +21,8 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   comfyQueue: { live: true, stage: 3 },
   listPipelines: { live: true, stage: 0 },
   getPipeline: { live: true, stage: 0 },
+  // Шаг 6в: каталог «задача × модель» — та же функция shared/tasks.ts, что у формы; сервер добавляет файлы с диска.
+  listTasks: { live: true, stage: '6в' },
   upload: { live: true, stage: 0 },
   // Оценка работает с шага 0 по `estSeconds` из описания; «по своей истории» придёт на шаге 5.
   quote: { live: true, stage: 0 },

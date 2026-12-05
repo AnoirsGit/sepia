@@ -11,6 +11,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@contract': here('../shared/types.ts'),
+      // Каталог «задача × модель» — чистые функции, общие с сервером (GET /tasks) и агентом (шаг 7).
+      '@tasks': here('../shared/tasks.ts'),
       '@pipelines': here('../pipelines'),
       '@': here('./src'),
     },
