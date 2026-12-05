@@ -39,7 +39,16 @@ export function listenChannel(url: string, channel: string, onPayload: (payload:
     c.on('notification', (n) => {
       if (n.channel === channel) onPayload(n.payload ?? '')
     })
-    const retry = () => { if (!closed) { client = null; setTimeout(connect, pause); pause = Math.min(pause * 2, 30_000) } }
+    // Обрыв даёт у клиента pg и 'error', и 'end' — переподключаемся один раз на соединение. Иначе каждый обрыв добавлял
+    // лишнее соединение LISTEN, и уведомление приходило дважды (05.12: по три сессии на канал после перезапуска базы).
+    let gone = false
+    const retry = () => {
+      if (gone || closed) return
+      gone = true
+      if (client === c) client = null
+      setTimeout(connect, pause)
+      pause = Math.min(pause * 2, 30_000)
+    }
     c.on('error', retry)
     c.on('end', retry)
     try {

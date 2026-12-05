@@ -20,14 +20,50 @@ const pool = createPool(config.databaseUrl)
 pool.on('error', (e) => console.warn('соединение с базой оборвалось:', e.message))
 await migrateUntilReady(pool)
 
-// Один gate на машину: сессионная блокировка живёт, пока жив процесс (умрёт — база снимет сама). Второй выходит с кодом 0,
-// чтобы systemd (Restart=on-failure) не крутил его по кругу.
-const lock = new pg.Client({ connectionString: config.databaseUrl })
-await lock.connect()
-const { rows } = await lock.query<{ got: boolean }>('SELECT pg_try_advisory_lock(hashtext($1)) AS got', [`sepia-gate:${name}`])
-if (!rows[0]!.got) {
+const stop = new AbortController()
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => stop.abort())
+const sleep = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); stop.signal.addEventListener('abort', () => { clearTimeout(t); r() }, { once: true }) })
+
+// Один gate на машину: сессионная блокировка живёт, пока живо соединение (процесс умрёт — база снимет её сама). Второй
+// выходит с кодом 0, чтобы systemd (Restart=on-failure) не крутил его по кругу.
+// Соединение может оборваться и при живом процессе — перезапуск PostgreSQL (05.12). Тогда замок снят, и его надо взять
+// снова; без обработчика 'error' такой обрыв ронял весь gate, и ComfyUI оставался без лестницы простоя.
+let lock: pg.Client | null = null
+async function takeLock(): Promise<boolean> {
+  const c = new pg.Client({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000 })
+  const lost = (why: string) => { if (lock !== c) return; lock = null; log(`замок gate потерян: ${why}`); void relock() }
+  c.on('error', (e) => lost(e.message))
+  c.on('end', () => lost('соединение закрыто'))
+  try {
+    await c.connect()
+    const { rows } = await c.query<{ got: boolean }>('SELECT pg_try_advisory_lock(hashtext($1)) AS got', [`sepia-gate:${name}`])
+    if (!rows[0]!.got) { await c.end().catch(() => {}); return false }
+    lock = c
+    return true
+  } catch (e) {
+    await c.end().catch(() => {})
+    throw e
+  }
+}
+let relocking = false
+async function relock(): Promise<void> {
+  if (relocking) return
+  relocking = true
+  // База поднимается секунды: пробуем с растущей паузой. Пока замка нет, обороты идут — пул переподключается сам.
+  for (let wait = 500; !stop.signal.aborted; wait = Math.min(wait * 2, 10_000)) {
+    try {
+      if (await takeLock()) { log('замок снова взят'); break }
+      log('замок занял другой sepia-gate — выхожу')
+      stop.abort()
+      break
+    } catch {
+      await sleep(wait)
+    }
+  }
+  relocking = false
+}
+if (!(await takeLock())) {
   log('другой sepia-gate уже работает на этой машине — выхожу')
-  await lock.end()
   await pool.end()
   process.exit(0)
 }
@@ -47,10 +83,6 @@ const io: GateIO = {
   },
 }
 
-const stop = new AbortController()
-for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => stop.abort())
-const sleep = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); stop.signal.addEventListener('abort', () => { clearTimeout(t); r() }, { once: true }) })
-
 log(`старт: ComfyUI ${config.comfyUrl}, служба ${config.gate.unit}, на ${hostname()}; /free через ${config.gate.freeAfterMs / 60000} мин, стоп через ${config.gate.stopAfterMs / 60000} мин`)
 const mem = newMemory(Date.now())
 let lastLine = ''
@@ -66,5 +98,7 @@ while (!stop.signal.aborted) {
 }
 live.close()
 await publishOffline(pool, name).catch(() => {})
-await lock.end()
+const held = lock as pg.Client | null
+lock = null // своё закрытие — не потеря замка
+await held?.end().catch(() => {})
 await pool.end()

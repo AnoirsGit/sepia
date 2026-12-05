@@ -5,6 +5,10 @@ services:
   db:
     image: postgres:18
     restart: unless-stopped
+    # Процесс №1 в контейнере — tini, а не postgres. Postgres как №1 подбирает чужие осиротевшие процессы (docker exec,
+    # проверка здоровья) и их код выхода 2 принимает за падение своего: 05.12 он так дважды перезапустился целиком и
+    # уронил всем соединения. tini подбирает их сам.
+    init: true
     environment:
       POSTGRES_USER: sepia
       POSTGRES_PASSWORD: sepia
@@ -14,7 +18,7 @@ services:
     volumes:
       - sepia-db:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sepia -d sepia"]
+      test: ["CMD", "pg_isready", "-U", "sepia", "-d", "sepia"]
       interval: 3s
       timeout: 3s
       retries: 20
