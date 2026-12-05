@@ -35,6 +35,8 @@ import { planOutputs } from './naming.ts'
 import { validateParams } from './quote.ts'
 import { quoteRun, runHash } from './estimate.ts'
 import { journal } from './journal.ts'
+import { context, propagation, SpanKind } from '@opentelemetry/api'
+import { inSpan, markError } from './telemetry.ts'
 import { BadUpload, mediaKindOf, readOriginal, storeUpload } from './uploads.ts'
 
 export const VERSION = '0.0.0'
@@ -473,13 +475,28 @@ export function buildApp(deps: Deps): FastifyInstance {
       return runs
     }
 
-    r.post<{ Body: NewRun }>('/runs', async (req, reply) => {
-      if (needDb(reply)) return reply
-      const p = await prep(req.body, reply)
-      if (!p) return reply
-      // Оценка считается при создании (шаг 5): выше лимита — прогон встаёт ждать согласия, а не в очередь.
-      const quote = await quoteRun(pool, config, p.found, p.req, p.meta)
-      return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote)]))[0])
+    // Шаг 8: спан запроса — по конвенциям HTTP-сервера (`{метод} {маршрут}`, SERVER). Прислал зовущий (агент, скрипт)
+    // заголовок `traceparent` — спан продолжает его трассу. Спан есть только у постановки: остальное — чтение, его
+    // время здесь не интересно, а автоинструментирование Fastify — ещё пакет.
+    r.post<{ Body: NewRun }>('/runs', (req, reply) => {
+      const route = req.routeOptions.url ?? '/runs'
+      return inSpan(`POST ${route}`, { 'http.request.method': 'POST', 'http.route': route }, async (span) => {
+        const out = await (async () => {
+          if (needDb(reply)) return reply
+          const p = await prep(req.body, reply)
+          if (!p) return reply
+          // Оценка считается при создании (шаг 5): выше лимита — прогон встаёт ждать согласия, а не в очередь.
+          const quote = await inSpan('sepia.run.quote', { 'sepia.pipeline.id': p.found.pipeline.id }, async (q) => {
+            const got = await quoteRun(pool, config, p.found, p.req, p.meta)
+            q.setAttributes({ 'sepia.quote.credits': got.credits, 'sepia.quote.basis': got.basis })
+            return got
+          })
+          return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote)]))[0])
+        })()
+        span.setAttribute('http.response.status_code', reply.statusCode)
+        if (reply.statusCode >= 500) markError(span, String(reply.statusCode)) // 4xx — ошибка зовущего, не сервера (конвенции HTTP)
+        return out
+      }, { kind: SpanKind.SERVER, parent: propagation.extract(context.active(), req.headers) })
     })
 
     r.get('/runs', async (_req, reply) => (needDb(reply) ? reply : withNames(await listRuns(pool!))))

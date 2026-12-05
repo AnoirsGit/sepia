@@ -23,5 +23,26 @@ services:
       timeout: 3s
       retries: 20
 
+  # Шаг 8: Collector для трасс и метрик. Только с профилем obs — `npm run db:up` и ops/start.sh его не поднимают.
+  # Включить: `npm run obs:up`, затем процессам sepia — OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+  # (docs/steps/08-observability.md, «Как включить»). Наружу — только 127.0.0.1.
+  otel:
+    image: otel/opentelemetry-collector:0.162.0
+    profiles: [obs]
+    restart: unless-stopped
+    volumes:
+      - ./ops/otel/collector.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"
+
+  # Jaeger — смотреть дерево прогона в браузере (http://127.0.0.1:16686). Свой профиль: образ не скачан, и obs без
+  # него работает. Collector шлёт в него, только если в ops/otel/collector.yaml включён exporter otlp_grpc/jaeger.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    profiles: [jaeger]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:16686:16686"
+
 volumes:
   sepia-db:

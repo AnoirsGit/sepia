@@ -74,6 +74,7 @@
 | Урок | Где | Что смотреть | Статус |
 |---|---|---|---|
 | `roadmap-devops/02-compose` | `docker-compose.yml` | PostgreSQL 18 только на `127.0.0.1`, том, проверка здоровья | готово |
+| `roadmap-devops/07-opentelemetry` | `server/src/telemetry.ts`, `metrics.ts`; `execute.ts` → `executeRun`, `inStep`, `mustWrite`; `runs.ts` → `createRun`; `ops/otel/collector.yaml` | SDK только по `OTEL_EXPORTER_OTLP_ENDPOINT`, иначе пустой API; захват прогона — своя трасса со span link на создание, `traceparent` в `run.queued`; сбой — ERROR с `error.type` из `FAILURES`, «Стоп» и «нет ComfyUI» — события; метки метрик без номера прогона; Collector: описать exporter ≠ включить | готово, [разбор](steps/08-observability.md) |
 | `linux-for-agents/02-strict-bash`, `03-env-secrets` | `ops/start.sh`, `ops/install.sh` | `--print` и `--dry-run`; отказ запускаться от root; адреса из `tailscale ip`, а не из файла | готово |
 | `roadmap-devops/01-docker`, `03-cicd`, `04-kubernetes` | — | проект reef разворачивает sepia | впереди, reef |
 

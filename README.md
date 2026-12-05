@@ -46,6 +46,7 @@
 | 6 | Сбои: вид из закрытого списка, журнал с числами, две регрессии | ✅ [как сделано](docs/steps/06-failures.md) |
 | 6б | Находки шага 6: процесс выходит после 413, обрезанная и битая картинка — отказ до очереди, «попытка» считает подборы после падения | ✅ [как сделано](docs/steps/06b-after-failures.md) |
 | 6в | Форма «что сделать × какой моделью»: каталог задач (`GET /tasks`), модели по названию, «сравнить модели», «Доводить лица» | ✅ [как сделано](docs/steps/06v-task-model-form.md) |
+| 8 | Наблюдаемость: трасса каждого прогона с фазами шага и метрики карты по OpenTelemetry, Collector в Docker; включается переменной | ✅ [как сделано](docs/steps/08-observability.md) |
 
 Путь по шагам, с уроками и текстами просьб, — [docs/roadmap.md](docs/roadmap.md).
 
@@ -59,6 +60,19 @@ npm run db:up      # PostgreSQL 18 в Docker, порт 55432
 npm run dev        # сервер http://127.0.0.1:8801, интерфейс http://127.0.0.1:5180
 npm test
 ```
+
+Трассы прогонов и метрики карты (шаг 8) — по желанию. Collector в Docker и одна переменная окружения:
+
+```sh
+npm run obs:up     # OpenTelemetry Collector, 127.0.0.1:4318; npm run db:up его не поднимает
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 npm run dev   # и так же npm run worker, npm run gate
+docker compose logs -f otel    # спаны и метрики в логе Collector
+npm run obs:down
+```
+
+Без переменной телеметрии нет вовсе. Для служб systemd — `systemctl --user set-environment
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` и перезапуск `sepia.target`; подробно и как смотреть в Jaeger —
+[шаг 8](docs/steps/08-observability.md#как-включить-на-живой-системе).
 
 Интерфейс пока показывает демо-данные: сверху полоса «демо-данные», а части, которые оживут позже, подписаны
 номером шага. Переключатель — `VITE_API=http` в `web/.env`.
