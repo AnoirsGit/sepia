@@ -91,7 +91,7 @@ allowlist вместо блок-листа (в уроке — SSRF, у нас �
   - `openFsInput` (99): сверка штампа и `openAsBlob` — поток с диска.
 - **`server/src/places.ts`** — избранное (`addFavourite`, 18; в избранное идёт только существующая папка, проверенная
   guard-ом) и недавние (`listPlaces`, 33: группировка по `save` прошлых прогонов; корни `ro` и пропавшие отсеиваются).
-- **`db/migrations/002_places_skipped.sql`** — таблица `places` и статус `skipped` в проверке `steps`. Ограничение
+- **`db/migrations/003_places_skipped.sql`** — таблица `places` и статус `skipped` в проверке `steps`. Ограничение
   пересоздаётся один раз (проверка по `pg_get_constraintdef`), потому что миграции идут при каждом старте.
 - **`server/src/app.ts`**
   - `prep` (159): `checkRun` плюс раскрытие `fs:`-входов; общая для `/quote`, `/outputs/plan`, `POST /runs`, чтобы число
