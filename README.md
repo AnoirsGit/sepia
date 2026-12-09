@@ -120,6 +120,8 @@ claude mcp add --scope user --env SEPIA_URL=http://127.0.0.1:8801 --transport st
 - [docs/import.md](docs/import.md) — как превратить свой воркфлоу ComfyUI в действие sepia (`npm run import:workflow`).
 - [docs/workflows-scout.md](docs/workflows-scout.md) — разведка 04.12: какие воркфлоу уже на диске, что стоит скачать, что открывается только со входом.
 - [docs/video-pipeline.md](docs/video-pipeline.md) — отдельная линия «урок → ролик 16:9 и рилс 9:16» (`npm run video -- <урок.md>`), мимо очереди · [как сделано](docs/steps/video-line.md).
+  Линия написана агентами для своих роликов владельца, к очереди не относится; владелец её ещё не принимал, живой голос
+  через неё не шёл (проверено с тишиной и тонами), Qwen3-TTS не запускался.
 
 ## Кто что делал
 
