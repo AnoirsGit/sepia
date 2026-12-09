@@ -2,6 +2,7 @@
 // ошибка с местом («сцена 2: …»), чтобы автор поправил урок, а не получил ролик с потерянным куском.
 // Формат и точные выражения — те же, что у проверки блоков в атласе (check.py).
 import { createHash } from 'node:crypto'
+import { isBrick, parseBrick } from '../film/bricks.ts'
 import type { CodeBlock, LessonManifest, ParseVideoBlock, Reel, ReelPart, Scene, VideoHeader } from '../contract.ts'
 
 // Строка-метка блока: по ней команда отличает «урока без блока» от «блока с ошибкой».
@@ -102,11 +103,21 @@ export const parseVideoBlock: ParseVideoBlock = (markdown, options) => {
         while (i < lines.length && !lines[i].startsWith('```')) body.push(lines[i++])
         if (i === lines.length) fail(place, 'блок кода ``` не закрыт')
         i++ // закрывающая ```
-        code.push({ lang: line.slice(3).trim() || null, text: body.join('\n') })
+        const block = { lang: line.slice(3).trim() || null, text: body.join('\n') }
+        // Кирпич (```кирпич терминал) проверяется здесь же: ошибка в логе или числах видна при разборе, а не в рендере.
+        try {
+          parseBrick(block)
+        } catch (error) {
+          fail(place, (error as Error).message)
+        }
+        code.push(block)
       } else if (!isBlank(line) && line !== '---') {
         notes.push(line)
       }
     }
+
+    // Кирпич занимает тело кадра целиком; обычный код рядом с ним показать негде — пусть автор выберет.
+    if (code.some(isBrick) && !code.every(isBrick)) fail(place, 'в сцене с кирпичом не должно быть обычных блоков кода')
 
     scenes.push({
       number,

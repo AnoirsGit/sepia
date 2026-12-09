@@ -5,6 +5,8 @@ import { Audio } from '@remotion/media'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { AbsoluteFill, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { CodeBlock, FilmProps, FilmScene } from '../contract.ts'
+import { sceneBricks } from '../film/bricks.ts'
+import { BrickBody } from './Bricks.tsx'
 import { highlightedLines } from './highlight.ts'
 
 const colors = {
@@ -133,6 +135,10 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
   const appear = interpolate(frame, [0, 10], [0, 1], { extrapolateRight: 'clamp' })
   const captionSize = u * 4
   const hasCode = scene.code.length > 0
+  // Сцена с кирпичом (```кирпич …) рисует его вместо карточки и кода. Действие кирпича укладывается в голос:
+  // последний субтитр кончается там, где кончается звук; без субтитров — вся сцена.
+  const bricks = sceneBricks(scene.code)
+  const voiceFrames = scene.captions.at(-1)?.to ?? scene.durationInFrames
 
   return (
     <AbsoluteFill style={{ background: colors.background, color: colors.text, fontFamily: sans }}>
@@ -193,6 +199,8 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
             opacity: appear,
           }}
         >
+          {/* Кирпич занимает тело целиком; иначе — карточка и код, как раньше. Отступ ниже не сдвинут нарочно: дифф меньше. */}
+          {bricks.length > 0 ? <BrickBody bricks={bricks} illustration={scene.illustration} frames={voiceFrames} u={u} wide={wide} /> : <>
           {/* В вертикали код важнее карточки: его зритель читает, а карточка — лишь заглушка рисунка. Поэтому
               карточка берёт только остаток места (основа 0), но не меньше заголовка и пары строк. */}
           <div
@@ -227,6 +235,7 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
             />
           </div>
           {hasCode ? <CodeColumn scene={scene} output={props.labels.output} u={u} wide={wide} /> : null}
+          </>}
         </div>
 
         {/* Своё место субтитрам: две строки всегда, даже на паузе, — тогда тело кадра не прыгает. Прижаты к низу
