@@ -1,15 +1,26 @@
 // План фильма: манифест + озвучка + профиль → свойства композиции, все длины уже в кадрах.
 // Чистый расчёт без файлов: его же зовёт calculateMetadata в браузере, поэтому импортов `node:` здесь нет.
-import type { FilmFrames, FilmScene, PlanFilm, Scene } from '../contract.ts'
+import { sceneArt } from '../art/check.ts'
+import { deriveArt } from '../art/derive.ts'
+import type { Art, FilmFrames, FilmScene, PlanFilm, Scene } from '../contract.ts'
 import { splitCaptions } from './captions.ts'
 import { LABELS } from './labels.ts'
 
 export const filmFrames: FilmFrames = (props) => props.scenes.reduce((sum, scene) => sum + scene.durationInFrames, 0)
 
-export const planFilm: PlanFilm = ({ manifest, voice, profile, reel }) => {
+/** Где лежит картинка в public-папке рендера: `make` копирует `art/<file>` из папки урока туда же. */
+export const ART_PUBLIC_DIR = 'art'
+
+export const planFilm: PlanFilm = ({ manifest, voice, profile, reel, art }) => {
   // Озвучка от старого текста урока даст ролик, где голос и субтитры говорят разное, — лучше остановиться.
   if (voice.lessonId !== manifest.id || voice.sourceSha256 !== manifest.source.sha256) {
     throw new Error(`озвучка снята с другой версии урока: озвучите «${manifest.id}» заново`)
+  }
+  // Запись о сцене, которой нет, — почти всегда сдвиг номеров после правки урока: кадры уехали бы в чужие сцены.
+  for (const key of Object.keys(art?.scenes ?? {})) {
+    if (!manifest.scenes.some((s) => String(s.number) === key)) {
+      throw new Error(`раскадровка: сцены ${key} в уроке «${manifest.id}» нет (сцен ${manifest.scenes.length})`)
+    }
   }
   const labels = LABELS[manifest.language]
   if (!labels) throw new Error(`нет подписей кадра для языка «${manifest.language}»: добавьте их в src/film/labels.ts`)
@@ -43,6 +54,10 @@ export const planFilm: PlanFilm = ({ manifest, voice, profile, reel }) => {
       number: scene.number,
       title: scene.title,
       illustration: scene.illustration,
+      // Раскадровка главнее описания; картинка ссылается на файл в public-папке рендера.
+      art: (sceneArt(art, scene.number) ?? deriveArt(scene.illustration)).map(
+        (beat): Art => (beat.kind === 'image' ? { ...beat, file: `${ART_PUBLIC_DIR}/${beat.file}` } : beat),
+      ),
       code: scene.code,
       audio: clip.file,
       // Сцена длится, пока звучит голос, плюс пауза — вверх до целого кадра, чтобы звук не обрезался.

@@ -97,6 +97,17 @@ async function detectVoice(dir: string): Promise<string | null> {
   return found.length === 1 ? found[0]! : null
 }
 
+/** Слова, которые кадр от art рисует на экране. Файл картинки, промпт и seed зритель не видит — их не берём. */
+function shownArtText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(shownArtText).join('\n')
+  if (value === null || typeof value !== 'object') return ''
+  return Object.entries(value)
+    .filter(([key]) => !['kind', 'tone', 'file', 'prompt', 'seed'].includes(key))
+    .map(([, v]) => shownArtText(v))
+    .join('\n')
+}
+
 /** Всё, что увидит или прочтёт зритель: из манифеста, плана кадра и метаданных файла. */
 function publicTexts(manifest: LessonManifest, props: FilmProps, tags: Record<string, string>): Text[] {
   const texts: Text[] = [
@@ -108,7 +119,8 @@ function publicTexts(manifest: LessonManifest, props: FilmProps, tags: Record<st
   for (const scene of props.scenes) {
     const s = manifest.scenes.find((m) => m.number === scene.number)
     texts.push({ where: `сцена ${scene.number}, заголовок`, text: scene.title })
-    texts.push({ where: `сцена ${scene.number}, карточка`, text: scene.illustration })
+    texts.push({ where: `сцена ${scene.number}, описание иллюстрации`, text: scene.illustration })
+    texts.push({ where: `сцена ${scene.number}, кадр`, text: shownArtText(scene.art) })
     texts.push({ where: `сцена ${scene.number}, субтитры`, text: scene.captions.map((c) => c.text).join(' ') })
     scene.code.forEach((block, i) => texts.push({ where: `сцена ${scene.number}, код ${i + 1}`, text: block.text }))
     if (s) texts.push({ where: `сцена ${scene.number}, диктор`, text: s.narration })

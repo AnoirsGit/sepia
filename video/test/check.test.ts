@@ -15,6 +15,7 @@ import {
   checkAudio,
   checkCaptions,
   checkFormat,
+  checkPlaceholder,
   checkSafeZone,
   checkSchedule,
   checkTempo,
@@ -85,6 +86,19 @@ test('субтитры: совпадают с репликой слово в с�
   assert.match(checkCaptions(empty, lines)[0]!.detail, /сцена 2: субтитров нет/)
   const wrong = new Map(lines).set('scene-03', 'совсем другой текст')
   assert.match(checkCaptions(props, wrong)[0]!.detail, /сцена 3: субтитры расходятся/)
+})
+
+test('заглушка: пустой кадр при описании — стоп; только ключевые слова — посмотреть; схема или кирпич — можно', () => {
+  const scene = props.scenes[0]!
+  const withScenes = (s: typeof scene) => ({ ...props, scenes: [s] })
+  const empty = checkPlaceholder(withScenes({ ...scene, art: [], code: [] }))
+  assert.equal(empty[0]!.verdict, 'fail')
+  assert.match(empty[0]!.detail, new RegExp(`сцены ${scene.number}$`))
+  assert.equal(checkPlaceholder(withScenes({ ...scene, art: [{ kind: 'terms', terms: ['uv'] }] }))[0]!.verdict, 'warn')
+  assert.equal(checkPlaceholder(withScenes({ ...scene, art: [{ kind: 'flow', nodes: [{ text: 'a' }, { text: 'b' }] }] }))[0]!.verdict, 'ok')
+  const brick = { lang: 'кирпич счётчик', text: 'отправлено на карту: 20\nкартинок: 20' }
+  assert.equal(checkPlaceholder(withScenes({ ...scene, art: [], code: [brick] }))[0]!.verdict, 'ok')
+  assert.equal(checkPlaceholder(withScenes({ ...scene, illustration: '', art: [], code: [] }))[0]!.verdict, 'ok')
 })
 
 test('безопасная зона: пятно больше порога в поле — стоп с местом и стороной', () => {
@@ -178,8 +192,8 @@ test('папка урока целиком: настоящий mp4 — звук,
     { формат: byCheck['формат'], тишина: byCheck['тишина'], громкость: byCheck['громкость'], зона: byCheck['безопасная зона'], ии: byCheck['пометка ИИ'], личное: byCheck['личное'] },
     { формат: 'ok', тишина: 'ok', громкость: 'ok', зона: 'ok', ии: 'ok', личное: 'ok' },
   )
-  // Карточка-черновик есть в каждой сцене заготовки — так выпускать нельзя.
-  assert.equal(byCheck['заглушка'], 'fail')
+  // Раскадровки у заготовки нет: кадр выведен из описания — ключевые слова, посмотреть глазами.
+  assert.equal(byCheck['заглушка'], 'warn')
 })
 
 test('папка урока: прямоугольник в поле справа и немая сцена 2 — оба стопа с местом', async () => {
@@ -199,7 +213,7 @@ test('команда: ✘ — код 1 и строка «СТОП»; урок б
   const run = spawnSync(process.execPath, [cliFile, dir, '--date', '2026-12-19', '--out', dir], { encoding: 'utf8' })
   assert.equal(run.status, 1, run.stderr)
   assert.match(run.stdout, /tiny-16x9-reel-1\.mp4 \(рилс\)\n {2}✘ файл: не отрендерен/)
-  assert.match(run.stdout, /✘ заглушка/)
+  assert.match(run.stdout, /! заглушка/)
   assert.match(run.stdout, /\nСТОП: \d+ ✘/)
   const bad = spawnSync(process.execPath, [cliFile, dir, '--date', '19.12.2026'], { encoding: 'utf8' })
   assert.equal(bad.status, 1)

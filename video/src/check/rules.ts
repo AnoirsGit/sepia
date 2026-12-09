@@ -2,6 +2,7 @@
 // check.ts, — поэтому каждое правило проверяется тестом на числах, без ролика.
 // Пороги — в одном месте, у каждого — откуда он. Поправить порог после первых публикаций — правка здесь.
 import type { AudioFacts, FilmProps, Finding, LedgerEntry, MarginProbe, MediaFacts } from '../contract.ts'
+import { isBrick } from '../film/bricks.ts'
 
 export const RULES = {
   /**
@@ -162,11 +163,19 @@ export function checkCaptions(props: FilmProps, narration: Map<string, string>):
   return problems.length ? [fail('субтитры', problems.join('; '))] : [ok('субтитры', `есть во всех ${props.scenes.length} сценах, слово в слово`)]
 }
 
-/** Кадр для публикации: карточка «Иллюстрация — черновик» стоит на месте рисунка — так выпускать нельзя (E1 §1). */
+/**
+ * Кадр для публикации: на месте иллюстрации должен быть рисунок (E1 §1). Карточки-черновика больше нет — её место
+ * заняли кадр от art (src/art/) и кирпичи (src/film/bricks.ts). Стоп — сцена с описанием, где не нарисовано ничего:
+ * ни бита, ни кирпича. Посмотреть глазами — сцена, где кадр лишь ключевые слова (так выглядит вывод из описания).
+ */
 export function checkPlaceholder(props: FilmProps): Finding[] {
-  const withCard = props.scenes.filter((s) => s.illustration.trim() !== '' && props.labels.illustration !== '')
-  if (!withCard.length) return [ok('заглушка', 'карточек-черновиков в кадре нет')]
-  return [fail('заглушка', `в ${withCard.length} из ${props.scenes.length} сцен карточка «${props.labels.illustration}» вместо рисунка`)]
+  const drawn = (s: FilmProps['scenes'][number]) => s.art.length > 0 || s.code.some(isBrick)
+  const wanted = props.scenes.filter((s) => s.illustration.trim() !== '')
+  const empty = wanted.filter((s) => !drawn(s)).map((s) => s.number)
+  if (empty.length) return [fail('заглушка', `рисунка нет при описании иллюстрации: сцены ${empty.join(', ')}`)]
+  const termsOnly = wanted.filter((s) => s.art.length > 0 && s.art.every((a) => a.kind === 'terms')).map((s) => s.number)
+  if (termsOnly.length) return [warn('заглушка', `кадр — только ключевые слова из описания: сцены ${termsOnly.join(', ')}; лучше раскадровка art.json`)]
+  return [ok('заглушка', 'в каждой сцене с описанием есть кадр или кирпич')]
 }
 
 /**

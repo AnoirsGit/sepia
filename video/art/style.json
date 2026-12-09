@@ -1,0 +1,12 @@
+{
+  "_comment": "Стиль картинок видео-линии (путь б). Взят из арт-дирекции lantern (lantern/docs/art-direction.md): ночь, один тёплый янтарный свет — тот же акцент, что #e3b65f в Film.tsx. Текста в картинке нет: все слова кадра рисует Remotion.",
+  "workflow": "krea2-t2i.api.json",
+  "model": "krea2/krea2_pn_fp8.safetensors",
+  "steps": 10,
+  "cfg": 1.5,
+  "width": 1664,
+  "height": 928,
+  "prefix": "Moody editorial illustration, painterly gouache with visible brush texture, night scene, deep midnight-blue and slate shadows, a single warm amber lamp as the main light source, limited palette of midnight blue, charcoal and warm amber, cinematic chiaroscuro, subtle film grain, calm negative space.",
+  "suffix": "No text, no letters, no numbers, no signage, no logos, no legible writing on any paper or screen.",
+  "negative": "text, letters, words, numbers, caption, title, watermark, signature, logo, label, ui, screenshot, bright daylight, white background, pastel, neon, photo, 3d render, deformed hands, extra fingers, extra limbs, distorted face, blurry"
+}

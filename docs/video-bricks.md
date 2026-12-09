@@ -103,7 +103,7 @@ sepia (единица `u`, безопасная зона, движение то�
 
 | Файл | Что |
 |---|---|
-| `video/src/contract.ts`, раздел 7 | типы `TerminalBrick`, `CounterBrick`, `LogLine`, `ParseBrick` |
+| `video/src/contract.ts`, раздел 8 | типы `TerminalBrick`, `CounterBrick`, `LogLine`, `ParseBrick` |
 | `video/src/film/bricks.ts` | чистый расчёт: разбор содержимого, расписание лога, события и состояние счётчика |
 | `video/src/parse/block.ts` | проверка кирпича при разборе и запрет смешивать с обычным кодом (несколько строк) |
 | `video/src/remotion/Bricks.tsx` | рисование: окно терминала и счётчик |
