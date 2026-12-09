@@ -122,7 +122,7 @@ function Tally({ total, filled, alarm, u }: { total: number; filled: number; ala
   )
 }
 
-function Counter({ brick, frames, u, wide }: { brick: CounterBrick; frames: number; u: number; wide: boolean }) {
+function Counter({ brick, frames, u, wide, fill }: { brick: CounterBrick; frames: number; u: number; wide: boolean; fill: boolean }) {
   const frame = useCurrentFrame()
   const { fps } = useVideoConfig()
   const state = counterAt(brick, frame, frames, fps)
@@ -133,7 +133,9 @@ function Counter({ brick, frames, u, wide }: { brick: CounterBrick; frames: numb
   const sentAlarm: [number, number] = [firstDuplicate, firstDuplicate + state.duplicates]
   const killed = state.killedAt !== null
   const killFlash = killed ? interpolate(frame - state.killedAt!, [0, 8, 40], [0, 1, 0.75], { extrapolateRight: 'clamp' }) : 0
-  const big = u * (wide ? 14 : 10)
+  // В 9:16 числа тоже рядом, но мельче: столбиком счётчик с квадратиками выше половины тела кадра и под
+  // терминалом обрезался сверху и снизу (ролик о sepia, 10.12.2026).
+  const big = u * (wide ? 14 : 9)
 
   const row = (label: string, value: number, total: number, alarm: [number, number], color: string) => (
     <div style={{ minWidth: 0 }}>
@@ -147,9 +149,11 @@ function Counter({ brick, frames, u, wide }: { brick: CounterBrick; frames: numb
   const imagesColor = state.finished && !extra ? colors.good : colors.text
 
   return (
-    <div style={{ flex: '1 1 0', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: u * (wide ? 2.4 : 1.6), background: colors.card, borderRadius: u * 1.6, padding: u * (wide ? 3 : 2.4), position: 'relative', overflow: 'hidden' }}>
-      {/* В 16:9 числа рядом — «21 | 20» читается одним взглядом; в 9:16 одно под другим. */}
-      <div style={{ display: 'grid', gridTemplateColumns: wide ? '1fr 1fr' : '1fr', gap: u * (wide ? 4 : 1.6) }}>
+    // Под терминалом в 9:16 счётчик берёт высоту по содержимому, а остаток — терминал: его лог и так прижат к низу и
+    // уходит вверх, а у счётчика срезать нечего — без числа он не читается. Один или в 16:9 — делит тело поровну.
+    <div style={{ flex: fill ? '1 1 0' : '0 0 auto', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: u * (wide ? 2.4 : 1.2), background: colors.card, borderRadius: u * 1.6, padding: u * (wide ? 3 : 2), position: 'relative', overflow: 'hidden' }}>
+      {/* Числа рядом в обоих форматах — «21 | 20» читается одним взглядом. */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: u * (wide ? 4 : 3) }}>
         {row(brick.sent.label, state.sent, brick.sent.total, sentAlarm, sentColor)}
         {row(brick.images.label, state.images, brick.images.total, [0, 0], imagesColor)}
       </div>
@@ -178,7 +182,7 @@ export function BrickBody({ bricks, ...p }: { bricks: Brick[] } & SceneBrickProp
     <>
       {bricks.map((brick, i) => {
         if (brick.kind === 'терминал') return <Terminal key={i} brick={brick} illustration={illustration} frames={frames} u={u} wide={wide} />
-        if (brick.kind === 'счётчик') return <Counter key={i} brick={brick} frames={frames} u={u} wide={wide} />
+        if (brick.kind === 'счётчик') return <Counter key={i} brick={brick} frames={frames} u={u} wide={wide} fill={wide || bricks.length === 1} />
         if (brick.kind === 'схема') return <DiagramView key={i} brick={brick} p={p} />
         if (brick.kind === 'сравнение') return <CompareView key={i} brick={brick} p={p} />
         if (brick.kind === 'шаги') return <StepsView key={i} brick={brick} p={p} />
