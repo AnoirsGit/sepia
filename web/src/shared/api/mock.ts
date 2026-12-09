@@ -170,7 +170,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     failed: 'ComfyUI не запускается: start-limit-hit', offline: 'sepia-gate молчит: ПК не в сети или служба стоит',
   }
   const exView = (): Executor => ({
-    name: 'anoir-pc', state: ex.state, since: ex.since, comfyOwned: ex.state === 'ready' || ex.state === 'starting', desired: ex.desired, holdUntil: ex.holdUntil, heartbeatAt: new Date(now()).toISOString(),
+    name: 'home-pc', state: ex.state, since: ex.since, comfyOwned: ex.state === 'ready' || ex.state === 'starting', desired: ex.desired, holdUntil: ex.holdUntil, heartbeatAt: new Date(now()).toISOString(),
     reason: ex.state === 'held' ? `пауза до ${new Date(ex.holdUntil!).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}` : REASONS[ex.state] ?? '',
     vramUsedMb: ex.state === 'ready' || ex.state === 'external' ? 9600 : null, vramTotalMb: ex.state === 'ready' || ex.state === 'external' ? 16384 : null,
   })

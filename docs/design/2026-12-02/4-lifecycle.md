@@ -109,7 +109,7 @@ KillMode=control-group
 - `sepia.service` без `After=docker.service` (не работает) — база догоняется `migrateUntilReady`, как сейчас.
 - Журнал для интерфейса: при `crashing/failed` исполнитель кладёт в `executors.log_tail` последние 40 строк
   `journalctl --user -u sepia-comfy -n 40 -o cat`. Через базу — чтобы работало и когда сервер на боксе.
-- **Linger.** Чтобы с телефона открывалось, когда ПК включён, но никто не вошёл: `loginctl enable-linger anoir`.
+- **Linger.** Чтобы с телефона открывалось, когда ПК включён, но никто не вошёл: `loginctl enable-linger $USER`.
   Видеокарта из user-службы без сеанса доступна (`/dev/nvidia*` — 0666 на Manjaro). Решение владельца:
   без linger sepia живёт только при входе в KDE.
 

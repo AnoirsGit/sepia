@@ -7,10 +7,10 @@ import { loadConfig } from '../src/config.ts'
 import { loadPipelines } from '../src/pipelines.ts'
 import { repoPipelines } from './helpers.ts'
 
-const o = { port: 8801, hosts: ['127.0.0.1', '100.103.243.10'], hostname: 'Box.local' }
+const o = { port: 8801, hosts: ['127.0.0.1', '100.64.0.1'], hostname: 'Box.local' }
 
 test('разрешены: петля с портом, адреса из HOST, короткое имя и *.ts.net, имена из SEPIA_ALLOWED_HOSTS', () => {
-  for (const h of ['127.0.0.1:8801', 'localhost:8801', '[::1]:8801', '100.103.243.10:8801', 'box:8801', 'box', 'pc.tail1234.ts.net', 'pc.tail1234.ts.net:8801']) assert.equal(hostAllowed(h, o), true, h)
+  for (const h of ['127.0.0.1:8801', 'localhost:8801', '[::1]:8801', '100.64.0.1:8801', 'box:8801', 'box', 'pc.tail1234.ts.net', 'pc.tail1234.ts.net:8801']) assert.equal(hostAllowed(h, o), true, h)
   assert.equal(hostAllowed('sepia.lan:8801', { ...o, extra: ['sepia.lan'] }), true)
   assert.equal(hostAllowed('x.lan:9', { ...o, extra: ['x.lan:9'] }), true)
 })
