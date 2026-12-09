@@ -116,8 +116,8 @@ export function checkTempo(props: FilmProps): Finding[] {
     return v < low || v > high
   })
   const out: Finding[] = []
-  if (total < low || total > high) out.push(fail('темп', `${total} слов в минуту по ролику, нужно ${low}–${high}`))
-  else out.push(ok('темп', `${total} слов в минуту`))
+  if (total < low || total > high) out.push(fail('темп', `слов в минуту по ролику — ${total}, нужно ${low}–${high}`))
+  else out.push(ok('темп', `слов в минуту — ${total}`))
   if (off.length) {
     out.push(warn('темп сцен', off.map((s) => `сцена ${s.scene}: ${wpm(s.words, s.end - s.start)}`).join('; ') + ` (нужно ${low}–${high})`))
   }
@@ -237,7 +237,8 @@ export function checkSchedule(kind: 'video' | 'reel', title: string, date: strin
  */
 export function checkTemplate(firstTitle: string, lastTitle: string): Finding[] {
   const out: Finding[] = []
-  if (/^Зацепка\b/.test(firstTitle)) out.push(warn('шаблон хода', `первая сцена «${firstTitle}»: назвать по содержанию, не «Зацепка: …»`))
+  // Не `\b`: в JS он знает только латиницу, и после кириллицы граница слова не находится.
+  if (/^Зацепка(?:[:\s]|$)/.test(firstTitle)) out.push(warn('шаблон хода', `первая сцена «${firstTitle}»: назвать по содержанию, не «Зацепка: …»`))
   if (/^Итог и задание$/.test(lastTitle.trim())) out.push(warn('шаблон хода', 'последняя сцена «Итог и задание»: выход по построению, а не одинаковый'))
   return out
 }

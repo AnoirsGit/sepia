@@ -18,6 +18,7 @@ import {
   checkSafeZone,
   checkSchedule,
   checkTempo,
+  checkTemplate,
   sceneSpans,
   titleSimilarity,
 } from '../src/check/rules.ts'
@@ -71,7 +72,7 @@ test('звук: немая сцена названа номером, все не
 
 test('темп: по субтитрам и длине речи; тишина «слова / 2,2 с» — 132 слова в минуту', () => {
   assert.deepEqual(verdicts(checkTempo(props)), ['темп:ok'])
-  assert.match(checkTempo(props)[0]!.detail, /^13\d слов/)
+  assert.match(checkTempo(props)[0]!.detail, /^слов в минуту — 13\d$/)
   // Та же речь вдвое медленнее: каждая сцена и весь ролик вне 100–140.
   const slow = { ...props, scenes: props.scenes.map((s) => ({ ...s, captions: s.captions.map((c) => ({ ...c, from: c.from * 2, to: c.to * 2 })) })) }
   assert.deepEqual(verdicts(checkTempo(slow)), ['темп:fail', 'темп сцен:warn'])
@@ -135,6 +136,11 @@ test('история: одна публикация в день, длинный 
   assert.ok(titleSimilarity('Пакеты поставил', 'пакет поставлен') === 1, 'окончания не мешают')
   assert.deepEqual(verdicts(checkSchedule('reel', 'x', '2026-12-22', null)), ['история:warn'])
   assert.throws(() => parseLedger('date,kind,title\n19.12.2026,reel,x\n'), /строка 2: дата/)
+})
+
+test('шаблон хода: «Зацепка: …» первой и «Итог и задание» последней — предупреждения', () => {
+  assert.deepEqual(verdicts(checkTemplate('Зацепка: ошибка, которой не должно быть', 'Итог и задание')), ['шаблон хода:warn', 'шаблон хода:warn'])
+  assert.deepEqual(verdicts(checkTemplate('Зацепки в коде', 'Что дальше')), [])
 })
 
 /** Ролик по плану `props`: фон кадра, «текст» прямоугольником (по умолчанию внутри зоны), тон, `mute` — немые секунды. */
