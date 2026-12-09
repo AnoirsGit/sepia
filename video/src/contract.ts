@@ -273,3 +273,59 @@ export type RenderFilm = (job: RenderJob, run?: RunCommand) => Promise<void>
  * Оба плана считаются до первого рендера: ошибка в номере рилса не должна стоить минут рендера ролика.
  */
 export type MakeVideo = (request: MakeRequest, run?: RunCommand) => Promise<MakeResult>
+
+// ───────────────────────────── 7. Проверка перед публикацией ─────────────────────────────
+// Готовый ролик сверяется с правилами до того, как владелец понесёт его на площадку. Скрипт не публикует и в
+// аккаунты не ходит: он говорит «стоп» или «можно к листу владельца». Пороги и откуда они — src/check/rules.ts.
+
+/** `ok` — правило выполнено; `warn` — посмотреть глазами, публиковать можно; `fail` — стоп, ролик не выходит. */
+export type Verdict = 'ok' | 'warn' | 'fail'
+
+/** Итог одной проверки одного файла. */
+export interface Finding {
+  check: string // короткое имя проверки: «формат», «тишина», «личное»
+  verdict: Verdict
+  detail: string // что именно нашлось, с местом: «сцены 3, 7: тишина»; при `ok` — измеренное значение
+}
+
+/** Что ffprobe знает о файле. */
+export interface MediaFacts {
+  width: number
+  height: number
+  fps: number
+  seconds: number // длина контейнера
+  videoCodec: string // `h264`
+  pixelFormat: string // `yuv420p`: другой формат телефоны и площадки показывают не все
+  audioCodec: string | null // null — в файле нет звуковой дорожки
+  tags: Record<string, string> // метаданные контейнера и дорожек: сюда могут утечь имя, путь, программа
+}
+
+/** Что ffmpeg услышал в звуке файла. */
+export interface AudioFacts {
+  lufs: number | null // интегральная громкость по EBU R128; null — дорожки нет
+  truePeak: number | null // истинный пик, dBTP
+  silences: { start: number; end: number }[] // отрезки тишины, секунды от начала файла
+}
+
+/** Стоп-кадр сцены: сколько пикселей в полях за безопасной зоной не похожи на фон кадра. */
+export interface MarginProbe {
+  scene: number
+  second: number
+  stray: { top: number; right: number; bottom: number; left: number }
+}
+
+/** Строка истории публикаций `ledger.csv`. Лишние столбцы файла проверка не читает. */
+export interface LedgerEntry {
+  date: string // `2026-12-19` — день выхода
+  kind: 'video' | 'reel' // длинный ролик или короткий
+  lesson: string // id урока: `roadmap-python/01-py-setup`; пусто — не из видео-линии
+  title: string // название, с которым вышло
+}
+
+/** Проверка одного готового файла из `out/`. */
+export interface FileReport {
+  file: string // путь к mp4
+  name: string // имя без .mp4: `youtube-16x9`, `reels-9x16-reel-1`
+  kind: 'video' | 'reel'
+  findings: Finding[]
+}
