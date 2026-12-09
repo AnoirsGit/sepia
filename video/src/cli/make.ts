@@ -3,18 +3,19 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import type { PlatformProfile, QwenOptions, RunCommand, VoiceProvider } from '../contract.ts'
+import type { AsrLine, EspeechOptions, PlatformProfile, QwenOptions, RunCommand, SpeechTools, VoiceProvider } from '../contract.ts'
 import { VIDEO_DIR } from '../film/render.ts'
 import { makeVideo } from '../make.ts'
 import { lessonId, parseVideoBlock } from '../parse/block.ts'
 import { voiceLines } from '../voice/lines.ts'
+import { espeechProvider } from '../voice/espeech.ts'
 import { qwenProvider } from '../voice/qwen.ts'
 import { lineTitle, recordingProvider, RECORDING_FORMATS } from '../voice/recording.ts'
 import { silenceProvider } from '../voice/silence.ts'
 
 const USAGE =
-  'npm run video -- <урок.md> [--reel 1] [--lang ru] [--voice silence|qwen|recording] [--qwen <настройки.json>] ' +
-  '[--record <папка записей>] [--video-profile youtube-16x9] [--reel-profile reels-9x16] [--out data/video] [--print] [--script]'
+  'npm run video -- <урок.md> [--reel 1] [--lang ru] [--voice silence|qwen|espeech|recording] [--qwen <настройки.json>] ' +
+  '[--espeech <настройки.json>] [--asr] [--align] [--record <папка записей>] [--video-profile youtube-16x9] [--reel-profile reels-9x16] [--out data/video] [--print] [--script]'
 
 // `npm run -w video` переходит в папку video/, а пути человек писал от той папки, где запустил npm.
 const base = process.env.INIT_CWD ?? process.cwd()
@@ -27,10 +28,37 @@ async function readProfile(id: string): Promise<PlatformProfile> {
   return JSON.parse(await readFile(join(dir, `${id}.json`), 'utf8'))
 }
 
-async function readProvider(voice: string, qwenFile: string | undefined, recordDir: string): Promise<VoiceProvider> {
+/**
+ * Настройки ESpeech из файла в `data/` (в нём путь к образцу голоса — вне репозитория). Python можно не писать в файл,
+ * а дать переменной SEPIA_ESPEECH_PYTHON: окружение с моделью живёт снаружи, у каждой машины своё.
+ */
+const ESPEECH_DEFAULTS = { nfe: 64, cfg: 2.5, speed: 0.92, seed: 42, post: 'clarity' } as const
+
+async function readEspeech(file: string | undefined): Promise<EspeechOptions> {
+  if (file === undefined) throw new Error('для --voice espeech нужен файл настроек: --espeech <настройки.json>')
+  const options = { ...ESPEECH_DEFAULTS, python: process.env.SEPIA_ESPEECH_PYTHON, ...JSON.parse(await readFile(resolve(base, file), 'utf8')) }
+  if (!options.python) throw new Error('espeech: нет Python — поле «python» в настройках или переменная SEPIA_ESPEECH_PYTHON')
+  return options
+}
+
+/** Python проверки и выравнивания — только из переменной: это чужое окружение, путь у каждой машины свой. */
+function speechTools(): SpeechTools {
+  const python = process.env.SEPIA_SPEECH_PYTHON
+  if (!python) throw new Error('для --asr и --align нужна переменная SEPIA_SPEECH_PYTHON: Python с faster-whisper и ctc-forced-aligner')
+  return { python, device: process.env.SEPIA_SPEECH_DEVICE ?? 'cpu' }
+}
+
+function printAsr(lines: AsrLine[]) {
+  for (const l of lines) console.log(`${l.flag ? '!!' : 'ok'} ${l.id} cer=${l.cer} пропуск=${l.missingRun} | ${l.heard}`)
+  const bad = lines.filter((l) => l.flag).length
+  console.log(`проверка распознаванием: с флагом ${bad} из ${lines.length}${bad ? ' — послушать; латиница и цифры часто ошибка Whisper' : ''}`)
+}
+
+async function readProvider(voice: string, qwenFile: string | undefined, espeechFile: string | undefined, recordDir: string): Promise<VoiceProvider> {
   if (voice === 'silence') return silenceProvider()
   if (voice === 'recording') return recordingProvider(recordDir)
-  if (voice !== 'qwen') throw new Error(`озвучки «${voice}» нет; есть: silence, qwen, recording`)
+  if (voice === 'espeech') return espeechProvider(await readEspeech(espeechFile))
+  if (voice !== 'qwen') throw new Error(`озвучки «${voice}» нет; есть: silence, qwen, espeech, recording`)
   if (qwenFile === undefined) throw new Error('для --voice qwen нужен файл настроек: --qwen <настройки.json>')
   const options: QwenOptions = JSON.parse(await readFile(resolve(base, qwenFile), 'utf8'))
   return qwenProvider(options)
@@ -61,6 +89,9 @@ async function main() {
       lang: { type: 'string', default: 'ru' },
       voice: { type: 'string', default: 'silence' },
       qwen: { type: 'string' },
+      espeech: { type: 'string' },
+      asr: { type: 'boolean', default: false },
+      align: { type: 'boolean', default: false },
       reel: { type: 'string', default: '1' },
       'video-profile': { type: 'string', default: 'youtube-16x9' },
       'reel-profile': { type: 'string', default: 'reels-9x16' },
@@ -84,14 +115,17 @@ async function main() {
     {
       lessonFile,
       language: values.lang,
-      provider: await readProvider(values.voice, values.qwen, recordDir),
+      provider: await readProvider(values.voice, values.qwen, values.espeech, recordDir),
       videoProfile: await readProfile(values['video-profile']),
       reelProfile: await readProfile(values['reel-profile']),
       reel,
       workRoot,
+      asr: values.asr ? speechTools() : undefined,
+      align: values.align ? speechTools() : undefined,
     },
     values.print ? printRun : undefined,
   )
+  if (result.asr) printAsr(result.asr)
   console.log(`папка урока: ${result.dir}`)
   if (!values.print) console.log(`ролик: ${result.videoFile}\nрилс: ${result.reelFile}`)
 }

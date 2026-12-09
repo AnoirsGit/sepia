@@ -6,10 +6,11 @@ import { dirname, join } from 'node:path'
 import type { VoiceClip, VoiceLesson, VoiceLine, VoiceProvider, VoiceTrack } from '../contract.ts'
 import { voiceLines } from './lines.ts'
 import { applyLexicon, loadLexicon, splitPhrases, type LexiconTerm } from './phrases.ts'
+import { spawnRun } from '../run.ts'
 import { concatWavs, wavSeconds } from './wav.ts'
 
 export interface VoiceOptions {
-  /** Пауза между фразами одной реплики, секунды. 0,3 — догадка, подбирается на слух. */
+  /** Пауза между фразами одной реплики, секунды. Нет — своя у провайдера, нет и её — 0,3 (догадка, подбирается на слух). */
   pauseSeconds?: number
   /** Папка готовых фраз. По умолчанию `<папка озвучки>/../cache` — рядом с папками провайдеров, не внутри них. */
   cacheDir?: string
@@ -61,12 +62,12 @@ async function byPhrase(lines: VoiceLine[], provider: VoiceProvider, outDir: str
   }
   await synthesizeMissing([...phrasesOf.values()].flat(), provider, cacheDir)
 
-  const pause = options.pauseSeconds ?? DEFAULT_PAUSE_SECONDS
+  const pause = options.pauseSeconds ?? provider.pauseSeconds ?? DEFAULT_PAUSE_SECONDS
   const clips: VoiceClip[] = []
   for (const line of lines) {
     const file = `${line.id}.wav`
     const parts = phrasesOf.get(line.id)!.map((phrase) => join(cacheDir, `${phrase.id}.wav`))
-    await concatWavs(parts, pause, join(outDir, file))
+    await concatWavs(parts, pause, join(outDir, file), spawnRun, provider.lineFilter)
     // Длина — из готового файла: так в неё честно входят и фразы, и паузы между ними.
     clips.push({ id: line.id, file, seconds: await wavSeconds(join(outDir, file)) })
   }

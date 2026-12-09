@@ -79,11 +79,20 @@ export interface VoiceLine {
   language: string // как в манифесте: `ru`
 }
 
+/** Слово реплики и когда оно звучит. Формат `Caption` из `@remotion/captions`; время — от начала WAV реплики. */
+export interface WordTiming {
+  text: string // слово, как его видит зритель: из текста реплики, а не из словаря произношений
+  startMs: number
+  endMs: number
+}
+
 /** Готовый звук одной реплики. */
 export interface VoiceClip {
   id: string // id реплики
   file: string // имя WAV-файла внутри папки озвучки: `scene-01.wav`
   seconds: number // длина звука. От неё считается длина сцены в ролике
+  /** Метки слов от выравнивания (`--align`): по ним субтитры встают на голос. Нет — время показа по доле слов. */
+  words?: WordTiming[]
 }
 
 /**
@@ -107,6 +116,13 @@ export interface VoiceProvider {
   byPhrase: boolean
   /** Пишет по файлу `<id>.wav` на реплику в существующую папку `outDir` и возвращает клипы в порядке реплик. */
   synthesize(lines: VoiceLine[], outDir: string): Promise<VoiceClip[]>
+  /** Только для `byPhrase`: пауза между фразами реплики, секунды, если озвучке не задана своя. Нет — 0,3. */
+  pauseSeconds?: number
+  /**
+   * Только для `byPhrase`: фильтры ffmpeg (`-af`) на готовую реплику после склейки фраз — эквалайзер, громкость.
+   * Кэш фраз они не трогают: фраза хранится сырой, реплика пересобирается из кэша при каждом запуске.
+   */
+  lineFilter?: string
 }
 
 /** Итог озвучки урока. Лежит в `voice.json` рядом с WAV-файлами. */
@@ -125,6 +141,36 @@ export interface QwenOptions {
   refAudio: string // образец голоса для клонирования — путь к звуковому файлу
   refText: string // что сказано в образце, слово в слово
   device: string // `cuda:0`
+}
+
+/**
+ * Настройки ESpeech-TTS-1 RL-V2 (русский F5-TTS): клон голоса по образцу, ударения RUAccent. Файл настроек — в `data/`,
+ * не в git: образец голоса — биометрия, его путь ведёт за пределы репозитория.
+ */
+export interface EspeechOptions {
+  python: string // интерпретатор окружения с пакетами `f5-tts` и `ruaccent`
+  refAudio: string // образец голоса не длиннее 12 с, с паузой 0,3 с в конце
+  refText: string // что сказано в образце, слово в слово
+  nfe: number // шаги ODE: 64 — чище и медленнее, чем 32 из демо
+  cfg: number // cfg_strength: 2,5
+  speed: number // 0,92 — дикция отчётливее, чем у образца
+  seed: number // зерно: без него каждый запуск — новый голос
+  post: 'none' | 'clarity' // `clarity` — срез ниже 80 Гц, +2,5 дБ около 3 кГц, де-эссер, мягкий компрессор
+}
+
+/** Python для проверки распознаванием и выравнивания слов: окружение с `faster-whisper`, `jiwer`, `ctc-forced-aligner`. */
+export interface SpeechTools {
+  python: string
+  device: string // `cpu` или `cuda`: модели маленькие, по умолчанию процессор — карта занята синтезом
+}
+
+/** Итог проверки одной реплики распознаванием (Whisper): что услышано и насколько это не то, что написано. */
+export interface AsrLine {
+  id: string // id реплики
+  heard: string // что распознал Whisper, как есть
+  cer: number // доля ошибок по буквам после нормализации (числа словами, без знаков, ё → е)
+  missingRun: number // самая длинная серия слов текста подряд, которых нет в услышанном
+  flag: boolean // cer > 0,05 или missingRun ≥ 3: реплику слушать и, может быть, переозвучить
 }
 
 /**
@@ -223,6 +269,8 @@ export interface MakeRequest {
   reelProfile: PlatformProfile
   reel: number // номер рилса из таблицы нарезки
   workRoot: string // корень результатов: `<репозиторий>/data/video`
+  asr?: SpeechTools // проверить озвучку распознаванием: `asr.json` рядом с voice.json
+  align?: SpeechTools // выровнять слова: метки слов в voice.json, субтитры встают на голос
 }
 
 /** Где что легло. Раскладка папки урока — docs/video-pipeline.md. */
@@ -232,6 +280,7 @@ export interface MakeResult {
   voiceFile: string
   videoFile: string
   reelFile: string
+  asr: AsrLine[] | null // итог проверки распознаванием; null — её не просили
 }
 
 // ───────────────────────────── 6. Функции: кто что реализует ─────────────────────────────
@@ -255,6 +304,18 @@ export type QwenProvider = (options: QwenOptions, run?: RunCommand) => VoiceProv
  * `.m4a` или `.mp3`; ffmpeg приводит их к WAV рендера. `run` подменяется в тестах.
  */
 export type RecordingProvider = (dir: string, run?: RunCommand) => VoiceProvider
+
+/** `src/voice/espeech.ts`. ESpeech через отдельный скрипт на Python; `run` подменяется в тестах. */
+export type EspeechProvider = (options: EspeechOptions, run?: RunCommand) => VoiceProvider
+
+/** `src/voice/asr.ts`. Распознать каждую реплику и сравнить с текстом; пишет `asr.json` в папку озвучки. */
+export type CheckVoice = (lines: VoiceLine[], track: VoiceTrack, audioDir: string, tools: SpeechTools, run?: RunCommand) => Promise<AsrLine[]>
+
+/**
+ * `src/voice/align.ts`. Метки слов каждой реплики по известному тексту (MMS forced aligner): возвращает озвучку
+ * со словами и перезаписывает `voice.json`. Слова — из текста реплики, их столько же, сколько в субтитрах.
+ */
+export type AlignVoice = (lines: VoiceLine[], track: VoiceTrack, audioDir: string, tools: SpeechTools, run?: RunCommand) => Promise<VoiceTrack>
 
 /** `src/voice/lesson.ts`. Озвучить урок: создать `outDir`, позвать провайдера, записать `voice.json`. */
 export type VoiceLesson = (manifest: LessonManifest, provider: VoiceProvider, outDir: string) => Promise<VoiceTrack>

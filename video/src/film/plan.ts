@@ -48,7 +48,12 @@ export const planFilm: PlanFilm = ({ manifest, voice, profile, reel }) => {
       // Сцена длится, пока звучит голос, плюс пауза — вверх до целого кадра, чтобы звук не обрезался.
       durationInFrames: Math.ceil((clip.seconds + profile.pauseSeconds) * profile.fps),
       // Субтитры покрывают только голос: на паузе экран без подписи.
-      captions: splitCaptions(narration, Math.ceil(clip.seconds * profile.fps), profile.captionWords),
+      captions: splitCaptions(
+        narration,
+        Math.ceil(clip.seconds * profile.fps),
+        profile.captionWords,
+        clip.words ? { words: clip.words, fps: profile.fps } : undefined,
+      ),
     }
   })
 
