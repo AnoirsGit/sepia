@@ -12,7 +12,7 @@ const sample: FilmProps = {
   lessonId: 'sample/sample',
   title: 'Образец: как устроен кадр',
   language: 'ru',
-  labels: { illustration: 'Иллюстрация — черновик', scene: 'Сцена', output: 'вывод' },
+  labels: { scene: 'Сцена', output: 'вывод' },
   overlay: null,
   profile: {
     id: 'youtube-16x9',
@@ -30,7 +30,8 @@ const sample: FilmProps = {
     {
       number: 1,
       title: 'Сцена-образец',
-      illustration: 'Карточка на месте рисунка. Строка `print("привет")` в коде подсвечена.',
+      illustration: 'Схема: `код` → `проверка` → `ролик`. Строка `print("привет")` в коде подсвечена.',
+      art: [{ kind: 'flow', nodes: [{ text: '`код`' }, { text: '`проверка`' }, { text: '`ролик`', tone: 'ok' }] }],
       code: [{ lang: 'python', text: '# образец\nprint("привет")' }],
       audio: null,
       durationInFrames: 90,

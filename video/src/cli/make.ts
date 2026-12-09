@@ -14,7 +14,7 @@ import { silenceProvider } from '../voice/silence.ts'
 
 const USAGE =
   'npm run video -- <урок.md> [--reel 1] [--lang ru] [--voice silence|qwen|recording] [--qwen <настройки.json>] ' +
-  '[--record <папка записей>] [--video-profile youtube-16x9] [--reel-profile reels-9x16] [--out data/video] [--print] [--script]'
+  '[--record <папка записей>] [--video-profile youtube-16x9] [--reel-profile reels-9x16] [--out data/video] [--art <раскадровка.json>] [--print] [--script]'
 
 // `npm run -w video` переходит в папку video/, а пути человек писал от той папки, где запустил npm.
 const base = process.env.INIT_CWD ?? process.cwd()
@@ -68,6 +68,7 @@ async function main() {
       print: { type: 'boolean', default: false },
       record: { type: 'string' },
       script: { type: 'boolean', default: false },
+      art: { type: 'string' },
     },
   })
   if (positionals.length !== 1) throw new Error(`нужен ровно один урок: ${USAGE}`)
@@ -89,6 +90,7 @@ async function main() {
       reelProfile: await readProfile(values['reel-profile']),
       reel,
       workRoot,
+      ...(values.art === undefined ? {} : { artFile: resolve(base, values.art) }),
     },
     values.print ? printRun : undefined,
   )

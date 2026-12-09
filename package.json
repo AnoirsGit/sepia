@@ -21,6 +21,7 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web && npm run typecheck -w video",
     "check:pipelines": "npm run check:pipelines -w server",
     "video": "npm run make -w video --",
+    "art": "npm run art -w video --",
     "build": "npm run build -w web",
     "start": "ops/start.sh",
     "worker": "npm run worker -w server",

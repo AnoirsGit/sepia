@@ -24,7 +24,7 @@ export interface Scene {
   reelTitle: string // название рилса из строки сцены, без «ёлочек»
   claimedSeconds: number // «25 сек» из строки сцены: оценка автора по словам, а не длина звука
   narration: string // текст диктора слово в слово; обратные кавычки вокруг кода остаются, как в блоке
-  illustration: string // описание иллюстрации; пока рисунков нет, рендер показывает его карточкой
+  illustration: string // описание иллюстрации словами; кадр из него — раздел 4а ниже (Art)
   code: CodeBlock[] // блоки ``` под таблицей сцены, по порядку
   notes: string[] // прочие строки под сценой («(сокращено)»): храним, чтобы разбор ничего не терял; в кадр не идут
 }
@@ -164,16 +164,65 @@ export interface CaptionCue {
 
 /** Служебные подписи в кадре на языке ролика: текст в кадре — параметр, а не вшитая строка. */
 export interface FrameLabels {
-  illustration: string // заголовок карточки на месте рисунка: «Иллюстрация — черновик»
   scene: string // слово перед номером сцены: «Сцена»
   output: string // метка блока кода без языка — обычно это вывод терминала: «вывод»
+}
+
+// ───────────────────────────── 4а. Кадр на месте иллюстрации ─────────────────────────────
+// Колонка «Иллюстрация» — описание словами. Кадр из него рисует Remotion из закрытого набора видов: стрелки,
+// этажи, карточки, чек-лист, два окна, дерево папок, вопрос. Без карты и без модели, один и тот же вход — один и тот
+// же кадр. Картинка генератора (`image`) — опция для образов и аналогий, её готовит отдельная команда `npm run art`.
+// Откуда кадр берётся — docs/video-pipeline.md, «Кадр вместо заглушки».
+
+/** Цвет смысла: `ok` — зелёный «так», `fail` — красный «не так», `muted` — серое «молчит», `accent` — главное. */
+export type ArtTone = 'ok' | 'fail' | 'muted' | 'accent'
+
+/** Строка или узел кадра. Текст — как в уроке: кусок в `обратных кавычках` рисуется кодом. */
+export interface ArtItem {
+  text: string
+  note?: string // подпись мельче под текстом: «один на машину»
+  tone?: ArtTone
+}
+
+/**
+ * Один кадр-«бит» сцены. Элементы внутри появляются по одному за первую половину бита — как «строки появляются по
+ * одной» в описаниях. Место под все элементы занято с начала, поэтому кадр не прыгает.
+ */
+export type Art =
+  | { kind: 'flow'; nodes: ArtItem[]; over?: ArtItem; caption?: string } // стрелки слева направо; `over` — блок сверху со стрелкой к последнему узлу
+  | { kind: 'layers'; title?: string; layers: ArtItem[]; caption?: string } // этажи сверху вниз: что внутри чего
+  | { kind: 'cards'; cards: ArtItem[]; stack?: boolean; caption?: string } // карточки в ряд (`stack` — столбиком): `text` — заголовок, `note` — пояснение
+  | { kind: 'checklist'; title?: string; rows: { text: string; value: string; tone: ArtTone }[]; caption?: string } // строка — ответ
+  | { kind: 'compare'; panels: ArtPanel[]; between?: string; caption?: string } // два окна рядом; `between` — подпись между ними
+  | { kind: 'tree'; title?: string; entries: ArtItem[]; caption?: string } // дерево папок: отступ — два пробела в начале `text`
+  | { kind: 'question'; text: string; answer?: string; tone?: ArtTone } // карточка-вопрос; `answer` проявляется во второй половине
+  | { kind: 'terms'; terms: string[] } // запасной кадр из описания: ключевые слова сцены крупно
+  | { kind: 'image'; file: string; prompt?: string; seed?: number; caption?: string } // картинка генератора (путь б)
+
+/** Окно в `compare`: заголовок, строки (команды, вывод) и итог внизу. */
+export interface ArtPanel {
+  title: string
+  lines: ArtItem[]
+  verdict?: ArtItem
+}
+
+/**
+ * Раскадровка урока — файл `art.json`: сцена → один или несколько битов. Сцена без записи получает кадр, выведенный
+ * из её описания (`deriveArt`). Пишет файл человек или агент по колонке «Иллюстрация»; рисует его код.
+ * `image.file` — путь внутри папки `art/` рядом с файлом раскадровки.
+ */
+export interface LessonArt {
+  version: number // сейчас 1
+  lessonId: string // id урока: раскадровка от чужого урока — ошибка, а не тихо чужие кадры
+  scenes: Record<string, Art | Art[]> // ключ — номер сцены строкой: «1», «2»…
 }
 
 /** Сцена, готовая к показу: все длины уже в кадрах, компоненту остаётся только нарисовать. */
 export interface FilmScene {
   number: number
   title: string
-  illustration: string
+  illustration: string // описание словами: по кускам в `…` подсвечиваются строки кода
+  art: Art[] // кадр на месте иллюстрации: биты делят сцену поровну; `image.file` — уже путь в public-папке рендера
   code: CodeBlock[]
   audio: string | null // имя файла в папке озвучки; null — сцена без звука (предпросмотр в Studio)
   durationInFrames: number // звук + пауза профиля, в кадрах
@@ -202,6 +251,7 @@ export interface FilmRequest {
   voice: VoiceTrack
   profile: PlatformProfile
   reel: number | null // null — ролик из всех сцен по порядку; число — рилс с этим номером
+  art?: LessonArt | null // раскадровка; нет — каждый кадр выводится из описания сцены
 }
 
 /** Один рендер. Все пути абсолютные. */
@@ -223,6 +273,7 @@ export interface MakeRequest {
   reelProfile: PlatformProfile
   reel: number // номер рилса из таблицы нарезки
   workRoot: string // корень результатов: `<репозиторий>/data/video`
+  artFile?: string // раскадровка; по умолчанию `<workRoot>/<id урока>/art.json`, если он есть
 }
 
 /** Где что легло. Раскладка папки урока — docs/video-pipeline.md. */
@@ -264,6 +315,12 @@ export type PlanFilm = (request: FilmRequest) => FilmProps
 
 /** `src/film/plan.ts`. Длина фильма в кадрах — сумма сцен. Её же зовёт `calculateMetadata` в браузере. */
 export type FilmFrames = (props: FilmProps) => number
+
+/** `src/art/derive.ts`. Чистая функция: кадр из описания иллюстрации, когда раскадровки для сцены нет. */
+export type DeriveArt = (illustration: string) => Art[]
+
+/** `src/art/check.ts`. Проверить раскадровку, прочитанную из JSON: ошибка называет сцену и поле. */
+export type CheckLessonArt = (value: unknown, lessonId: string) => LessonArt
 
 /** `src/film/render.ts`. Записать `propsFile` и позвать `remotion render`; `run` подменяется в тестах. */
 export type RenderFilm = (job: RenderJob, run?: RunCommand) => Promise<void>

@@ -1,10 +1,11 @@
-// Что рисуется в кадре. Сцены идут подряд; в сцене — название, карточка на месте рисунка, код и субтитры.
+// Что рисуется в кадре. Сцены идут подряд; в сцене — название, кадр на месте иллюстрации (Art.tsx), код и субтитры.
 // Все размеры — доли короткой стороны кадра (`u`): один и тот же код читается и в 16:9, и в 9:16.
 // Движение — только от номера кадра: Remotion снимает кадры по одному, CSS-анимации и часы дали бы мусор.
 import { Audio } from '@remotion/media'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { AbsoluteFill, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { CodeBlock, FilmProps, FilmScene } from '../contract.ts'
+import { ArtView } from './Art.tsx'
 import { highlightedLines } from './highlight.ts'
 
 const colors = {
@@ -129,7 +130,7 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
   const wide = width > height
   const { safe } = props.profile
   const cue = scene.captions.find((c) => c.from <= frame && frame < c.to)
-  // Карточка и код проявляются за треть секунды: заметно, что сцена сменилась, и не отвлекает.
+  // Кадр и код проявляются за треть секунды: заметно, что сцена сменилась, и не отвлекает.
   const appear = interpolate(frame, [0, 10], [0, 1], { extrapolateRight: 'clamp' })
   const captionSize = u * 4
   const hasCode = scene.code.length > 0
@@ -193,39 +194,20 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
             opacity: appear,
           }}
         >
-          {/* В вертикали код важнее карточки: его зритель читает, а карточка — лишь заглушка рисунка. Поэтому
-              карточка берёт только остаток места (основа 0), но не меньше заголовка и пары строк. */}
-          <div
-            style={{
-              flex: '1 1 0',
-              minHeight: wide ? 0 : u * 14,
-              minWidth: 0,
-              overflow: 'hidden',
-              position: 'relative',
-              background: colors.card,
-              border: `${u * 0.3}px dashed ${colors.dim}`,
-              borderRadius: u * 1.6,
-              padding: u * 2.2,
-            }}
-          >
-            <div style={{ fontSize: u * 2.1, color: colors.accent, marginBottom: u * 1, textTransform: 'uppercase', letterSpacing: u * 0.1 }}>
-              {props.labels.illustration}
-            </div>
-            <div style={{ fontSize: u * 3, lineHeight: 1.35 }}>
-              <Marked text={scene.illustration} />
-            </div>
-            {/* Длинное описание обрезается краем карточки; затухание показывает, что обрезано нарочно. */}
+          {/* Кадр на месте иллюстрации. В вертикали код важнее схемы: его зритель читает, поэтому схема берёт остаток
+              места (основа 0), но не меньше трети тела; схема уменьшается целиком, а не режется. */}
+          {scene.art.length > 0 ? (
             <div
               style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: u * 7,
-                background: `linear-gradient(transparent, ${colors.card})`,
+                flex: '1 1 0',
+                minHeight: wide ? 0 : u * 30,
+                minWidth: 0,
+                position: 'relative',
               }}
-            />
-          </div>
+            >
+              <ArtView beats={scene.art} frame={frame} duration={scene.durationInFrames} u={u} palette={colors} />
+            </div>
+          ) : null}
           {hasCode ? <CodeColumn scene={scene} output={props.labels.output} u={u} wide={wide} /> : null}
         </div>
 

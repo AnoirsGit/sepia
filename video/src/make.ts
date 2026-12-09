@@ -1,12 +1,32 @@
 // Вся цепочка «урок → ролик и рилс»: разбор → озвучка → два плана → два рендера.
 // Каждый шаг оставляет свой JSON в папке урока, поэтому любой можно повторить отдельно и посмотреть глазами.
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import type { MakeVideo } from './contract.ts'
-import { planFilm } from './film/plan.ts'
+import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { checkLessonArt } from './art/check.ts'
+import type { LessonArt, MakeVideo } from './contract.ts'
+import { ART_PUBLIC_DIR, planFilm } from './film/plan.ts'
 import { renderFilm } from './film/render.ts'
 import { parseVideoBlock } from './parse/block.ts'
 import { voiceLesson } from './voice/lesson.ts'
+
+const exists = (file: string) => access(file).then(() => true, () => false)
+
+/**
+ * Раскадровка урока: явный файл обязан быть, а файл по умолчанию — `<папка урока>/art.json` — нет: без него каждый
+ * кадр выводится из описания. Картинки (`image`) проверяются сразу, до озвучки: нет файла — сначала `npm run art`.
+ */
+export async function readLessonArt(file: string, lessonId: string, required: boolean): Promise<LessonArt | null> {
+  if (!required && !(await exists(file))) return null
+  const art = checkLessonArt(JSON.parse(await readFile(file, 'utf8')), lessonId)
+  for (const [scene, beats] of Object.entries(art.scenes)) {
+    for (const beat of [beats].flat()) {
+      if (beat.kind === 'image' && !(await exists(join(dirname(file), 'art', beat.file)))) {
+        throw new Error(`раскадровка, сцена ${scene}: нет картинки art/${beat.file} — сделайте её: npm run art -- <урок.md> --scene ${scene}`)
+      }
+    }
+  }
+  return art
+}
 
 export const makeVideo: MakeVideo = async (request, run) => {
   const { lessonFile, language, provider, videoProfile, reelProfile, reel, workRoot } = request
@@ -16,12 +36,23 @@ export const makeVideo: MakeVideo = async (request, run) => {
   const manifestFile = join(dir, 'manifest.json')
   await writeFile(manifestFile, JSON.stringify(manifest, null, 2) + '\n')
 
+  const artFile = request.artFile ?? join(dir, 'art.json')
+  const art = await readLessonArt(artFile, manifest.id, request.artFile !== undefined)
+
   const audioDir = join(dir, 'voice', provider.name)
   const voice = await voiceLesson(manifest, provider, audioDir)
 
   // Оба плана — до первого рендера: ошибка в номере рилса или в пределе длины не должна стоить минут рендера ролика.
-  const videoProps = planFilm({ manifest, voice, profile: videoProfile, reel: null })
-  const reelProps = planFilm({ manifest, voice, profile: reelProfile, reel })
+  const videoProps = planFilm({ manifest, voice, profile: videoProfile, reel: null, art })
+  const reelProps = planFilm({ manifest, voice, profile: reelProfile, reel, art })
+
+  // Remotion видит только одну public-папку — папку озвучки. Картинки кладём туда же, в art/, под своими именами.
+  for (const beat of Object.values(art?.scenes ?? {}).flat()) {
+    if (beat.kind !== 'image') continue
+    const target = join(audioDir, ART_PUBLIC_DIR, beat.file)
+    await mkdir(dirname(target), { recursive: true })
+    await copyFile(join(dirname(artFile), 'art', beat.file), target)
+  }
 
   const videoName = videoProfile.id
   const reelName = `${reelProfile.id}-reel-${reel}`
