@@ -502,6 +502,23 @@
       "written": "429",
       "spoken": "четы́реста два́дцать де́вять",
       "note": "коды ответа — числом словами"
+    },
+    {
+      "written": "ComfyUI",
+      "spoken": "ко́мфи-ю-а́й"
+    },
+    {
+      "written": "kill -9",
+      "spoken": "ки́лл ми́нус де́вять",
+      "note": "сигнал 9, SIGKILL"
+    },
+    {
+      "written": "UUID",
+      "spoken": "ю-ю-ай-ди́"
+    },
+    {
+      "written": "sepia",
+      "spoken": "се́пия"
     }
   ]
 }

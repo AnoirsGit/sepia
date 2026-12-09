@@ -41,11 +41,13 @@ test('словарь: целое слово, термин в обратных к
   assert.equal(applyLexicon('Модуль Python.org не слово.', lexicon), 'Модуль Python.org не слово.')
 })
 
-test('словарь ru: 120 терминов без повторов, у каждого есть чтение', async () => {
+test('словарь ru: 124 термина без повторов, у каждого есть чтение', async () => {
   const lexicon = await loadLexicon('ru')
-  assert.equal(lexicon.length, 120)
-  assert.equal(new Set(lexicon.map((t) => t.written)).size, 120)
+  assert.equal(lexicon.length, 124)
+  assert.equal(new Set(lexicon.map((t) => t.written)).size, 124)
   for (const t of lexicon) assert.ok(t.written.length > 0 && t.spoken.length > 0, t.written)
   assert.equal(applyLexicon('Сложи в Python одну десятую.', lexicon), 'Сложи в па́йтон одну десятую.')
+  // Термин с пробелом и минусом — целиком: «-9» не должно остаться цифрой для голоса.
+  assert.equal(applyLexicon('убит командой kill -9.', lexicon), 'убит командой ки́лл ми́нус де́вять.')
   assert.deepEqual(await loadLexicon('xx'), [], 'словаря нет — текст идёт как есть')
 })
