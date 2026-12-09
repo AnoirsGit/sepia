@@ -164,3 +164,15 @@ test('кэш фраз: второй запуск с тем же текстом �
   // Во временных папках провайдера ничего не осталось: в кэше только готовые фразы.
   assert.ok((await readdir(cacheDir)).every((f) => /^[0-9a-f]{64}\.wav$/.test(f)))
 })
+
+test('пауза и фильтр провайдера: пауза между фразами — своя, фильтр ffmpeg ложится на готовую реплику', async () => {
+  const lines: VoiceLine[] = [{ id: 'x', text: 'Раз два. Три.', language: 'ru' }]
+  const one: LessonManifest = { ...manifest, scenes: [{ ...manifest.scenes[0]!, lineId: 'x', narration: lines[0]!.text }], reels: [] }
+  const { provider } = countingProvider()
+  // apad добавляет ровно секунду тишины в конец: так видно, что фильтр сработал, и сработал один раз на реплику.
+  const filtered: VoiceProvider = { ...provider, pauseSeconds: 0.5, lineFilter: 'apad=pad_dur=1' }
+  const dir = join(await tempDir(), 'voice', 'test-voice')
+  const track = await makeVoiceLesson({ lexicon: [] })(one, filtered, dir)
+  // Фразы по секунде на слово: 2 + 1, пауза 0,5 своя, а не 0,3 по умолчанию, и секунда фильтра.
+  assert.equal(track.clips[0]!.seconds, 4.5)
+})

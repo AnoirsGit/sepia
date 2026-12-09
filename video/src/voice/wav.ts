@@ -55,8 +55,15 @@ export async function wavSeconds(file: string): Promise<number> {
 /**
  * Склеить WAV-файлы по порядку в один, с паузой `pauseSeconds` между ними (не в начале и не в конце).
  * Через ffmpeg, а не байтами: настоящая модель может отдать другой формат отсчётов, ffmpeg приведёт всё к нашему.
+ * `filter` — цепочка фильтров ffmpeg на склеенный звук (эквалайзер, громкость) в том же запуске.
  */
-export async function concatWavs(files: string[], pauseSeconds: number, outFile: string, run: RunCommand = spawnRun): Promise<void> {
+export async function concatWavs(
+  files: string[],
+  pauseSeconds: number,
+  outFile: string,
+  run: RunCommand = spawnRun,
+  filter?: string,
+): Promise<void> {
   const tmp = await mkdtemp(join(tmpdir(), 'sepia-concat-'))
   try {
     const inputs: string[] = []
@@ -69,7 +76,9 @@ export async function concatWavs(files: string[], pauseSeconds: number, outFile:
     // Фильтр concat склеивает входы подряд; `[0:a][1:a]…` — звуковые дорожки входов по номерам.
     const labels = inputs.map((_, i) => `[${i}:a]`).join('')
     const args = ['-y', '-v', 'error', ...inputs.flatMap((f) => ['-i', f])]
-    args.push('-filter_complex', `${labels}concat=n=${inputs.length}:v=0:a=1[out]`, '-map', '[out]')
+    // Фильтр реплики идёт после склейки: громкость (loudnorm) меряется по всей реплике, а не по каждой фразе.
+    const after = filter ? `[joined];[joined]${filter}` : ''
+    args.push('-filter_complex', `${labels}concat=n=${inputs.length}:v=0:a=1${after}[out]`, '-map', '[out]')
     // bitexact — без строки с версией ffmpeg в файле: одинаковые фразы дают одинаковые байты на любой версии.
     args.push('-ar', String(RATE), '-ac', '1', '-c:a', 'pcm_s16le', '-fflags', '+bitexact', '-flags:a', '+bitexact', outFile)
     await run('ffmpeg', args, tmp)
