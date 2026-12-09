@@ -98,6 +98,8 @@ test('заглушка: пустой кадр при описании — сто
   assert.equal(checkPlaceholder(withScenes({ ...scene, art: [{ kind: 'flow', nodes: [{ text: 'a' }, { text: 'b' }] }] }))[0]!.verdict, 'ok')
   const brick = { lang: 'кирпич счётчик', text: 'отправлено на карту: 20\nкартинок: 20' }
   assert.equal(checkPlaceholder(withScenes({ ...scene, art: [], code: [brick] }))[0]!.verdict, 'ok')
+  // Кирпич рисуется вместо кадра: слова, выведенные из описания той же сцены, в кадр не попадают — не предупреждать.
+  assert.equal(checkPlaceholder(withScenes({ ...scene, art: [{ kind: 'terms', terms: ['kill -9'] }], code: [brick] }))[0]!.verdict, 'ok')
   assert.equal(checkPlaceholder(withScenes({ ...scene, illustration: '', art: [], code: [] }))[0]!.verdict, 'ok')
 })
 

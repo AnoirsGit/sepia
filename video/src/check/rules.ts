@@ -173,7 +173,10 @@ export function checkPlaceholder(props: FilmProps): Finding[] {
   const wanted = props.scenes.filter((s) => s.illustration.trim() !== '')
   const empty = wanted.filter((s) => !drawn(s)).map((s) => s.number)
   if (empty.length) return [fail('заглушка', `рисунка нет при описании иллюстрации: сцены ${empty.join(', ')}`)]
-  const termsOnly = wanted.filter((s) => s.art.length > 0 && s.art.every((a) => a.kind === 'terms')).map((s) => s.number)
+  // Сцена с кирпичом рисует кирпич, а не art (Film.tsx): выведенные из её описания слова в кадр не попадают.
+  const termsOnly = wanted
+    .filter((s) => !s.code.some(isBrick) && s.art.length > 0 && s.art.every((a) => a.kind === 'terms'))
+    .map((s) => s.number)
   if (termsOnly.length) return [warn('заглушка', `кадр — только ключевые слова из описания: сцены ${termsOnly.join(', ')}; лучше раскадровка art.json`)]
   return [ok('заглушка', 'в каждой сцене с описанием есть кадр или кирпич')]
 }
