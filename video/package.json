@@ -1,0 +1,28 @@
+{
+  "name": "@sepia/video",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=2 test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "parse": "node src/parse/cli.ts",
+    "make": "node src/cli/make.ts",
+    "studio": "remotion studio src/remotion/index.ts"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.549",
+    "@remotion/media": "4.0.549",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.549"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "typescript": "5.9.3"
+  }
+}

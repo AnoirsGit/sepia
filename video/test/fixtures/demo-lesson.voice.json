@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "lessonId": "fixtures/demo-lesson",
+  "sourceSha256": "94e5cfb5d823be01f4cae90296f6915e4309a11728ec4991efb5ddbb5474de8b",
+  "provider": "silence",
+  "clips": [
+    {
+      "id": "scene-01",
+      "file": "scene-01.wav",
+      "seconds": 23.636375
+    },
+    {
+      "id": "scene-02",
+      "file": "scene-02.wav",
+      "seconds": 29.090916666666665
+    },
+    {
+      "id": "scene-03",
+      "file": "scene-03.wav",
+      "seconds": 29.545458333333332
+    },
+    {
+      "id": "scene-01-reel-1",
+      "file": "scene-01-reel-1.wav",
+      "seconds": 15.454541666666668
+    }
+  ]
+}

@@ -1,0 +1,507 @@
+{
+  "about": "Словарь «как написано → как читать» для русского голоса. Применяется к каждой фразе перед озвучкой: по целому слову, сначала длинные термины. Знак ударения — U+0301 после ударной гласной.",
+  "status": "Чтения предложены по отчёту о дикции (09.12.2026, 120 самых частых терминов из текста диктора) и синтезом не проверены: каждое проверить на слух, прежде чем принимать.",
+  "terms": [
+    {
+      "written": "Python",
+      "spoken": "па́йтон"
+    },
+    {
+      "written": "API",
+      "spoken": "эй-пи-а́й"
+    },
+    {
+      "written": "Claude",
+      "spoken": "кло́д"
+    },
+    {
+      "written": "git",
+      "spoken": "ги́т"
+    },
+    {
+      "written": "SDK",
+      "spoken": "эс-ди-ке́й"
+    },
+    {
+      "written": "Anthropic",
+      "spoken": "энтро́пик"
+    },
+    {
+      "written": "JSON",
+      "spoken": "дже́йсон"
+    },
+    {
+      "written": "OpenAI",
+      "spoken": "о́упен-эй-а́й"
+    },
+    {
+      "written": "Agent",
+      "spoken": "э́йджент",
+      "note": "«OpenAI Agents SDK» — э́йджентс"
+    },
+    {
+      "written": "PR",
+      "spoken": "пул-ре́квест",
+      "note": "«пи-а́р» модель путает с пиаром"
+    },
+    {
+      "written": "RAG",
+      "spoken": "ра́г"
+    },
+    {
+      "written": "Code",
+      "spoken": "ко́уд",
+      "note": "«Claude Code» — кло́д ко́уд"
+    },
+    {
+      "written": "AI",
+      "spoken": "эй-а́й",
+      "note": "в русской фразе лучше «ИИ» → и-и́"
+    },
+    {
+      "written": "LLM",
+      "spoken": "эл-эл-э́м"
+    },
+    {
+      "written": "CI",
+      "spoken": "си-а́й",
+      "note": "«CI/CD» — си-а́й си-ди́"
+    },
+    {
+      "written": "Google",
+      "spoken": "гу́гл"
+    },
+    {
+      "written": "Node",
+      "spoken": "но́уд"
+    },
+    {
+      "written": "id",
+      "spoken": "ай-ди́",
+      "note": "то же для ID"
+    },
+    {
+      "written": "Postgres",
+      "spoken": "по́стгрес"
+    },
+    {
+      "written": "Docker",
+      "spoken": "до́кер"
+    },
+    {
+      "written": "MCP",
+      "spoken": "эм-си-пи́"
+    },
+    {
+      "written": "pyright",
+      "spoken": "па́йрайт"
+    },
+    {
+      "written": "state",
+      "spoken": "сте́йт"
+    },
+    {
+      "written": "CLAUDE.md",
+      "spoken": "кло́д-эм-ди́",
+      "note": "«точка» не читать"
+    },
+    {
+      "written": "HTTP",
+      "spoken": "эйч-ти-ти-пи́"
+    },
+    {
+      "written": "TypeScript",
+      "spoken": "та́йпскрипт"
+    },
+    {
+      "written": "JavaScript",
+      "spoken": "джаваскри́пт"
+    },
+    {
+      "written": "gateway",
+      "spoken": "ге́йтвей"
+    },
+    {
+      "written": "p95",
+      "spoken": "пи-девяно́сто пя́ть",
+      "note": "то же p50 — пи-пятьдеся́т"
+    },
+    {
+      "written": "Kubernetes",
+      "spoken": "кубе́рнетис",
+      "note": "проверить на слух: бывает «кубернéтис»"
+    },
+    {
+      "written": "systemd",
+      "spoken": "си́стем-ди́"
+    },
+    {
+      "written": "SQL",
+      "spoken": "эс-кью-э́л"
+    },
+    {
+      "written": "LangChain",
+      "spoken": "лэнгче́йн"
+    },
+    {
+      "written": "LangGraph",
+      "spoken": "лэнгра́ф"
+    },
+    {
+      "written": "Sonnet",
+      "spoken": "со́ннет"
+    },
+    {
+      "written": "Opus",
+      "spoken": "о́пус"
+    },
+    {
+      "written": "PDF",
+      "spoken": "пи-ди-э́ф"
+    },
+    {
+      "written": "Microsoft",
+      "spoken": "майкросо́фт"
+    },
+    {
+      "written": "Azure",
+      "spoken": "э́жур"
+    },
+    {
+      "written": "Foundry",
+      "spoken": "фа́ундри"
+    },
+    {
+      "written": "curl",
+      "spoken": "кёрл"
+    },
+    {
+      "written": "await",
+      "spoken": "эве́йт"
+    },
+    {
+      "written": "async",
+      "spoken": "эйси́нк",
+      "note": "«async def» — эйси́нк де́ф"
+    },
+    {
+      "written": "asyncio",
+      "spoken": "эйсинк-а́йо"
+    },
+    {
+      "written": "system",
+      "spoken": "си́стем"
+    },
+    {
+      "written": "root",
+      "spoken": "ру́т"
+    },
+    {
+      "written": "recall",
+      "spoken": "ри́колл"
+    },
+    {
+      "written": "Bedrock",
+      "spoken": "бэ́дрок"
+    },
+    {
+      "written": "AWS",
+      "spoken": "эй-дабл-ю-э́с"
+    },
+    {
+      "written": "push",
+      "spoken": "пу́ш"
+    },
+    {
+      "written": "except",
+      "spoken": "эксе́пт"
+    },
+    {
+      "written": "def",
+      "spoken": "де́ф"
+    },
+    {
+      "written": "GIL",
+      "spoken": "ги́л"
+    },
+    {
+      "written": "Django",
+      "spoken": "джа́нго"
+    },
+    {
+      "written": "None",
+      "spoken": "на́н"
+    },
+    {
+      "written": "deny",
+      "spoken": "дина́й"
+    },
+    {
+      "written": "SIGKILL",
+      "spoken": "сиг-ки́лл"
+    },
+    {
+      "written": "SIGTERM",
+      "spoken": "сиг-тёрм"
+    },
+    {
+      "written": "workflow",
+      "spoken": "во́ркфлоу"
+    },
+    {
+      "written": "OWASP",
+      "spoken": "о́васп"
+    },
+    {
+      "written": "ADK",
+      "spoken": "эй-ди-ке́й"
+    },
+    {
+      "written": "Pydantic",
+      "spoken": "пайда́нтик"
+    },
+    {
+      "written": "README",
+      "spoken": "ри́дми"
+    },
+    {
+      "written": "RAM",
+      "spoken": "операти́вка",
+      "note": "заменить смыслом"
+    },
+    {
+      "written": "SIPRI",
+      "spoken": "си́при",
+      "note": "как у русских СМИ: СИПРИ"
+    },
+    {
+      "written": "shell",
+      "spoken": "ше́лл"
+    },
+    {
+      "written": "GitHub",
+      "spoken": "ги́тхаб"
+    },
+    {
+      "written": "for",
+      "spoken": "фо́р"
+    },
+    {
+      "written": "pass",
+      "spoken": "па́сс"
+    },
+    {
+      "written": "Llama",
+      "spoken": "ла́ма"
+    },
+    {
+      "written": "LoRA",
+      "spoken": "ло́ра"
+    },
+    {
+      "written": "with",
+      "spoken": "уи́з"
+    },
+    {
+      "written": "prompt",
+      "spoken": "про́мпт"
+    },
+    {
+      "written": "KV",
+      "spoken": "кей-ви́",
+      "note": "«KV-кэш» — кей-ви́-кэ́ш"
+    },
+    {
+      "written": "Gemini",
+      "spoken": "дже́минай"
+    },
+    {
+      "written": "Compose",
+      "spoken": "компо́уз"
+    },
+    {
+      "written": "tool_use",
+      "spoken": "ту́л-ю́з",
+      "note": "подчёркивание не читать"
+    },
+    {
+      "written": "SHA",
+      "spoken": "ша́",
+      "note": "«SHA-256» — ша́ две́сти пятьдеся́т ше́сть"
+    },
+    {
+      "written": "Collector",
+      "spoken": "колле́ктор"
+    },
+    {
+      "written": "FastAPI",
+      "spoken": "фаст-эй-пи-а́й"
+    },
+    {
+      "written": "finally",
+      "spoken": "фа́йнали"
+    },
+    {
+      "written": "yield",
+      "spoken": "йи́лд"
+    },
+    {
+      "written": "llama.cpp",
+      "spoken": "ла́ма-си-пи-пи́"
+    },
+    {
+      "written": "injection",
+      "spoken": "инъе́кция",
+      "note": "заменить русским словом"
+    },
+    {
+      "written": "softmax",
+      "spoken": "софтма́кс"
+    },
+    {
+      "written": "max_tokens",
+      "spoken": "макс-то́кенс"
+    },
+    {
+      "written": "uv.lock",
+      "spoken": "ю-ви-ло́к"
+    },
+    {
+      "written": "uv run",
+      "spoken": "ю-ви́ ра́н"
+    },
+    {
+      "written": "main",
+      "spoken": "ме́йн"
+    },
+    {
+      "written": "False",
+      "spoken": "фо́лс",
+      "note": "True — тру́"
+    },
+    {
+      "written": "bash",
+      "spoken": "ба́ш"
+    },
+    {
+      "written": "LiteLLM",
+      "spoken": "лайт-эл-эл-э́м"
+    },
+    {
+      "written": "H100",
+      "spoken": "эйч-сто́"
+    },
+    {
+      "written": "jq",
+      "spoken": "джей-кью́"
+    },
+    {
+      "written": "Redis",
+      "spoken": "ре́дис"
+    },
+    {
+      "written": "Celery",
+      "spoken": "се́лери"
+    },
+    {
+      "written": "Terraform",
+      "spoken": "терра́форм"
+    },
+    {
+      "written": "localhost",
+      "spoken": "локалхо́ст"
+    },
+    {
+      "written": "middleware",
+      "spoken": "ми́длвэр"
+    },
+    {
+      "written": "Zod",
+      "spoken": "зо́д"
+    },
+    {
+      "written": "Q4",
+      "spoken": "кью-четы́ре",
+      "note": "Q4_K_M — кью-четы́ре ка-э́м"
+    },
+    {
+      "written": "Langfuse",
+      "spoken": "лэ́нгфьюз"
+    },
+    {
+      "written": "Markdown",
+      "spoken": "ма́ркдаун"
+    },
+    {
+      "written": "pytest",
+      "spoken": "па́йтест"
+    },
+    {
+      "written": "httpx",
+      "spoken": "эйч-ти-ти-пи-э́кс"
+    },
+    {
+      "written": "ruff",
+      "spoken": "ра́фф"
+    },
+    {
+      "written": ".venv",
+      "spoken": "ве́нв",
+      "note": "«точка» не читать"
+    },
+    {
+      "written": "pyproject.toml",
+      "spoken": "па́йпроджект-то́мл"
+    },
+    {
+      "written": "TypeError",
+      "spoken": "тайп-э́ррор"
+    },
+    {
+      "written": "Semaphore",
+      "spoken": "сема́фор"
+    },
+    {
+      "written": "sudo",
+      "spoken": "су́до"
+    },
+    {
+      "written": "PyTorch",
+      "spoken": "пайто́рч"
+    },
+    {
+      "written": "vLLM",
+      "spoken": "ви-эл-эл-э́м"
+    },
+    {
+      "written": "Ollama",
+      "spoken": "олла́ма"
+    },
+    {
+      "written": "npm",
+      "spoken": "эн-пи-э́м"
+    },
+    {
+      "written": "stop_reason",
+      "spoken": "сто́п-ри́зон"
+    },
+    {
+      "written": "end_turn",
+      "spoken": "э́нд-тёрн"
+    },
+    {
+      "written": "MoE",
+      "spoken": "эм-о-и́",
+      "note": "или «смесь экспе́ртов»"
+    },
+    {
+      "written": "TaskGroup",
+      "spoken": "таск-гру́п"
+    },
+    {
+      "written": "429",
+      "spoken": "четы́реста два́дцать де́вять",
+      "note": "коды ответа — числом словами"
+    }
+  ]
+}

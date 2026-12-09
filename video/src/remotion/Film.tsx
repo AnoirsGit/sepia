@@ -1,0 +1,273 @@
+// Что рисуется в кадре. Сцены идут подряд; в сцене — название, карточка на месте рисунка, код и субтитры.
+// Все размеры — доли короткой стороны кадра (`u`): один и тот же код читается и в 16:9, и в 9:16.
+// Движение — только от номера кадра: Remotion снимает кадры по одному, CSS-анимации и часы дали бы мусор.
+import { Audio } from '@remotion/media'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { AbsoluteFill, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
+import type { CodeBlock, FilmProps, FilmScene } from '../contract.ts'
+import { highlightedLines } from './highlight.ts'
+
+const colors = {
+  background: '#17161b',
+  text: '#f2efe6',
+  dim: '#a8a296',
+  accent: '#e3b65f', // тёплый «сепия»-акцент: метки, подсветка строки, подпись рилса
+  card: '#232129',
+  code: '#0f0e12',
+}
+const mono = 'monospace'
+const sans = 'sans-serif'
+
+/** Текст с `обратными кавычками`: сами знаки не показываем, а кусок внутри рисуем моноширинным — как код. */
+function Marked({ text }: { text: string }) {
+  return (
+    <>
+      {text.split('`').map((piece, i) =>
+        i % 2 === 1 ? (
+          <span key={i} style={{ fontFamily: mono, color: colors.accent }}>
+            {piece}
+          </span>
+        ) : (
+          piece
+        ),
+      )}
+    </>
+  )
+}
+
+function Code({ block, illustration, u, size }: { block: CodeBlock; illustration: string; u: number; size: number }) {
+  const lit = highlightedLines(block.text, illustration)
+  return (
+    <div style={{ background: colors.code, borderRadius: u * 1.2, padding: `${u * 1.4}px ${u * 1.8}px`, flexShrink: 0 }}>
+      <div style={{ fontFamily: mono, fontSize: u * 1.9, color: colors.dim, marginBottom: u * 0.6 }}>
+        {block.lang ?? 'вывод'}
+      </div>
+      {block.text.split('\n').map((line, i) => (
+        <div
+          key={i}
+          style={{
+            fontFamily: mono,
+            fontSize: u * size,
+            lineHeight: 1.35,
+            // Пробелы в коде значимы (отступы Python); длинную строку переносим, а не уводим за край кадра.
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'anywhere',
+            background: lit.includes(i) ? 'rgba(227, 182, 95, 0.22)' : 'transparent',
+            borderLeft: `${u * 0.5}px solid ${lit.includes(i) ? colors.accent : 'transparent'}`,
+            paddingLeft: u * 1,
+          }}
+        >
+          {line === '' ? ' ' : line}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Размер шрифта кода в долях `u`: крупный, пока код влезает, но не мельче предела. Вертикаль смотрят с телефона,
+// там предел выше: мелкий код на экране в ладонь не прочесть, лучше обрезать хвост, чем показать нечитаемое.
+const CODE_MAX = 2.7
+const CODE_MIN_WIDE = 1.7
+const CODE_MIN_TALL = 2.4
+const CODE_STEP = 0.1
+
+/**
+ * Блоки кода сцены. Сколько кода влезет, заранее не посчитать: строки переносятся, а ширина буквы зависит от
+ * шрифта машины. Поэтому меряем: после отрисовки, если содержимое выше коробки, уменьшаем шрифт на шаг и рисуем
+ * снова. useLayoutEffect успевает до снимка кадра, так что в ролик попадает уже подобранный размер. Не влез и на
+ * самом мелком — низ обрезается с затуханием, как у карточки, а не рубится посреди строки.
+ */
+function CodeColumn({ scene, u, wide }: { scene: FilmScene; u: number; wide: boolean }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState(CODE_MAX)
+  const [clipped, setClipped] = useState(false)
+  const min = wide ? CODE_MIN_WIDE : CODE_MIN_TALL
+  useLayoutEffect(() => {
+    const el = box.current
+    if (el === null || el.scrollHeight <= el.clientHeight) return
+    if (size > min) setSize(Math.max(min, Math.round((size - CODE_STEP) * 10) / 10))
+    else setClipped(true)
+  }, [size, min])
+
+  return (
+    <div
+      ref={box}
+      style={{
+        flex: wide ? '1 1 0' : '0 1 auto',
+        minHeight: 0,
+        minWidth: 0,
+        overflow: 'hidden',
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: u * 1.4,
+      }}
+    >
+      {scene.code.map((block, i) => (
+        <Code key={i} block={block} illustration={scene.illustration} u={u} size={size} />
+      ))}
+      {clipped ? (
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: u * 7,
+            background: `linear-gradient(transparent, ${colors.background})`,
+          }}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
+  const frame = useCurrentFrame()
+  const { width, height } = useVideoConfig()
+  const u = Math.min(width, height) / 100
+  const wide = width > height
+  const { safe } = props.profile
+  const cue = scene.captions.find((c) => c.from <= frame && frame < c.to)
+  // Карточка и код проявляются за треть секунды: заметно, что сцена сменилась, и не отвлекает.
+  const appear = interpolate(frame, [0, 10], [0, 1], { extrapolateRight: 'clamp' })
+  const captionSize = u * 4
+  const hasCode = scene.code.length > 0
+
+  return (
+    <AbsoluteFill style={{ background: colors.background, color: colors.text, fontFamily: sans }}>
+      {scene.audio !== null ? <Audio src={staticFile(scene.audio)} /> : null}
+      <div
+        style={{
+          position: 'absolute',
+          top: safe.top,
+          right: safe.right,
+          bottom: safe.bottom,
+          left: safe.left,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: u * 2,
+        }}
+      >
+        {props.overlay !== null ? (
+          <div
+            style={{
+              alignSelf: 'flex-start',
+              background: colors.accent,
+              color: colors.background,
+              fontWeight: 700,
+              fontSize: u * 4,
+              lineHeight: 1.2,
+              padding: `${u * 0.8}px ${u * 1.6}px`,
+              borderRadius: u * 1,
+              flexShrink: 0,
+            }}
+          >
+            {/* На ярком фоне акцентный цвет кода не виден, поэтому подпись — без выделения кусков. */}
+            {props.overlay.replaceAll('`', '')}
+          </div>
+        ) : (
+          <div style={{ fontSize: u * 2.4, color: colors.dim, flexShrink: 0 }}>
+            <Marked text={props.title} />
+          </div>
+        )}
+
+        <div style={{ flexShrink: 0 }}>
+          <div style={{ fontSize: u * 2.2, color: colors.accent, letterSpacing: u * 0.1 }}>СЦЕНА {scene.number}</div>
+          <div style={{ fontSize: u * 4.6, fontWeight: 700, lineHeight: 1.15 }}>
+            <Marked text={scene.title} />
+          </div>
+        </div>
+
+        {/* Тело кадра занимает всё между названием и субтитрами; что не влезло — обрезается, а не толкает субтитры. */}
+        <div
+          style={{
+            flex: '1 1 0',
+            minHeight: 0,
+            overflow: 'hidden',
+            display: 'flex',
+            flexDirection: wide ? 'row' : 'column',
+            gap: u * 2,
+            opacity: appear,
+          }}
+        >
+          {/* В вертикали код важнее карточки: его зритель читает, а карточка — лишь заглушка рисунка. Поэтому
+              карточка берёт только остаток места (основа 0), но не меньше заголовка и пары строк. */}
+          <div
+            style={{
+              flex: '1 1 0',
+              minHeight: wide ? 0 : u * 14,
+              minWidth: 0,
+              overflow: 'hidden',
+              position: 'relative',
+              background: colors.card,
+              border: `${u * 0.3}px dashed ${colors.dim}`,
+              borderRadius: u * 1.6,
+              padding: u * 2.2,
+            }}
+          >
+            <div style={{ fontSize: u * 2.1, color: colors.accent, marginBottom: u * 1, textTransform: 'uppercase', letterSpacing: u * 0.1 }}>
+              {props.labels.illustration}
+            </div>
+            <div style={{ fontSize: u * 3, lineHeight: 1.35 }}>
+              <Marked text={scene.illustration} />
+            </div>
+            {/* Длинное описание обрезается краем карточки; затухание показывает, что обрезано нарочно. */}
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: u * 7,
+                background: `linear-gradient(transparent, ${colors.card})`,
+              }}
+            />
+          </div>
+          {hasCode ? <CodeColumn scene={scene} u={u} wide={wide} /> : null}
+        </div>
+
+        {/* Своё место субтитрам: две строки всегда, даже на паузе, — тогда тело кадра не прыгает. Прижаты к низу
+            безопасной зоны: в вертикали сразу под ними начинается подпись площадки, и глаз идёт от одной к другой. */}
+        <div
+          style={{
+            flexShrink: 0,
+            height: captionSize * 1.25 * 2 + u * 2,
+            overflow: 'hidden',
+            display: 'flex',
+            alignItems: 'flex-end',
+            justifyContent: 'center',
+          }}
+        >
+          {cue ? (
+            <div
+              style={{
+                background: 'rgba(0, 0, 0, 0.75)',
+                borderRadius: u * 1,
+                padding: `${u * 0.5}px ${u * 1.4}px`,
+                fontSize: captionSize,
+                fontWeight: 600,
+                lineHeight: 1.25,
+                textAlign: 'center',
+              }}
+            >
+              {cue.text}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </AbsoluteFill>
+  )
+}
+
+export function Film(props: FilmProps) {
+  return (
+    <Series>
+      {props.scenes.map((scene) => (
+        <Series.Sequence key={scene.number} durationInFrames={scene.durationInFrames}>
+          <SceneView scene={scene} props={props} />
+        </Series.Sequence>
+      ))}
+    </Series>
+  )
+}

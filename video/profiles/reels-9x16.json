@@ -1,0 +1,12 @@
+{
+  "id": "reels-9x16",
+  "title": "Рилс 9:16 — Instagram Reels и YouTube Shorts",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "maxSeconds": 180,
+  "safe": { "top": 288, "right": 192, "bottom": 672, "left": 120 },
+  "pauseSeconds": 0.3,
+  "captionWords": 4,
+  "note": "Безопасная зона — большее из официальных цифр двух площадок (сверено 09.12.2026). YouTube: картинка «Safe Zone» 1080×1920 в справке Google Ads (support.google.com/google-ads/answer/9128498) — сверху 288, справа 192, снизу 672, слева 48. Instagram Reels: Meta Ads Guide (facebook.com/business/ads-guide/update/video/instagram-reels) — сверху 14 % (269), снизу 35 % (672), по бокам 6 % (65). Слева 120 вместо 65 — выбор проекта: кадр ровнее, и те же поля у профиля tiktok-9x16. Обе площадки дают цифры для рекламы; для обычных роликов чисел не публикуют. Предел 180 с — Shorts не длиннее трёх минут (справка YouTube)."
+}

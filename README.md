@@ -116,6 +116,7 @@ claude mcp add --scope user --env SEPIA_URL=http://127.0.0.1:8801 --transport st
 - [docs/prior-art.md](docs/prior-art.md) — что уже есть в открытом коде и чем sepia отличается.
 - [docs/import.md](docs/import.md) — как превратить свой воркфлоу ComfyUI в действие sepia (`npm run import:workflow`).
 - [docs/workflows-scout.md](docs/workflows-scout.md) — разведка 04.12: какие воркфлоу уже на диске, что стоит скачать, что открывается только со входом.
+- [docs/video-pipeline.md](docs/video-pipeline.md) — отдельная линия «урок → ролик 16:9 и рилс 9:16» (`npm run video -- <урок.md>`), мимо очереди · [как сделано](docs/steps/video-line.md).
 
 ## Как здесь работать с Claude
 

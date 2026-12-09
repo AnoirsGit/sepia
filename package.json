@@ -8,7 +8,8 @@
   },
   "workspaces": [
     "server",
-    "web"
+    "web",
+    "video"
   ],
   "scripts": {
     "dev": "npm run dev -w server & npm run dev -w web & wait",
@@ -16,9 +17,10 @@
     "db:down": "docker compose --profile obs --profile jaeger down",
     "obs:up": "docker compose --profile obs up -d otel",
     "obs:down": "docker compose --profile obs rm -sf otel",
-    "test": "npm test -w server && npm test -w web",
-    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
+    "test": "npm test -w server && npm test -w web && npm test -w video",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web && npm run typecheck -w video",
     "check:pipelines": "npm run check:pipelines -w server",
+    "video": "npm run make -w video --",
     "build": "npm run build -w web",
     "start": "ops/start.sh",
     "worker": "npm run worker -w server",

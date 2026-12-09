@@ -1,0 +1,261 @@
+// Контракт видео-линии «урок → ролик и рилс»: данные, которые передают друг другу разбор блока, озвучка и рендер.
+// Только типы: кода здесь нет, файл стирается при запуске (Node запускает .ts как есть).
+// Линия живёт рядом с очередью sepia и её ядро не использует, поэтому типы лежат здесь, а не в shared/types.ts.
+// Что входит, раскладка папок и команды — docs/video-pipeline.md.
+//
+// Путь данных:
+//   урок.md ─ parseVideoBlock ─► LessonManifest ─ voiceLesson ─► VoiceTrack ─ planFilm ─► FilmProps ─ renderFilm ─► .mp4
+// Каждая стрелка — чистая передача данных через JSON-файл в data/video/<id урока>/, поэтому любой шаг можно
+// повторить отдельно и посмотреть глазами, что он получил на вход.
+
+// ───────────────────────────── 1. Манифест урока: что написано в блоке «Для видео» ─────────────────────────────
+
+/** Код или вывод под сценой — то, что зритель видит в кадре буква в букву. */
+export interface CodeBlock {
+  lang: string | null // слово после ``` («python», «bash»); null — языка нет: обычно это вывод терминала
+  text: string // строки между ``` как есть, без завершающего перевода строки
+}
+
+/** Одна сцена блока. Тексты копируются как есть: разбор ничего не пересказывает и не чистит. */
+export interface Scene {
+  number: number // с единицы, подряд — как в блоке
+  lineId: string // id реплики со всем текстом сцены: `scene-01` (номер в две цифры)
+  title: string // «Зацепка: сумма, которая не сходится»
+  reelTitle: string // название рилса из строки сцены, без «ёлочек»
+  claimedSeconds: number // «25 сек» из строки сцены: оценка автора по словам, а не длина звука
+  narration: string // текст диктора слово в слово; обратные кавычки вокруг кода остаются, как в блоке
+  illustration: string // описание иллюстрации; пока рисунков нет, рендер показывает его карточкой
+  code: CodeBlock[] // блоки ``` под таблицей сцены, по порядку
+  notes: string[] // прочие строки под сценой («(сокращено)»): храним, чтобы разбор ничего не терял; в кадр не идут
+}
+
+/** Кусок рилса: сцена целиком или обрезанная «до слов …». */
+export interface ReelPart {
+  scene: number // номер сцены
+  until: string | null // фраза из «(до слов «…»)»: рилс обрывает сцену перед ней; null — сцена целиком
+  /**
+   * Какая реплика звучит в этом куске. Сцена целиком — `lineId` самой сцены. Обрезанная — своя реплика
+   * `scene-01-reel-1` (сцена 1 в рилсе 1): меток слов у нас нет, резать готовый звук нечем, поэтому
+   * обрезанный текст озвучивается отдельным файлом.
+   */
+  lineId: string
+  narration: string // что звучит: текст сцены целиком или его часть до фразы `until` (без пробелов в конце)
+}
+
+/** Строка таблицы «Нарезка на рилсы». */
+export interface Reel {
+  number: number // столбец «Рилс»
+  parts: ReelPart[] // столбец «Сцены»: «1 (до слов «И сразу вопрос») + 2» — два куска
+  titles: string[] // «Как назвать (варианты)», без «ёлочек»
+  caption: string // «Подпись на экране», как в блоке
+}
+
+/** Шапка блока: четыре жирные строки до первой сцены. */
+export interface VideoHeader {
+  about: string // строка «Ролик:» как есть: «около 1 минуты · 3 сцены. …»
+  audience: string // «Для кого:»
+  titles: string[] // «Название (варианты):», без «ёлочек»
+  description: string // «Описание одной строкой:»
+}
+
+/** Всё, что разбор достал из одного урока. Лежит в `manifest.json`. */
+export interface LessonManifest {
+  version: number // версия этого формата; сейчас 1
+  id: string // `<папка урока>/<имя файла без .md>`: `roadmap-python/01-py-setup`. Это же — папка результатов
+  language: string // язык текста диктора: `ru`. В блоке не записан — приходит параметром разбора
+  /** Откуда взято. Хэш — sha256 всего файла урока: не совпал с хэшем в озвучке или ролике — они устарели. */
+  source: { path: string; sha256: string }
+  header: VideoHeader
+  scenes: Scene[]
+  reels: Reel[]
+}
+
+// ───────────────────────────── 2. Озвучка ─────────────────────────────
+
+/** Реплика — текст, который озвучивается одним файлом. Текст уже готов для голоса: без обратных кавычек. */
+export interface VoiceLine {
+  id: string // `lineId` сцены или куска рилса; он же — имя файла без расширения
+  text: string
+  language: string // как в манифесте: `ru`
+}
+
+/** Готовый звук одной реплики. */
+export interface VoiceClip {
+  id: string // id реплики
+  file: string // имя WAV-файла внутри папки озвучки: `scene-01.wav`
+  seconds: number // длина звука. От неё считается длина сцены в ролике
+}
+
+/**
+ * Провайдер озвучки (в задании — «поставщик»): тот, кто превращает реплики в звук. Слово то же, что у
+ * исполнителей очереди sepia (`fakegen`, `comfy`), и роль та же: за одним интерфейсом — подставной и настоящий.
+ * Реплики приходят пачкой, а не по одной: настоящая модель грузится в память десятки секунд, и делать это
+ * на каждую реплику заново нельзя.
+ */
+export interface VoiceProvider {
+  name: string // `silence`, `qwen3-tts`: попадает в имя папки и в voice.json
+  /**
+   * Всё, от чего зависит звук, кроме текста и языка: модель, хэш образца голоса. Уходит в ключ кэша фраз.
+   * Поле обязательное, чтобы новый провайдер не мог забыть его и молча получить чужие фразы из кэша; у тишины — `{}`.
+   */
+  settings: Record<string, string>
+  /** Пишет по файлу `<id>.wav` на реплику в существующую папку `outDir` и возвращает клипы в порядке реплик. */
+  synthesize(lines: VoiceLine[], outDir: string): Promise<VoiceClip[]>
+}
+
+/** Итог озвучки урока. Лежит в `voice.json` рядом с WAV-файлами. */
+export interface VoiceTrack {
+  version: number // сейчас 1
+  lessonId: string // id урока из манифеста
+  sourceSha256: string // хэш урока, с которого озвучено; рендер сверяет его с манифестом
+  provider: string // имя провайдера
+  clips: VoiceClip[]
+}
+
+/** Настройки Qwen3-TTS. Образец голоса — личные данные: файл настроек держат в `data/`, не в git. */
+export interface QwenOptions {
+  python: string // интерпретатор Python из окружения, где стоит пакет `qwen-tts`
+  model: string // `Qwen/Qwen3-TTS-12Hz-1.7B-Base` или папка со скачанными весами
+  refAudio: string // образец голоса для клонирования — путь к звуковому файлу
+  refText: string // что сказано в образце, слово в слово
+  device: string // `cuda:0`
+}
+
+/**
+ * Запуск внешней программы: дождаться конца, при ненулевом коде — исключение. Через этот тип тесты
+ * подменяют Python с моделью и браузер Remotion записью «что было бы запущено».
+ */
+export type RunCommand = (command: string, args: string[], cwd: string) => Promise<void>
+
+// ───────────────────────────── 3. Профиль площадки ─────────────────────────────
+
+/**
+ * Куда пойдёт ролик: размер кадра, предел длины, безопасная зона. Данные, а не код: файл
+ * `video/profiles/<id>.json`, как `pipelines/<имя>/pipeline.json` у графов.
+ */
+export interface PlatformProfile {
+  id: string // имя файла без .json: `youtube-16x9`
+  title: string // для человека: «YouTube, ролик 16:9»
+  width: number // пиксели
+  height: number
+  fps: number
+  maxSeconds: number | null // предел длины на площадке; null — не ограничиваем
+  /** Безопасная зона: сколько пикселей от каждого края занято кнопками и подписями площадки. Текст туда не ставим. */
+  safe: { top: number; right: number; bottom: number; left: number }
+  pauseSeconds: number // тишина после каждой сцены
+  captionWords: number // сколько слов самое большее в одном показе субтитров: в вертикали строка короче
+  note: string // откуда цифры и когда проверены
+}
+
+// ───────────────────────────── 4. Фильм: свойства композиции Remotion ─────────────────────────────
+
+/** Один показ субтитров. Кадры считаются от начала сцены; `to` — первый кадр, где фразы уже нет. */
+export interface CaptionCue {
+  text: string
+  from: number
+  to: number
+}
+
+/** Служебные подписи в кадре на языке ролика: текст в кадре — параметр, а не вшитая строка. */
+export interface FrameLabels {
+  illustration: string // заголовок карточки на месте рисунка: «Иллюстрация — черновик»
+}
+
+/** Сцена, готовая к показу: все длины уже в кадрах, компоненту остаётся только нарисовать. */
+export interface FilmScene {
+  number: number
+  title: string
+  illustration: string
+  code: CodeBlock[]
+  audio: string | null // имя файла в папке озвучки; null — сцена без звука (предпросмотр в Studio)
+  durationInFrames: number // звук + пауза профиля, в кадрах
+  captions: CaptionCue[] // покрывают звук без дыр; на паузе субтитров нет
+}
+
+/**
+ * Свойства единственной композиции `Film`. Ролик 16:9 и рилс 9:16 — одна и та же композиция с разными
+ * свойствами: размер кадра и длину она берёт отсюда (`calculateMetadata`), а не из кода.
+ * Именно `type`, а не `interface`: Remotion требует от свойств `Record<string, unknown>`, интерфейс под это
+ * не подходит. Внутри только то, что переживает JSON: свойства уходят в рендер файлом.
+ */
+export type FilmProps = {
+  lessonId: string
+  title: string // первое название ролика из шапки или первое название рилса
+  language: string
+  labels: FrameLabels
+  overlay: string | null // «Подпись на экране» рилса — висит весь рилс; у длинного ролика null
+  profile: PlatformProfile
+  scenes: FilmScene[]
+}
+
+/** Что собрать: длинный ролик из всех сцен или один рилс из таблицы нарезки. */
+export interface FilmRequest {
+  manifest: LessonManifest
+  voice: VoiceTrack
+  profile: PlatformProfile
+  reel: number | null // null — ролик из всех сцен по порядку; число — рилс с этим номером
+}
+
+/** Один рендер. Все пути абсолютные. */
+export interface RenderJob {
+  props: FilmProps
+  audioDir: string // папка озвучки: отдаётся Remotion как public-папка, из неё `staticFile()` берёт WAV
+  propsFile: string // сюда пишутся свойства; по этому же файлу человек открывает Studio или снимает стоп-кадр
+  outFile: string // итоговый .mp4
+}
+
+// ───────────────────────────── 5. Сборка целиком ─────────────────────────────
+
+/** Просьба «сделай из урока ролик и рилс». */
+export interface MakeRequest {
+  lessonFile: string // абсолютный путь к уроку; он же пишется в манифест, чтобы урок потом можно было найти
+  language: string
+  provider: VoiceProvider
+  videoProfile: PlatformProfile
+  reelProfile: PlatformProfile
+  reel: number // номер рилса из таблицы нарезки
+  workRoot: string // корень результатов: `<репозиторий>/data/video`
+}
+
+/** Где что легло. Раскладка папки урока — docs/video-pipeline.md. */
+export interface MakeResult {
+  dir: string // `<workRoot>/<id урока>`
+  manifestFile: string
+  voiceFile: string
+  videoFile: string
+  reelFile: string
+}
+
+// ───────────────────────────── 6. Функции: кто что реализует ─────────────────────────────
+// Реализация объявляется с этим типом — `export const parseVideoBlock: ParseVideoBlock = …`, — тогда
+// расхождение с контрактом ловит `npm run typecheck`, а не сборщик глазами.
+
+/** `src/parse/block.ts`. Чистая функция. Формат нарушен — исключение с русским текстом и местом («сцена 2: …»). */
+export type ParseVideoBlock = (markdown: string, options: { path: string; language: string }) => LessonManifest
+
+/** `src/voice/lines.ts`. Реплики урока: все сцены по порядку, затем обрезанные куски рилсов по порядку таблицы. */
+export type VoiceLines = (manifest: LessonManifest) => VoiceLine[]
+
+/** `src/voice/silence.ts`. Тишина нужной длины: слова / 2,2 секунды. Работает без модели и без карты. */
+export type SilenceProvider = () => VoiceProvider
+
+/** `src/voice/qwen.ts`. Qwen3-TTS через отдельный скрипт на Python; `run` подменяется в тестах. */
+export type QwenProvider = (options: QwenOptions, run?: RunCommand) => VoiceProvider
+
+/** `src/voice/lesson.ts`. Озвучить урок: создать `outDir`, позвать провайдера, записать `voice.json`. */
+export type VoiceLesson = (manifest: LessonManifest, provider: VoiceProvider, outDir: string) => Promise<VoiceTrack>
+
+/** `src/film/plan.ts`. Чистая функция: манифест + озвучка + профиль → свойства композиции. */
+export type PlanFilm = (request: FilmRequest) => FilmProps
+
+/** `src/film/plan.ts`. Длина фильма в кадрах — сумма сцен. Её же зовёт `calculateMetadata` в браузере. */
+export type FilmFrames = (props: FilmProps) => number
+
+/** `src/film/render.ts`. Записать `propsFile` и позвать `remotion render`; `run` подменяется в тестах. */
+export type RenderFilm = (job: RenderJob, run?: RunCommand) => Promise<void>
+
+/**
+ * `src/make.ts`. Вся цепочка: разбор → озвучка → план ролика и рилса → два рендера. `run` уходит в `renderFilm`.
+ * Оба плана считаются до первого рендера: ошибка в номере рилса не должна стоить минут рендера ролика.
+ */
+export type MakeVideo = (request: MakeRequest, run?: RunCommand) => Promise<MakeResult>

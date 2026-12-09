@@ -1,0 +1,62 @@
+// План фильма: манифест + озвучка + профиль → свойства композиции, все длины уже в кадрах.
+// Чистый расчёт без файлов: его же зовёт calculateMetadata в браузере, поэтому импортов `node:` здесь нет.
+import type { FilmFrames, FilmScene, PlanFilm, Scene } from '../contract.ts'
+import { splitCaptions } from './captions.ts'
+import { LABELS } from './labels.ts'
+
+export const filmFrames: FilmFrames = (props) => props.scenes.reduce((sum, scene) => sum + scene.durationInFrames, 0)
+
+export const planFilm: PlanFilm = ({ manifest, voice, profile, reel }) => {
+  // Озвучка от старого текста урока даст ролик, где голос и субтитры говорят разное, — лучше остановиться.
+  if (voice.lessonId !== manifest.id || voice.sourceSha256 !== manifest.source.sha256) {
+    throw new Error(`озвучка снята с другой версии урока: озвучите «${manifest.id}» заново`)
+  }
+  const labels = LABELS[manifest.language]
+  if (!labels) throw new Error(`нет подписей кадра для языка «${manifest.language}»: добавьте их в src/film/labels.ts`)
+
+  // Кусок фильма — сцена и реплика, которая в ней звучит. У ролика это все сцены целиком,
+  // у рилса — его строки таблицы нарезки: сцена бывает обрезана «до слов» и звучит своей репликой.
+  let parts: { scene: Scene; lineId: string; narration: string }[]
+  let title: string
+  let overlay: string | null
+  if (reel === null) {
+    parts = manifest.scenes.map((scene) => ({ scene, lineId: scene.lineId, narration: scene.narration }))
+    title = manifest.header.titles[0]
+    overlay = null
+  } else {
+    const found = manifest.reels.find((r) => r.number === reel)
+    if (!found) throw new Error(`рилс ${reel}: такого нет в таблице нарезки урока «${manifest.id}»`)
+    // Разбор уже проверил, что сцена куска существует, поэтому `!` здесь не прячет ошибку.
+    parts = found.parts.map((part) => ({
+      scene: manifest.scenes.find((s) => s.number === part.scene)!,
+      lineId: part.lineId,
+      narration: part.narration,
+    }))
+    title = found.titles[0]
+    overlay = found.caption
+  }
+
+  const scenes: FilmScene[] = parts.map(({ scene, lineId, narration }) => {
+    const clip = voice.clips.find((c) => c.id === lineId)
+    if (!clip) throw new Error(`сцена ${scene.number}: в озвучке нет реплики ${lineId}`)
+    return {
+      number: scene.number,
+      title: scene.title,
+      illustration: scene.illustration,
+      code: scene.code,
+      audio: clip.file,
+      // Сцена длится, пока звучит голос, плюс пауза — вверх до целого кадра, чтобы звук не обрезался.
+      durationInFrames: Math.ceil((clip.seconds + profile.pauseSeconds) * profile.fps),
+      // Субтитры покрывают только голос: на паузе экран без подписи.
+      captions: splitCaptions(narration, Math.ceil(clip.seconds * profile.fps), profile.captionWords),
+    }
+  })
+
+  const props = { lessonId: manifest.id, title, language: manifest.language, labels, overlay, profile, scenes }
+  // Площадка не примет длинный ролик — узнаём об этом до рендера, а не обрезаем молча.
+  const seconds = filmFrames(props) / profile.fps
+  if (profile.maxSeconds !== null && seconds > profile.maxSeconds) {
+    throw new Error(`фильм длится ${seconds.toFixed(1)} с, а профиль «${profile.id}» допускает не больше ${profile.maxSeconds} с`)
+  }
+  return props
+}
