@@ -6,6 +6,7 @@ import { interpolate, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { Brick, CounterBrick, TerminalBrick } from '../contract.ts'
 import { counterAt, scheduleLog } from '../film/bricks.ts'
 import { highlightedLines } from './highlight.ts'
+import { CodeView, CompareView, DiagramView, QuizView, StepsView, SummaryView, type SceneBrickProps } from './SceneBricks.tsx'
 
 // Те же цвета, что в Film.tsx, плюс два своих: тревога (сбой, лишняя задача) и «всё сошлось».
 const colors = {
@@ -168,18 +169,23 @@ function Counter({ brick, frames, u, wide }: { brick: CounterBrick; frames: numb
 
 /**
  * Тело кадра сцены с кирпичами: вместо карточки и кода. Два кирпича в сцене делят тело: в 16:9 — рядом, в 9:16 —
- * один над другим. `frames` — сколько кадров звучит голос: кирпич укладывает своё действие в это время.
+ * один над другим. `frames` — сколько кадров звучит голос: кирпич укладывает своё действие в это время; `spoken` —
+ * звучащие слова с кадрами (после `--align`), по ним шаги встают на свои `@слова`.
  */
-export function BrickBody({ bricks, illustration, frames, u, wide }: { bricks: Brick[]; illustration: string; frames: number; u: number; wide: boolean }) {
+export function BrickBody({ bricks, ...p }: { bricks: Brick[] } & SceneBrickProps) {
+  const { illustration, frames, u, wide } = p
   return (
     <>
-      {bricks.map((brick, i) =>
-        brick.kind === 'терминал' ? (
-          <Terminal key={i} brick={brick} illustration={illustration} frames={frames} u={u} wide={wide} />
-        ) : (
-          <Counter key={i} brick={brick} frames={frames} u={u} wide={wide} />
-        ),
-      )}
+      {bricks.map((brick, i) => {
+        if (brick.kind === 'терминал') return <Terminal key={i} brick={brick} illustration={illustration} frames={frames} u={u} wide={wide} />
+        if (brick.kind === 'счётчик') return <Counter key={i} brick={brick} frames={frames} u={u} wide={wide} />
+        if (brick.kind === 'схема') return <DiagramView key={i} brick={brick} p={p} />
+        if (brick.kind === 'сравнение') return <CompareView key={i} brick={brick} p={p} />
+        if (brick.kind === 'шаги') return <StepsView key={i} brick={brick} p={p} />
+        if (brick.kind === 'итог') return <SummaryView key={i} brick={brick} p={p} />
+        if (brick.kind === 'вопрос') return <QuizView key={i} brick={brick} p={p} />
+        return <CodeView key={i} brick={brick} p={p} />
+      })}
     </>
   )
 }

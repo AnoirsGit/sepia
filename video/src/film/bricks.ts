@@ -1,11 +1,13 @@
-// Кирпичи — готовые сцены вместо карточки: «терминал» печатает настоящий лог, «счётчик» считает задачи и картинки.
+// Кирпичи — готовые сцены вместо карточки: «терминал» печатает настоящий лог, «счётчик» считает задачи и картинки;
+// схема, сравнение, шаги, итог, вопрос и код разбираются в scenes.ts, а сюда приходят через parseBrick.
 // Здесь только чистый расчёт без React и без `node:` — его зовут и разбор (проверка формата), и кадр в браузере,
 // и тесты. Рисует src/remotion/Bricks.tsx. Формат содержимого — docs/video-bricks.md.
 import type { Brick, CodeBlock, CounterBrick, LogLine, ParseBrick, TerminalBrick } from '../contract.ts'
+import { SCENE_KINDS, parseSceneBrick } from './scenes.ts'
 
 /** Язык блока кода, с которого начинается вызов кирпича: ```кирпич терминал … */
 export const BRICK_LANG = 'кирпич'
-const KINDS = ['терминал', 'счётчик'] as const
+const KINDS = ['терминал', 'счётчик', ...SCENE_KINDS] as const
 
 export const isBrick = (block: CodeBlock) => block.lang !== null && block.lang.split(/\s+/)[0] === BRICK_LANG
 
@@ -222,6 +224,8 @@ export const parseBrick: ParseBrick = (block) => {
   const kind = block.lang!.split(/\s+/)[1] ?? ''
   if (kind === 'терминал') return parseTerminal(block)
   if (kind === 'счётчик') return parseCounter(block)
+  const scene = parseSceneBrick(kind, block)
+  if (scene !== null) return scene
   throw new Error(`кирпич «${kind}» не знаю: есть ${KINDS.map((k) => `«${k}»`).join(', ')}`)
 }
 

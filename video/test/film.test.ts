@@ -28,7 +28,7 @@ test('ролик: три сцены, длины в кадрах, названи�
   assert.deepEqual(props.scenes.map((s) => s.audio), ['scene-01.wav', 'scene-02.wav', 'scene-03.wav'])
   assert.equal(props.scenes[1].code.length, 2)
   // Все подписи кадра — из LABELS по языку, а не строками в компоненте. Подписи «Иллюстрация — черновик» больше нет.
-  assert.deepEqual(Object.keys(props.labels).sort(), ['output', 'scene'])
+  assert.deepEqual(Object.keys(props.labels).sort(), ['output', 'quiz', 'scene', 'summary'])
   // У каждой сцены есть кадр на месте иллюстрации, выведенный из описания.
   for (const scene of props.scenes) assert.ok(scene.art.length > 0, `сцена ${scene.number} без кадра`)
   assert.equal(props.lessonId, 'fixtures/demo-lesson')

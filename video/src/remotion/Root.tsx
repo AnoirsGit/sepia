@@ -12,7 +12,7 @@ const sample: FilmProps = {
   lessonId: 'sample/sample',
   title: 'Образец: как устроен кадр',
   language: 'ru',
-  labels: { scene: 'Сцена', output: 'вывод' },
+  labels: { scene: 'Сцена', output: 'вывод', summary: 'Итог', quiz: 'Проверь себя' },
   overlay: null,
   profile: {
     id: 'youtube-16x9',

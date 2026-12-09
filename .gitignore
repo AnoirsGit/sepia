@@ -8,3 +8,7 @@ data/
 
 # рабочие копии агентов Claude Code (git worktree)
 .claude/worktrees/
+
+# официальные скиллы Remotion для агентов: ставятся командой `npm run skills:remotion` (docs/video-bricks.md), в git
+# не кладём — это чужие файлы под лицензией Remotion, а репозиторий может стать открытым
+.claude/skills/remotion-*/

@@ -214,6 +214,8 @@ export interface CaptionCue {
 export interface FrameLabels {
   scene: string // слово перед номером сцены: «Сцена»
   output: string // метка блока кода без языка — обычно это вывод терминала: «вывод»
+  summary: string // заголовок кирпича «итог», если автор не дал свой: «Итог»
+  quiz: string // надпись над кирпичом «вопрос»: «Проверь себя»
 }
 
 // ───────────────────────────── 4а. Кадр на месте иллюстрации ─────────────────────────────
@@ -487,7 +489,79 @@ export interface CounterBrick {
   result: string | null // «итог: +1 лишняя задача» — подпись под числами в конце; null — без подписи
 }
 
-export type Brick = TerminalBrick | CounterBrick
+// Кирпичи-сцены из шаблонов lantern: схема, сравнение, шаги, итог, вопрос, код. У каждого — шаги, которые появляются
+// по одному: поровну по голосу, а если у реплики есть метки слов (`--align`) и у шага стоит `@слово` — на этом слове.
+
+/** Пункт кирпича: строка текста и слово диктора, на котором он появляется (`@слово`); null — без привязки. */
+export interface BrickItem {
+  text: string
+  word: string | null
+}
+
+/** Узел схемы: `узел: id "подпись" x y`. x — столбец, y — строка, числа любые: схема растягивается на кадр. */
+export interface DiagramNode {
+  id: string
+  label: string
+  x: number
+  y: number
+}
+
+/** Кирпич «схема»: узлы проявляются по шагам, стрелка — когда видны оба её конца; `цикл` — бегущая подсветка. */
+export interface DiagramBrick {
+  kind: 'схема'
+  nodes: DiagramNode[]
+  edges: { from: string; to: string; label: string | null }[]
+  steps: { nodes: string[]; word: string | null }[] // без строк `шаг:` — узел за узлом в порядке объявления
+  loop: string[] // узлы цикла по порядку; пусто — без подсветки
+}
+
+/** Кирпич «сравнение»: два столбца. `verdict` — «плохо / хорошо» (✕ красным и ✓ зелёным), иначе два равных варианта. */
+export interface CompareBrick {
+  kind: 'сравнение'
+  verdict: boolean
+  left: { title: string; items: BrickItem[] }
+  right: { title: string; items: BrickItem[] }
+}
+
+/** Кирпич «шаги»: нумерованный список, пункты по одному. */
+export interface StepsBrick {
+  kind: 'шаги'
+  items: BrickItem[]
+}
+
+/** Кирпич «итог»: выводы урока крупно, по одному. */
+export interface SummaryBrick {
+  kind: 'итог'
+  title: string | null // заголовок из строки языка; null — подпись кадра `labels.summary`
+  items: BrickItem[]
+}
+
+/** Кирпич «вопрос»: вопрос и варианты; после голоса — пауза на ответ с отсчётом, потом верный вариант зелёным. */
+export interface QuizBrick {
+  kind: 'вопрос'
+  question: string
+  options: BrickItem[]
+  answer: number // номер верного варианта с нуля
+  pause: number // секунды паузы на ответ после голоса: сцена на столько длиннее
+}
+
+/** Шаг кирпича «код»: строки `from..to` (с единицы) подсвечены, `note` — крупная подпись под кодом. */
+export interface CodeStep {
+  from: number
+  to: number
+  note: string | null
+  word: string | null
+}
+
+/** Кирпич «код»: код крупно, строки подсвечиваются по шагам, остальные приглушены. */
+export interface CodeBrick {
+  kind: 'код'
+  lang: string | null // язык из строки: `кирпич код python`
+  lines: string[]
+  steps: CodeStep[]
+}
+
+export type Brick = TerminalBrick | CounterBrick | DiagramBrick | CompareBrick | StepsBrick | SummaryBrick | QuizBrick | CodeBrick
 
 /** `src/film/bricks.ts`. Кирпич из блока кода; не кирпич — null; кирпич с ошибкой в содержимом — исключение. */
 export type ParseBrick = (block: CodeBlock) => Brick | null

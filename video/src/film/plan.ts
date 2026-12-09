@@ -3,7 +3,9 @@
 import { sceneArt } from '../art/check.ts'
 import { deriveArt } from '../art/derive.ts'
 import type { Art, FilmFrames, FilmScene, PlanFilm, Scene } from '../contract.ts'
+import { sceneBricks } from './bricks.ts'
 import { splitCaptions } from './captions.ts'
+import { brickHoldSeconds } from './scenes.ts'
 import { LABELS } from './labels.ts'
 
 export const filmFrames: FilmFrames = (props) => props.scenes.reduce((sum, scene) => sum + scene.durationInFrames, 0)
@@ -60,8 +62,9 @@ export const planFilm: PlanFilm = ({ manifest, voice, profile, reel, art }) => {
       ),
       code: scene.code,
       audio: clip.file,
-      // Сцена длится, пока звучит голос, плюс пауза — вверх до целого кадра, чтобы звук не обрезался.
-      durationInFrames: Math.ceil((clip.seconds + profile.pauseSeconds) * profile.fps),
+      // Сцена длится, пока звучит голос, плюс пауза — вверх до целого кадра, чтобы звук не обрезался. Кирпич «вопрос»
+      // просит ещё паузу на ответ и время показать ответ: голос молчит, а зритель думает.
+      durationInFrames: Math.ceil((clip.seconds + brickHoldSeconds(sceneBricks(scene.code)) + profile.pauseSeconds) * profile.fps),
       // Субтитры покрывают только голос: на паузе экран без подписи.
       captions: splitCaptions(
         narration,

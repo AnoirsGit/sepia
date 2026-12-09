@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { AbsoluteFill, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { CaptionCue, CodeBlock, FilmProps, FilmScene } from '../contract.ts'
 import { sceneBricks } from '../film/bricks.ts'
+import { spokenWords } from '../film/timing.ts'
 import { ArtView } from './Art.tsx'
 import { BrickBody } from './Bricks.tsx'
 import { highlightedLines } from './highlight.ts'
@@ -201,7 +202,7 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
           }}
         >
           {/* Кирпич занимает тело целиком; иначе — кадр от art и код. Отступ ниже не сдвинут нарочно: дифф меньше. */}
-          {bricks.length > 0 ? <BrickBody bricks={bricks} illustration={scene.illustration} frames={voiceFrames} u={u} wide={wide} /> : <>
+          {bricks.length > 0 ? <BrickBody bricks={bricks} illustration={scene.illustration} frames={voiceFrames} spoken={spokenWords(scene.captions)} labels={props.labels} u={u} wide={wide} /> : <>
           {/* Кадр на месте иллюстрации. В вертикали код важнее схемы: его зритель читает, поэтому схема берёт остаток
               места (основа 0), но не меньше трети тела; схема уменьшается целиком, а не режется. */}
           {scene.art.length > 0 ? (

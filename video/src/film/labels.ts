@@ -3,5 +3,5 @@
 import type { FrameLabels } from '../contract.ts'
 
 export const LABELS: Record<string, FrameLabels> = {
-  ru: { scene: 'Сцена', output: 'вывод' },
+  ru: { scene: 'Сцена', output: 'вывод', summary: 'Итог', quiz: 'Проверь себя' },
 }

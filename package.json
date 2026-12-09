@@ -23,6 +23,7 @@
     "video": "npm run make -w video --",
     "video:check": "npm run -s check -w video --",
     "art": "npm run art -w video --",
+    "skills:remotion": "npx --loglevel=error skills@1.7.0 add remotion-dev/skills --agent claude-code --yes",
     "build": "npm run build -w web",
     "start": "ops/start.sh",
     "worker": "npm run worker -w server",

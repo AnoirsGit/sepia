@@ -3,6 +3,8 @@
 // Формат и точные выражения — те же, что у проверки блоков в атласе (check.py).
 import { createHash } from 'node:crypto'
 import { isBrick, parseBrick } from '../film/bricks.ts'
+import { brickAnchors } from '../film/scenes.ts'
+import { narrationWords, normalizeWord } from '../film/timing.ts'
 import type { CodeBlock, LessonManifest, ParseVideoBlock, Reel, ReelPart, Scene, VideoHeader } from '../contract.ts'
 
 // Строка-метка блока: по ней команда отличает «урока без блока» от «блока с ошибкой».
@@ -23,6 +25,22 @@ function fail(place: string, message: string): never {
 }
 
 const isBlank = (line: string) => line.trim() === ''
+
+/**
+ * Привязки `@слово` кирпича: каждое слово звучит в тексте диктора, и по порядку шагов — шаг появляется на своём
+ * слове, а шаги идут друг за другом. Без этой проверки опечатка в слове молча превратилась бы в «шаг наугад».
+ */
+function checkAnchors(anchors: string[], narration: string, place: string) {
+  const words = narrationWords(narration)
+  let cursor = 0
+  for (const anchor of anchors) {
+    const want = normalizeWord(anchor)
+    if (!words.includes(want)) fail(place, `слова «${anchor}» (@${anchor}) нет в тексте диктора: привязка ставится к слову, как оно написано в тексте`)
+    const index = words.indexOf(want, cursor)
+    if (index === -1) fail(place, `слово «${anchor}» звучит раньше слова прошлого шага: шаги появляются по порядку текста`)
+    cursor = index + 1
+  }
+}
 
 // Ячейки строки таблицы: `| a | b |` → ['a', 'b']. Число ячеек считается по знакам `|`, как в check.py.
 function cells(row: string, count: number, place: string): string[] {
@@ -105,11 +123,13 @@ export const parseVideoBlock: ParseVideoBlock = (markdown, options) => {
         i++ // закрывающая ```
         const block = { lang: line.slice(3).trim() || null, text: body.join('\n') }
         // Кирпич (```кирпич терминал) проверяется здесь же: ошибка в логе или числах видна при разборе, а не в рендере.
+        let brick
         try {
-          parseBrick(block)
+          brick = parseBrick(block)
         } catch (error) {
           fail(place, (error as Error).message)
         }
+        if (brick) checkAnchors(brickAnchors(brick), narration, `${place}: кирпич ${brick.kind}`)
         code.push(block)
       } else if (!isBlank(line) && line !== '---') {
         notes.push(line)
