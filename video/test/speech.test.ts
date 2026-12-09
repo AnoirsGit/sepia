@@ -129,11 +129,12 @@ test('субтитры по меткам слов: показ начинаетс
   ]
   const cues = splitCaptions('Раз два. Три четыре.', 90, 12, { words, fps: 30 })
   assert.deepEqual(cues, [
-    { text: 'Раз два.', from: 0, to: 60 },
-    { text: 'Три четыре.', from: 60, to: 90 },
+    { text: 'Раз два.', from: 0, to: 60, words: [3, 15] },
+    { text: 'Три четыре.', from: 60, to: 90, words: [60, 72] },
   ])
-  // Без меток — по доле слов, как раньше.
+  // Без меток — по доле слов, как раньше, и без подсветки слова.
   assert.deepEqual(splitCaptions('Раз два. Три четыре.', 90, 12).map((c) => c.from), [0, 45])
+  assert.equal(splitCaptions('Раз два. Три четыре.', 90, 12)[0]!.words, undefined)
   // Меток не столько, сколько слов, — тоже по доле слов.
   assert.deepEqual(splitCaptions('Раз два. Три четыре.', 90, 12, { words: words.slice(0, 3), fps: 30 }).map((c) => c.from), [0, 45])
 })

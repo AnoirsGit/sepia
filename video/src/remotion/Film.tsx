@@ -4,7 +4,7 @@
 import { Audio } from '@remotion/media'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { AbsoluteFill, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
-import type { CodeBlock, FilmProps, FilmScene } from '../contract.ts'
+import type { CaptionCue, CodeBlock, FilmProps, FilmScene } from '../contract.ts'
 import { sceneBricks } from '../film/bricks.ts'
 import { ArtView } from './Art.tsx'
 import { BrickBody } from './Bricks.tsx'
@@ -244,12 +244,30 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
                 textAlign: 'center',
               }}
             >
-              {cue.text}
+              <CueText cue={cue} frame={frame} />
             </div>
           ) : null}
         </div>
       </div>
     </AbsoluteFill>
+  )
+}
+
+/** Текст показа; с метками слов (`--align`) звучащее слово — акцентом, остальные — как были. */
+function CueText({ cue, frame }: { cue: CaptionCue; frame: number }) {
+  const starts = cue.words
+  const words = cue.text.split(' ')
+  if (!starts || starts.length !== words.length) return <>{cue.text}</>
+  const current = starts.findLastIndex((start) => start <= frame)
+  return (
+    <>
+      {words.map((word, i) => (
+        <span key={i} style={i === current ? { color: colors.accent } : undefined}>
+          {i > 0 ? ' ' : ''}
+          {word}
+        </span>
+      ))}
+    </>
   )
 }
 

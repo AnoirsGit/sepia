@@ -47,5 +47,12 @@ function byWords(chunks: string[][], words: WordTiming[], fps: number, speechFra
     starts.push(Math.min(Math.max(frame, starts.at(-1) ?? 0), speechFrames))
     at += chunk.length
   }
-  return chunks.map((chunk, i) => ({ text: chunk.join(' '), from: starts[i]!, to: starts[i + 1] ?? speechFrames }))
+  // Кадр каждого слова — для подсветки звучащего слова; не раньше начала показа и не позже его конца.
+  let index = 0
+  return chunks.map((chunk, i) => {
+    const from = starts[i]!
+    const to = starts[i + 1] ?? speechFrames
+    const frames = chunk.map(() => Math.min(Math.max(Math.round((words[index++]!.startMs / 1000) * fps), from), to))
+    return { text: chunk.join(' '), from, to, words: frames }
+  })
 }
