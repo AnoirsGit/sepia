@@ -81,6 +81,7 @@ test('провайдер вернул клипы не на те id — озву�
   const wrong: VoiceProvider = {
     name: 'wrong',
     settings: {},
+    byPhrase: false,
     async synthesize(lines, outDir) {
       const clips = await silenceProvider().synthesize(lines, outDir)
       return clips.reverse()
@@ -98,6 +99,7 @@ function countingProvider(settings: Record<string, string> = {}) {
   const provider: VoiceProvider = {
     name: 'test-voice',
     settings,
+    byPhrase: true,
     async synthesize(lines: VoiceLine[], outDir: string): Promise<VoiceClip[]> {
       calls.push(lines)
       const clips: VoiceClip[] = []

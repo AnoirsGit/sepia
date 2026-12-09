@@ -39,6 +39,7 @@ export const qwenProvider: QwenProvider = (options, run = spawnRun) => {
      * не входят — от них звук не меняется по смыслу, и пересоздавать кэш из-за переезда окружения незачем.
      */
     settings: { model: options.model, refAudioSha256, refText: options.refText },
+    byPhrase: true, // модель надёжна только на коротких кусках: реплика идёт ей фразами
     async synthesize(lines, outDir) {
       // Язык проверяется до запуска: ошибка через минуту загрузки модели стоила бы дороже.
       const jobLines = lines.map((line) => {

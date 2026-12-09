@@ -99,6 +99,12 @@ export interface VoiceProvider {
    * Поле обязательное, чтобы новый провайдер не мог забыть его и молча получить чужие фразы из кэша; у тишины — `{}`.
    */
   settings: Record<string, string>
+  /**
+   * `true` — провайдер читает текст сам (модель): реплика режется на фразы, к ним применяется словарь, готовые фразы
+   * берутся из кэша, а провайдер получает фразы с ключом кэша вместо id. `false` — провайдер получает реплики целиком
+   * с их id и пишет `<id>.wav` прямо в папку озвучки: тишине текст не нужен, а запись читает человек.
+   */
+  byPhrase: boolean
   /** Пишет по файлу `<id>.wav` на реплику в существующую папку `outDir` и возвращает клипы в порядке реплик. */
   synthesize(lines: VoiceLine[], outDir: string): Promise<VoiceClip[]>
 }
@@ -159,6 +165,8 @@ export interface CaptionCue {
 /** Служебные подписи в кадре на языке ролика: текст в кадре — параметр, а не вшитая строка. */
 export interface FrameLabels {
   illustration: string // заголовок карточки на месте рисунка: «Иллюстрация — черновик»
+  scene: string // слово перед номером сцены: «Сцена»
+  output: string // метка блока кода без языка — обычно это вывод терминала: «вывод»
 }
 
 /** Сцена, готовая к показу: все длины уже в кадрах, компоненту остаётся только нарисовать. */
@@ -241,6 +249,12 @@ export type SilenceProvider = () => VoiceProvider
 
 /** `src/voice/qwen.ts`. Qwen3-TTS через отдельный скрипт на Python; `run` подменяется в тестах. */
 export type QwenProvider = (options: QwenOptions, run?: RunCommand) => VoiceProvider
+
+/**
+ * `src/voice/recording.ts`. Живой голос: владелец начитывает реплики сам и кладёт в `dir` по файлу `<id реплики>.wav`,
+ * `.m4a` или `.mp3`; ffmpeg приводит их к WAV рендера. `run` подменяется в тестах.
+ */
+export type RecordingProvider = (dir: string, run?: RunCommand) => VoiceProvider
 
 /** `src/voice/lesson.ts`. Озвучить урок: создать `outDir`, позвать провайдера, записать `voice.json`. */
 export type VoiceLesson = (manifest: LessonManifest, provider: VoiceProvider, outDir: string) => Promise<VoiceTrack>

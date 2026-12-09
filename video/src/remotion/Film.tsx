@@ -35,12 +35,12 @@ function Marked({ text }: { text: string }) {
   )
 }
 
-function Code({ block, illustration, u, size }: { block: CodeBlock; illustration: string; u: number; size: number }) {
+function Code({ block, illustration, output, u, size }: { block: CodeBlock; illustration: string; output: string; u: number; size: number }) {
   const lit = highlightedLines(block.text, illustration)
   return (
     <div style={{ background: colors.code, borderRadius: u * 1.2, padding: `${u * 1.4}px ${u * 1.8}px`, flexShrink: 0 }}>
       <div style={{ fontFamily: mono, fontSize: u * 1.9, color: colors.dim, marginBottom: u * 0.6 }}>
-        {block.lang ?? 'вывод'}
+        {block.lang ?? output}
       </div>
       {block.text.split('\n').map((line, i) => (
         <div
@@ -77,7 +77,7 @@ const CODE_STEP = 0.1
  * снова. useLayoutEffect успевает до снимка кадра, так что в ролик попадает уже подобранный размер. Не влез и на
  * самом мелком — низ обрезается с затуханием, как у карточки, а не рубится посреди строки.
  */
-function CodeColumn({ scene, u, wide }: { scene: FilmScene; u: number; wide: boolean }) {
+function CodeColumn({ scene, output, u, wide }: { scene: FilmScene; output: string; u: number; wide: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState(CODE_MAX)
   const [clipped, setClipped] = useState(false)
@@ -104,7 +104,7 @@ function CodeColumn({ scene, u, wide }: { scene: FilmScene; u: number; wide: boo
       }}
     >
       {scene.code.map((block, i) => (
-        <Code key={i} block={block} illustration={scene.illustration} u={u} size={size} />
+        <Code key={i} block={block} illustration={scene.illustration} output={output} u={u} size={size} />
       ))}
       {clipped ? (
         <div
@@ -173,7 +173,9 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
         )}
 
         <div style={{ flexShrink: 0 }}>
-          <div style={{ fontSize: u * 2.2, color: colors.accent, letterSpacing: u * 0.1 }}>СЦЕНА {scene.number}</div>
+          <div style={{ fontSize: u * 2.2, color: colors.accent, letterSpacing: u * 0.1, textTransform: 'uppercase' }}>
+            {props.labels.scene} {scene.number}
+          </div>
           <div style={{ fontSize: u * 4.6, fontWeight: 700, lineHeight: 1.15 }}>
             <Marked text={scene.title} />
           </div>
@@ -224,7 +226,7 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
               }}
             />
           </div>
-          {hasCode ? <CodeColumn scene={scene} u={u} wide={wide} /> : null}
+          {hasCode ? <CodeColumn scene={scene} output={props.labels.output} u={u} wide={wide} /> : null}
         </div>
 
         {/* Своё место субтитрам: две строки всегда, даже на паузе, — тогда тело кадра не прыгает. Прижаты к низу

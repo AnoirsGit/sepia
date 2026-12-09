@@ -10,6 +10,7 @@ const WORDS_PER_SECOND = 2.2
 export const silenceProvider: SilenceProvider = () => ({
   name: 'silence',
   settings: {}, // тишина зависит только от числа слов
+  byPhrase: false, // длина «слова / 2,2» считается на всю реплику, фразы ей не нужны
   async synthesize(lines, outDir) {
     const clips: VoiceClip[] = []
     for (const line of lines) {

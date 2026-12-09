@@ -28,6 +28,8 @@ test('ролик: три сцены, длины в кадрах, названи�
   assert.deepEqual(props.scenes.map((s) => s.audio), ['scene-01.wav', 'scene-02.wav', 'scene-03.wav'])
   assert.equal(props.scenes[1].code.length, 2)
   assert.equal(props.labels.illustration.length > 0, true)
+  // Все подписи кадра — из LABELS по языку, а не строками в компоненте.
+  assert.deepEqual(Object.keys(props.labels).sort(), ['illustration', 'output', 'scene'])
   assert.equal(props.lessonId, 'fixtures/demo-lesson')
   assert.equal(props.language, 'ru')
   assert.deepEqual(props.profile, youtube)

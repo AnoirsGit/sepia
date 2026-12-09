@@ -54,6 +54,9 @@ function parseHeader(lines: string[]): VideoHeader {
   }
 }
 
+/** id урока — папка и имя файла: этого хватает, чтобы уроки разных курсов не столкнулись. Он же — папка результатов. */
+export const lessonId = (path: string) => path.split('/').slice(-2).join('/').replace(/\.md$/, '')
+
 export const parseVideoBlock: ParseVideoBlock = (markdown, options) => {
   // Блок — последний в файле: так же ищет check.py, и выше него может быть пример блока в тексте урока.
   const start = markdown.lastIndexOf(HEAD)
@@ -150,8 +153,7 @@ export const parseVideoBlock: ParseVideoBlock = (markdown, options) => {
     return { number, parts, titles: titles(titlesCell, place), caption: caption }
   })
 
-  // id — папка урока и имя файла: этого хватает, чтобы уроки разных курсов не столкнулись.
-  const id = options.path.split('/').slice(-2).join('/').replace(/\.md$/, '')
+  const id = lessonId(options.path)
 
   const manifest: LessonManifest = {
     version: 1,

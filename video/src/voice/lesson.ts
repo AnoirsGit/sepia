@@ -1,5 +1,5 @@
-// Озвучка урока: реплики → фразы → кэш или провайдер → склейка фраз в WAV реплики → voice.json.
-// Контракт видит только итог (WAV на реплику и voice.json); нарезка на фразы и кэш — внутреннее дело этого шага.
+// Озвучка урока: реплики → WAV на реплику → voice.json. Модель получает реплику фразами через кэш, тишина и запись —
+// целиком. Контракт видит только итог (WAV на реплику и voice.json); фразы и кэш — внутреннее дело этого шага.
 import { createHash } from 'node:crypto'
 import { access, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -26,32 +26,8 @@ const DEFAULT_PAUSE_SECONDS = 0.3
 export function makeVoiceLesson(options: VoiceOptions): VoiceLesson {
   return async (manifest, provider, outDir) => {
     await mkdir(outDir, { recursive: true })
-    // Кэш — не внутри outDir: эта папка уходит в рендер как public-папка, и тысячи фраз копировались бы в него.
-    const cacheDir = options.cacheDir ?? join(dirname(outDir), 'cache')
-    await mkdir(cacheDir, { recursive: true })
-    const lexicon = options.lexicon ?? (await loadLexicon(manifest.language))
-
-    // Тишине нарезка и словарь не нужны: она не читает текст, ей нужна только длина «слова / 2,2» на всю реплику.
-    // Нарезанная по фразам, она разошлась бы с этим правилом на отсчёт-другой: каждая фраза округляется отдельно.
-    const speaks = provider.name !== 'silence'
     const lines = voiceLines(manifest)
-    const phrasesOf = new Map<string, VoiceLine[]>() // id реплики → её фразы с ключом кэша вместо id
-    for (const line of lines) {
-      const texts = speaks ? splitPhrases(line.text).map((p) => applyLexicon(p, lexicon)) : [line.text]
-      phrasesOf.set(line.id, texts.map((text) => ({ id: cacheKey(text, line.language, provider), text, language: line.language })))
-    }
-
-    await synthesizeMissing([...phrasesOf.values()].flat(), provider, cacheDir)
-
-    const pause = speaks ? (options.pauseSeconds ?? DEFAULT_PAUSE_SECONDS) : 0
-    const clips: VoiceClip[] = []
-    for (const line of lines) {
-      const file = `${line.id}.wav`
-      const parts = phrasesOf.get(line.id)!.map((phrase) => join(cacheDir, `${phrase.id}.wav`))
-      await concatWavs(parts, pause, join(outDir, file))
-      // Длина — из готового файла: так в неё честно входят и фразы, и паузы между ними.
-      clips.push({ id: line.id, file, seconds: await wavSeconds(join(outDir, file)) })
-    }
+    const clips = provider.byPhrase ? await byPhrase(lines, provider, outDir, options, manifest.language) : await whole(lines, provider, outDir)
 
     const track: VoiceTrack = { version: 1, lessonId: manifest.id, sourceSha256: manifest.source.sha256, provider: provider.name, clips }
     await writeFile(join(outDir, 'voice.json'), JSON.stringify(track, null, 2) + '\n')
@@ -60,6 +36,50 @@ export function makeVoiceLesson(options: VoiceOptions): VoiceLesson {
 }
 
 export const voiceLesson: VoiceLesson = makeVoiceLesson({})
+
+/**
+ * Реплики целиком, прямо в папку озвучки: тишине текст не нужен, запись читает человек. Ни фраз, ни словаря, ни
+ * кэша: ключ по тексту отдал бы старый файл после того, как владелец перезаписал сцену тем же текстом.
+ */
+async function whole(lines: VoiceLine[], provider: VoiceProvider, outDir: string): Promise<VoiceClip[]> {
+  const clips = await provider.synthesize(lines, outDir)
+  checkIds(provider, clips, lines)
+  return clips
+}
+
+/** Модель читает текст сама: реплика → фразы → словарь → кэш или провайдер → склейка фраз в WAV реплики. */
+async function byPhrase(lines: VoiceLine[], provider: VoiceProvider, outDir: string, options: VoiceOptions, language: string): Promise<VoiceClip[]> {
+  // Кэш — не внутри outDir: эта папка уходит в рендер как public-папка, и тысячи фраз копировались бы в него.
+  const cacheDir = options.cacheDir ?? join(dirname(outDir), 'cache')
+  await mkdir(cacheDir, { recursive: true })
+  const lexicon = options.lexicon ?? (await loadLexicon(language))
+
+  const phrasesOf = new Map<string, VoiceLine[]>() // id реплики → её фразы с ключом кэша вместо id
+  for (const line of lines) {
+    const texts = splitPhrases(line.text).map((p) => applyLexicon(p, lexicon))
+    phrasesOf.set(line.id, texts.map((text) => ({ id: cacheKey(text, line.language, provider), text, language: line.language })))
+  }
+  await synthesizeMissing([...phrasesOf.values()].flat(), provider, cacheDir)
+
+  const pause = options.pauseSeconds ?? DEFAULT_PAUSE_SECONDS
+  const clips: VoiceClip[] = []
+  for (const line of lines) {
+    const file = `${line.id}.wav`
+    const parts = phrasesOf.get(line.id)!.map((phrase) => join(cacheDir, `${phrase.id}.wav`))
+    await concatWavs(parts, pause, join(outDir, file))
+    // Длина — из готового файла: так в неё честно входят и фразы, и паузы между ними.
+    clips.push({ id: line.id, file, seconds: await wavSeconds(join(outDir, file)) })
+  }
+  return clips
+}
+
+/** Провайдер обязан вернуть клип на каждую просьбу и в том же порядке: иначе звук ляжет не на ту сцену. */
+function checkIds(provider: VoiceProvider, clips: VoiceClip[], asked: VoiceLine[]) {
+  const got = clips.map((c) => c.id).join(', ')
+  if (got !== asked.map((p) => p.id).join(', ')) {
+    throw new Error(`провайдер ${provider.name} вернул клипы не на те id или не в том порядке: ${got}`)
+  }
+}
 
 /**
  * Ключ фразы — sha256 от всего, от чего зависит её звук: текст после словаря, язык, провайдер и его настройки
@@ -85,10 +105,7 @@ async function synthesizeMissing(phrases: VoiceLine[], provider: VoiceProvider, 
   try {
     const asked = [...missing.values()]
     const clips = await provider.synthesize(asked, tmp)
-    const got = clips.map((c) => c.id).join(', ')
-    if (got !== asked.map((p) => p.id).join(', ')) {
-      throw new Error(`провайдер ${provider.name} вернул клипы не на те id или не в том порядке: ${got}`)
-    }
+    checkIds(provider, clips, asked)
     for (const clip of clips) await rename(join(tmp, clip.file), join(cacheDir, `${clip.id}.wav`))
   } finally {
     await rm(tmp, { recursive: true, force: true })
