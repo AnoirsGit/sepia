@@ -152,7 +152,7 @@ run.queued → run.claimed(w-first) → run.reclaimed(w-second) → run.succeede
 
 Попытка — 2. Именно это и должно было случиться.
 
-### Строка, которую спросят на собеседовании
+### Как это объяснить
 
 `server/src/lease.ts`, функция `finish`:
 
