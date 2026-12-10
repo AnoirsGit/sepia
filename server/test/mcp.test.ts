@@ -22,7 +22,7 @@ import { fakeComfyRun } from './fake-comfy.ts'
 import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
 
 const MAIN = new URL('../src/mcp-main.ts', import.meta.url).pathname
-const READ_ONLY = ['list_tasks', 'describe_model', 'list_files', 'quote', 'get_run', 'wait_run', 'get_results']
+const READ_ONLY = ['list_tasks', 'describe_model', 'list_presets', 'list_files', 'quote', 'get_run', 'wait_run', 'get_results']
 const UUID = /^[0-9a-f-]{36}$/
 
 let db: TestDb | null = null
@@ -89,7 +89,7 @@ const runCount = async () => (await http('/runs')).json.length
 const clearLive = () => db!.pool.query("UPDATE runs SET status = 'failed', lease_owner = NULL, lease_until = NULL WHERE status IN ('queued', 'running', 'cancelling', 'waiting_approval')")
 const upscale = (extra: Record<string, unknown> = {}) => ({ task: 'upscale', models: ['4x-UltraSharp.pth'], files: ['fs:photos/cat.png'], ...extra })
 
-test('инструменты: девять, описания для модели, чтение помечено; инструмента согласия нет; обе эпохи протокола', async (t) => {
+test('инструменты: десять, описания для модели, чтение помечено; инструмента согласия нет; обе эпохи протокола', async (t) => {
   if (!db) return t.skip(SKIP_NO_DB)
   assert.equal(mcp.getNegotiatedProtocolVersion(), '2026-07-28', 'клиент начал с server/discover, без initialize')
   assert.match(mcp.getInstructions() ?? '', /согласия человека/)
@@ -194,6 +194,51 @@ test('ошибки с причиной: чужая модель, путь с д�
     assert.equal(r.isError, true, JSON.stringify(args))
     assert.match(text(r), want, JSON.stringify(args))
     assert.doesNotMatch(text(r), /Внутренняя ошибка/, 'причина проверяемая — не общая фраза')
+  }
+})
+
+test('пресеты (шаг 13е): список без скрытого текста; запуск с пресетом — id и версия в строке прогона; закреплённое — причина', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const r = await call('list_presets')
+  assert.ok(!r.isError, text(r))
+  const all = r.structuredContent.presets as Array<{ id: string; task: string; model: string; pipelineId: string; locked: string[]; version: string }>
+  const restyle = all.filter((x) => x.task === 'restyle')
+  assert.deepEqual(restyle.map((x) => x.id), ['photo-to-watercolor', 'photo-to-anime', 'anime-to-photo', 'photo-to-comic'])
+  assert.deepEqual([...new Set(restyle.map((x) => `${x.model}→${x.pipelineId}`))], ['qwen-edit-2511→style-edit'], 'пресет — в своей модели задачи')
+  assert.deepEqual(all.filter((x) => x.task === 'product-scene').map((x) => x.id), ['marble-podium', 'silk-drape', 'water-splash'])
+  for (const id of ['style-edit', 'product-scene']) {
+    for (const p of catalog.items.get(id)!.presets!) {
+      assert.ok(!text(r).includes(p.preserve!), `строка preserve «${p.id}» не уходит агенту`)
+      assert.ok(!text(r).includes(p.prompt.split('{user}')[0]!.trim()), `промпт «${p.id}» не уходит агенту`)
+    }
+  }
+  assert.deepEqual((await call('list_presets', { task: 'product-scene' })).structuredContent.presets.map((x: { id: string }) => x.id), ['marble-podium', 'silk-drape', 'water-splash'])
+  assert.match(text(await call('list_presets', { task: 'paint' })), /^Нет задачи «paint»/)
+
+  const args = { task: 'product-scene', preset: 'marble-podium', files: ['fs:photos/cat.png'], settings: { prompt: 'флакон духов' } }
+  const q = await call('quote', args)
+  assert.ok(!q.isError, text(q))
+  const direct = (await http('/quote', { pipelineId: 'product-scene', preset: 'marble-podium', params: { prompt: 'флакон духов', image: 'fs:photos/cat.png' } })).json
+  assert.equal(q.structuredContent.runs[0].paramsHash, direct.paramsHash, 'тот же запрос, что из HTTP API')
+  const s = await call('start_run', args)
+  assert.ok(!s.isError, text(s))
+  const run = s.structuredContent.runs[0]
+  assert.equal(run.preset, 'marble-podium')
+  const row = (await db.pool.query('SELECT input, preset_version FROM runs WHERE id = $1', [run.id])).rows[0]
+  assert.deepEqual([row.input.preset, row.input.params.prompt], ['marble-podium', 'флакон духов'])
+  assert.equal(row.preset_version, all.find((x) => x.id === 'marble-podium')!.version)
+  await call('cancel_run', { runId: run.id })
+
+  const cases: Array<[Record<string, unknown>, RegExp]> = [
+    [{ ...args, settings: { prompt: 'x', width: 512 } }, /закреплено пресетом «marble-podium»: «width»/],
+    [{ ...args, preset: 'photo-to-anime' }, /У «Товар в сцене» нет пресета «photo-to-anime».*list_presets/],
+    [{ task: 'restyle', models: ['qwen-edit-2511'], preset: 'photo-to-anime', style: 'anime', files: ['fs:photos/cat.png'] }, /style и preset вместе/],
+  ]
+  for (const [a, want] of cases) {
+    const x = await call('quote', a)
+    assert.equal(x.isError, true, JSON.stringify(a))
+    assert.match(text(x), want)
   }
 })
 
