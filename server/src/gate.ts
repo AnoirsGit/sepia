@@ -220,6 +220,8 @@ export interface GateIO {
   }
   /** Чтение ComfyUI и единственная запись — /free. Вызывается только для своего ComfyUI. */
   comfy: { probe(): Promise<Omit<ComfyView, 'foreignBusy'>>; free(): Promise<void> }
+  /** Память всей карты (nvidia-smi, шаг 9в); null — неизвестна. Нет шва — память, как раньше, только от ComfyUI. */
+  gpu?: { memory(): Promise<{ usedMb: number; totalMb: number } | null> }
   unit: {
     show(): Promise<UnitInfo>
     start(): Promise<void> // возвращается, когда ComfyUI ответил (ExecStartPost), или отказом с причиной
@@ -233,11 +235,12 @@ const STOP_REPEAT_MS = 90_000 // повторно просить службу о
 /** Один оборот: собрать снимок, решить, исполнить, записать. Ошибки швов не роняют gate, а становятся состоянием. */
 export async function tick(io: GateIO, mem: Memory, t: GateTimes): Promise<Decision> {
   const now = io.now()
-  const [control, load, unit, comfy] = await Promise.all([
+  const [control, load, unit, comfy, gpu] = await Promise.all([
     io.store.control(),
     io.store.load(),
     io.unit.show().catch((e): UnitInfo => ({ installed: false, active: 'inactive', mainPid: null, detail: `systemctl: ${e instanceof Error ? e.message : e}` })),
     io.comfy.probe().catch((): Omit<ComfyView, 'foreignBusy'> => ({ up: false, vramUsedMb: null, vramTotalMb: null, running: [], pending: [], lastFinishedMs: null, listenerPid: null, starterPids: [] })),
+    io.gpu?.memory().catch(() => null) ?? null,
   ])
   const ours = await io.store.ourJobs([...comfy.running, ...comfy.pending].map((j) => j.id)).catch(() => new Map<string, { runId: string; seq: number }>())
   const queue = tagJobs(comfy.running, comfy.pending, ours)
@@ -274,9 +277,11 @@ export async function tick(io: GateIO, mem: Memory, t: GateTimes): Promise<Decis
     }
   }
 
+  // Память — по драйверу (вся карта, и когда ComfyUI спит); nvidia-smi молчит — что сказал ComfyUI, как до шага 9в.
+  // По ней воркер решает, хватит ли памяти прогону-команде (executor.ts, memoryWait).
   await io.store.publish({
     state: d.state, reason: d.reason, since: mem.since, owned: d.owned,
-    vramUsedMb: comfy.vramUsedMb, vramTotalMb: comfy.vramTotalMb, queue,
+    vramUsedMb: gpu?.usedMb ?? comfy.vramUsedMb, vramTotalMb: gpu?.totalMb ?? comfy.vramTotalMb, queue,
   })
   return d
 }

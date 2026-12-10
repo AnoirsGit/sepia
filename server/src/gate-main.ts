@@ -10,7 +10,7 @@ import { createPool, migrateUntilReady } from './db.ts'
 import { loadConfig } from './config.ts'
 import { publishOffline } from './executor.ts'
 import { newMemory, tick, type GateIO } from './gate.ts'
-import { ComfyLive, comfyHttp, dbStore, progressNotifier, systemdUnit } from './gate-io.ts'
+import { ComfyLive, comfyHttp, dbStore, gpuMemory, progressNotifier, systemdUnit } from './gate-io.ts'
 import { startTelemetry } from './telemetry.ts'
 import { observeGate, type GateSnapshot } from './metrics.ts'
 
@@ -86,6 +86,7 @@ const io: GateIO = {
   log,
   store: { ...store, publish: async (p) => { snapshot = { state: p.state, up: comfyUp, vramUsedMb: p.vramUsedMb, vramTotalMb: p.vramTotalMb, queue: p.queue }; await store.publish(p) } },
   unit,
+  gpu: { memory: () => gpuMemory() }, // шаг 9в: память карты знает и тогда, когда ComfyUI спит
   comfy: {
     free: comfy.free,
     probe: async () => {

@@ -63,6 +63,21 @@ export async function mainPyPids(comfyDir: string, procRoot = '/proc'): Promise<
   return out
 }
 
+/**
+ * Память всей карты по драйверу (шаг 9в): `nvidia-smi`, занято и всего в МиБ, первая карта. ComfyUI её тоже знает, но
+ * только пока он поднят; голосу нужно знать её и тогда, когда ComfyUI спит. Нет nvidia-smi или ответ не числа — null:
+ * «не знаю» не равно «свободно».
+ */
+export async function gpuMemory(exec: Exec = run as Exec): Promise<{ usedMb: number; totalMb: number } | null> {
+  try {
+    const { stdout } = await exec('nvidia-smi', ['--query-gpu=memory.used,memory.total', '--format=csv,noheader,nounits'], { timeout: 5000 })
+    const [used, total] = (stdout.split('\n')[0] ?? '').split(',').map((x) => Number(x.trim()))
+    return Number.isFinite(used) && Number.isFinite(total) && total! > 0 ? { usedMb: used!, totalMb: total! } : null
+  } catch {
+    return null
+  }
+}
+
 const msOf = (t: unknown): number | null => (typeof t === 'number' && t > 0 ? (t < 1e11 ? t * 1000 : t) : null) // секунды или миллисекунды
 
 /** ComfyUI по HTTP: чтение и единственная запись, /free. */
