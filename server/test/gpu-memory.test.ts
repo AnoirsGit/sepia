@@ -96,7 +96,9 @@ async function until(ok: () => Promise<boolean>, ms: number): Promise<boolean> {
 }
 const clearLive = () => db!.pool.query("UPDATE runs SET status = 'failed', lease_owner = NULL, lease_until = NULL WHERE status IN ('queued', 'running', 'cancelling')")
 const image = () => createRun(db!.pool, catalog.items.get('upscale')!.pipeline, { pipelineId: 'upscale', params: {}, items: ['a.png'] }, 600)
-const speech = (lines: string[], ms = 50) => createRun(db!.pool, catalog.items.get(voice.id)!.pipeline, { pipelineId: voice.id, params: { ms }, items: lines }, 600)
+/** Голос по строкам; `dir` — своя папка результатов: имена `line-N` в общей папке у следующего теста стали бы `-2`. */
+const speech = (lines: string[], ms = 50, dir?: string) =>
+  createRun(db!.pool, catalog.items.get(voice.id)!.pipeline, { pipelineId: voice.id, params: { ms }, items: lines, ...(dir ? { save: { dir } } : {}) }, 600)
 
 const MIN = 60_000
 const T0 = Date.parse('2026-12-11T12:00:00Z')
@@ -308,7 +310,7 @@ test('ШАГ 9в: память кончилась посреди прогона 
   await clearLive()
   const name = `9в-посреди-${process.pid}`
   await gateSays(name, 'sleeping', 1024) // памяти вдоволь: занят 1 ГБ из 16
-  const say = await speech(['Раз.', 'Два слова.'], 1500)
+  const say = await speech(['Раз.', 'Два слова.'], 1500, 'посреди')
   const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: '600' }), 'посреди')
   try {
     // Первая фраза считается — и в этот момент владелец открыл игру: занято 15 ГБ из 16.
@@ -329,8 +331,7 @@ test('ШАГ 9в: память кончилась посреди прогона 
     assert.deepEqual(r.steps.map((s) => [s.status, s.result?.seconds]), [['succeeded', 0.4], ['succeeded', 1]])
     assert.deepEqual(attemptsOf(say.id), ['1-1', '2-1'], 'по одному запуску на фразу: первая не повторялась')
     assert.equal(r.run.spentCredits, Math.ceil(secondsOf(say.id, '1-1')) + Math.ceil(secondsOf(say.id, '2-1')))
-    assert.equal(new Set(r.steps.map((s) => s.result?.path)).size, 2)
-    assert.ok(r.steps.every((s) => !/-2\./.test(s.result?.path ?? '')), 'файлов без -2: дубля нет')
+    assert.deepEqual(r.steps.map((s) => s.result?.path), ['посреди/line-1__fake-voice.wav', 'посреди/line-2__fake-voice.wav'], 'файлов два, без -2: дубля нет')
   } finally {
     await w.stop()
   }
