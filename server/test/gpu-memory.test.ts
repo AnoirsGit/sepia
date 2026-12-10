@@ -261,19 +261,22 @@ test('ШАГ 9в: gate видит очередь по исполнителям �
   assert.deepEqual(await store.load(), { demand: 2, busy: 1, inflight: 0, command: { demand: 1, head: true } })
 })
 
-test('ШАГ 9в: воркер берёт прогон-команду, когда ComfyUI не отвечает; прогон-граф за ней по-прежнему ждёт ComfyUI', async (t) => {
+test('ШАГ 9в: воркер берёт прогон-команду, когда ComfyUI не готов; прогон-граф за ней по-прежнему ждёт ComfyUI', async (t) => {
   if (!db) return t.skip(SKIP_NO_DB)
   await clearLive()
+  const name = `9в-готовность-${process.pid}`
+  // Gate жив и знает память (свободно 15 ГБ из 16), а ComfyUI только поднимается; сам ComfyUI — закрытый порт. До шага 9в
+  // воркер не брал ничего: «жду ComfyUI: запускается…».
+  await publish(db.pool, name, { state: 'starting', reason: 'запускается…', since: Date.now(), owned: true, vramUsedMb: 1024, vramTotalMb: 16_384, queue: [] })
   const say = await speech(['Раз.', 'Два слова.'])
   const pic = await image()
-  // gate не запущен, ComfyUI на закрытом порту: до шага 9в воркер не брал ничего — «ComfyUI не отвечает».
-  const w = startWorker(env({ EXECUTOR_NAME: `9в-готовность-${process.pid}` }), 'готовность')
+  const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: '600' }), 'готовность')
   try {
     assert.ok(await until(async () => (await seen(say.id)).run.status === 'succeeded', 20_000), `голос не готов:\n${w.log()}`)
     const voiced = await seen(say.id)
     assert.deepEqual(voiced.steps.map((s) => [s.status, s.result?.kind, s.result?.seconds]), [['succeeded', 'audio', 0.4], ['succeeded', 'audio', 1]])
-    // Картинке ComfyUI нужен: её не берут, у неё причина — та же, что до шага.
-    assert.ok(await until(async () => /^жду ComfyUI: не отвечает/.test((await seen(pic.id)).run.reason ?? ''), 10_000), w.log())
+    // Картинке ComfyUI нужен: её не берут, у неё причина — от gate, как до шага.
+    assert.ok(await until(async () => (await seen(pic.id)).run.reason === 'жду ComfyUI: запускается…', 10_000), `${(await seen(pic.id)).run.reason}\n${w.log()}`)
     const waiting = await seen(pic.id)
     assert.equal(waiting.run.status, 'queued')
     assert.equal(waiting.run.attempt, 0, 'картинку не брали ни разу')

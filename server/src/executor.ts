@@ -124,14 +124,22 @@ export async function gateReadiness(
 
 const gbOf = (mb: number): string => (mb / 1024).toLocaleString('ru', { maximumFractionDigits: 1 })
 
+/** Gate молчит — тот же признак, что у графа (`gate: 'absent'`, в `GET /executor` — offline): старым числам не верим. */
+export const MEMORY_SILENT = 'память карты неизвестна — gate молчит'
+/** Gate жив, но чисел нет: nvidia-smi не ответил, а ComfyUI спит (его `/system_stats` — запасной источник). */
+export const MEMORY_BLIND = 'память карты неизвестна — nvidia-smi не ответил'
+
 /**
  * Хватит ли памяти карты прогону-команде (шаг 9в). `needGb` — `vramGb` пайплайна; память — та, что gate записал в строку
  * (nvidia-smi, вся карта). Не хватает — фраза для человека: сколько нужно, сколько свободно и, если память держит
- * ComfyUI, запущенный руками, — что его не трогаем. Хватает или память неизвестна (gate молчит, nvidia-smi нет) — null:
- * «не знаю» не держит прогон, как до шага.
+ * ComfyUI, запущенный руками, — что его не трогаем. Память неизвестна (gate молчит или чисел нет) — тоже фраза: прогон
+ * не стартует вслепую. null — только когда памяти хватает или программе карта не нужна (`vramGb: 0`).
+ * `v` = null — строку прочитать не удалось (база моргнула): как будто gate молчит.
  */
-export function memoryWait(needGb: number, v: ExecutorView): string | null {
-  if (needGb <= 0 || v.gate !== 'alive' || v.vramUsedMb == null || v.vramTotalMb == null) return null
+export function memoryWait(needGb: number, v: ExecutorView | null): string | null {
+  if (needGb <= 0) return null
+  if (!v || v.gate !== 'alive') return MEMORY_SILENT
+  if (v.vramUsedMb == null || v.vramTotalMb == null) return MEMORY_BLIND
   const freeMb = Math.max(0, v.vramTotalMb - v.vramUsedMb)
   if (freeMb >= needGb * 1024) return null
   const who = v.state === 'external' ? ' · ComfyUI запущен не нами — его не трогаю' : ''
@@ -140,8 +148,8 @@ export function memoryWait(needGb: number, v: ExecutorView): string | null {
 
 /** То же по базе: строка executors сейчас. База моргнула — как будто gate молчит. */
 export async function memoryShortage(pool: pg.Pool, name: string, staleMs: number, needGb: number, now = Date.now()): Promise<string | null> {
-  let v: ExecutorView
-  try { v = await executorView(pool, name, now, staleMs) } catch { return null }
+  let v: ExecutorView | null = null
+  try { v = await executorView(pool, name, now, staleMs) } catch { /* v = null: как без gate */ }
   return memoryWait(needGb, v)
 }
 
