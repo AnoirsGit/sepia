@@ -254,7 +254,11 @@ export async function tick(io: GateIO, mem: Memory, t: GateTimes): Promise<Decis
     if (a === 'free' && !d.owned) continue
     if (a === 'stop' && comfy.up && !d.owned) continue
     try {
-      if (a === 'free') { io.log('простой: выгружаю модели (/free)'); await io.comfy.free() }
+      if (a === 'free') {
+        // Ради команды выгружаем не от простоя: в журнале — зачем, иначе «простой» при полной очереди сбивает с толку.
+        io.log(d.next.cmdFreedAt === now ? 'выгружаю модели (/free): следующей идёт команда' : 'простой: выгружаю модели (/free)')
+        await io.comfy.free()
+      }
       else if (a === 'stop') {
         if (mem.stopIssuedAt != null && now - mem.stopIssuedAt < STOP_REPEAT_MS) continue
         mem.stopIssuedAt = now
