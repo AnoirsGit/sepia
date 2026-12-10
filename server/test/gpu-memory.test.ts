@@ -41,3 +41,16 @@ test('ШАГ 9в: «картинка → голос» не виснет — св
   assert.equal(all[0]!.state, 'ready')
   assert.equal(count(all, 'stop'), 0, 'гасить не за что: прошло меньше 20 минут простоя')
 })
+
+test('ШАГ 9в: /free ради команды — ровно один раз, пока свой ComfyUI снова не поработал', () => {
+  // Голос первый (его ведут), за ним картинка: работа для ComfyUI есть, поэтому простой не наступает — но и голос не
+  // должен получать /free на каждом обороте: модели уже выгружены, второй вызов только сбил бы следующую картинку.
+  const voiceFirst = { demand: 2, busy: 1, inflight: 0, command: { demand: 1, head: true } }
+  const first = turns(() => ({ ...ownIdle(T0 - 5000), load: voiceFirst }), T0, 10 * MIN)
+  assert.equal(count(first.all, 'free'), 1, 'двести оборотов — один /free')
+  assert.equal(count(first.all, 'stop'), 0, 'картинка ждёт — ComfyUI держим')
+  // ComfyUI посчитал картинку (снова держит модели), и следующей опять идёт голос: выгрузить можно ещё раз — один.
+  const t1 = T0 + 10 * MIN
+  const again = turns(() => ({ ...ownIdle(t1 + 1000), load: voiceFirst }), t1 + 3000, 10 * MIN, first.mem)
+  assert.equal(count(again.all, 'free'), 1)
+})
