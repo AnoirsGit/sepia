@@ -3,7 +3,7 @@
 // с отметкой «готово» у каждого урока: перезапуск после падения не пересобирает то, что уже собрано, — идея sepia
 // «без дублей после падений», только на уроках, а не на шагах прогона.
 import { createHash } from 'node:crypto'
-import { access, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { probeMedia } from './check/probe.ts'
 import type { FilmProps, MakeRequest, MakeVideo, PlatformProfile, RunCommand } from './contract.ts'
@@ -225,6 +225,17 @@ export async function makeCourse(request: CourseRequest, deps: CourseDeps = {}):
     }),
   )
 
+  const cardStamp = (number: number) => join(outDir, 'cards', pad(number), `${profile.id}.done.json`)
+  const lessonStamp = (id: string) => join(base.workRoot, id, `course-${profile.id}.done.json`)
+  // --rebuild снимает все отметки курса до первого рендера, а не просто не читает их: упади пересборка на 2-м,
+  // перезапуск без флага обязан собрать 2-й и дальше заново, а не взять их ролики от старого кода.
+  if (request.rebuild) {
+    for (const item of plan) {
+      await rm(cardStamp(item.number), { force: true })
+      if (item.manifest !== null) await rm(lessonStamp(item.manifest.id), { force: true })
+    }
+  }
+
   const lessons: CourseLesson[] = []
   const parts: { file: string; seconds: number; chapter: string | null }[] = [] // chapter — с этого куска начинается глава
   for (const item of plan) {
@@ -239,9 +250,9 @@ export async function makeCourse(request: CourseRequest, deps: CourseDeps = {}):
       const props = cardProps(request.title, item.number, item.title, base.language, profile, cardSeconds, outline)
       const cardDir = join(outDir, 'cards', pad(item.number))
       const cardFile = join(outDir, 'cards', `${pad(item.number)}-${profile.id}.mp4`)
-      const stampFile = join(cardDir, `${profile.id}.done.json`)
+      const stampFile = cardStamp(item.number)
       const key = sha256(JSON.stringify(props))
-      let stamp = request.rebuild ? null : await readStamp(stampFile, key)
+      let stamp = await readStamp(stampFile, key)
       if (stamp === null) {
         await mkdir(cardDir, { recursive: true })
         await writeFile(join(cardDir, CARD_AUDIO), silenceWav(Math.round(cardSeconds * 24000)))
@@ -253,9 +264,9 @@ export async function makeCourse(request: CourseRequest, deps: CourseDeps = {}):
     }
 
     const lessonDir = join(base.workRoot, item.manifest.id)
-    const stampFile = join(lessonDir, `course-${profile.id}.done.json`)
+    const stampFile = lessonStamp(item.manifest.id)
     const key = await lessonKey(item.manifest.source.sha256, lessonDir, base)
-    let stamp = request.rebuild ? null : await readStamp(stampFile, key)
+    let stamp = await readStamp(stampFile, key)
     const status = stamp === null ? 'built' : 'reused'
     if (stamp === null) {
       let videoFile: string

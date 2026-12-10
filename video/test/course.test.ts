@@ -244,3 +244,17 @@ test('команда: без уроков и с записью голоса — 
   assert.match(rec.stderr, /записью голоса не собирается/)
   assert.ok(!rec.stderr.includes('    at '), 'без стека')
 })
+
+test('курс: --rebuild упал на втором — перезапуск без флага не берёт старый второй, а пересобирает его', async () => {
+  const c = await course()
+  await makeCourse(request(c), { make: fakeMake().make, run: fakeRun().run, seconds })
+  // Пересборка после правки кода: первый урок собрался заново, на втором упало.
+  const broken = fakeMake('02-second')
+  await assert.rejects(makeCourse(request(c, { rebuild: true, cards: true }), { make: broken.make, run: fakeRun().run, seconds }))
+  assert.deepEqual(broken.made, ['01-first.md'])
+  // Старые отметки сняты в начале пересборки: второй и третий — из старого кода, их нельзя выдать за готовые.
+  const resumed = fakeMake()
+  const result = await makeCourse(request(c, { cards: true }), { make: resumed.make, run: fakeRun().run, seconds })
+  assert.deepEqual(resumed.made, ['02-second.md', '03-third.md'])
+  assert.deepEqual(result.lessons.map((l) => l.status), ['reused', 'built', 'built'])
+})
