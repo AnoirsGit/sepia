@@ -3,13 +3,13 @@ import { itemLabel, stepCaption } from '@/shared/lib/labels'
 
 export type TileState = 'ready' | 'waiting' | 'running' | 'failed' | 'unknown' | 'cancelled' | 'noresult' | 'skipped'
 
-/** Одна картинка (или ролик) в ленте и на странице прогона: готовая или «тихая заглушка» с состоянием. */
+/** Одна картинка (ролик, звук, текст) в ленте и на странице прогона: готовая или «тихая заглушка» с состоянием. */
 export interface Tile {
   id: string
   /** Ключ варианта в просмотре: 'orig' у оригинала, иначе значение параметра сравнения (или 'result'). */
   cid: string
-  label: string // «оригинал», «Акварель», «4x-UltraSharp»
-  kind: 'image' | 'video'
+  label: string // «оригинал», «Акварель», «4x-UltraSharp»; у строки текста (шаг 9б) — сама строка
+  kind: Media['kind']
   url: string | null // null — результата ещё нет
   state: TileState
   media: Media | null
@@ -37,21 +37,26 @@ export const TILE_WORD: Record<TileState, string> = {
 
 /**
  * Прогон → ряды превью для ленты. Если параметр деления на шаги — файл (картинка или видео), то по ряду на файл
- * с оригиналом первым; иначе (сиды) один ряд из вариантов. Неготовые шаги остаются заглушками на своих местах,
- * чтобы в идущем прогоне превью просто «загорались» одно за другим.
+ * с оригиналом первым; иначе (сиды, строки текста) один ряд из вариантов. Неготовые шаги остаются заглушками на своих
+ * местах, чтобы в идущем прогоне превью просто «загорались» одно за другим.
  */
 export function buildRows(detail: RunDetail, pipeline: Pipeline | undefined, originalUrl: (name: string) => string): Row[] {
   const { run, steps } = detail
   const each = pipeline?.each ? pipeline.params.find((p) => p.name === pipeline.each!.param) : undefined
   const fileKind = each?.type === 'image' ? 'image' : each?.type === 'video' ? 'video' : null
+  // Шаг 9б: шаг — строка текста. Подпись плитки — сама строка; пока результата нет, плитка уже знает, что ждёт звук или текст.
+  const lines = each?.type === 'text'
+  const expected: Media['kind'] = fileKind ?? (pipeline?.kind === 'audio' ? 'audio' : lines ? 'text' : 'image')
   const finished = run.status === 'succeeded' || run.status === 'failed' || run.status === 'cancelled'
   const tileOf = (s: Step): Tile => {
     const r = s.result
-    const label = s.variant === null && fileKind === null ? `сид ${s.item}` : stepCaption(s, run, pipeline)
+    const label = lines
+      ? [String(s.item ?? ''), s.variant === null ? '' : stepCaption(s, run, pipeline)].filter(Boolean).join(' · ')
+      : s.variant === null && fileKind === null ? `сид ${s.item}` : stepCaption(s, run, pipeline)
     // В законченном прогоне шаг без результата уже не «ждёт»: он ничего не получит — так и говорим.
     const state: TileState = !r && finished && s.status !== 'failed' && s.status !== 'cancelled' && s.status !== 'skipped' ? 'noresult' : STATE[s.status]
     return {
-      id: `${run.id}:${s.seq}`, cid: String(s.variant ?? 'result'), label, kind: r?.kind ?? fileKind ?? 'image', url: r?.url ?? null, state,
+      id: `${run.id}:${s.seq}`, cid: String(s.variant ?? 'result'), label, kind: r?.kind ?? expected, url: r?.url ?? null, state,
       media: r ?? null, path: r?.path ?? null, gpuSeconds: r?.gpuSeconds ?? null, seq: s.seq, runId: run.id, starred: !!s.starred, error: s.error,
     }
   }

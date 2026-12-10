@@ -4,6 +4,7 @@ import { countWord } from './format'
 export function eachWord(param: 'image' | 'video' | 'seed' | string, n: number): string {
   if (param === 'seed') return countWord(n, 'сид', 'сида', 'сидов')
   if (param === 'video') return countWord(n, 'ролик', 'ролика', 'роликов')
+  if (param === 'text') return countWord(n, 'строка', 'строки', 'строк') // шаг 9б: шаг — строка текста
   return countWord(n, 'файл', 'файла', 'файлов')
 }
 
@@ -13,8 +14,9 @@ export function varyWord(paramName: string, n: number): string {
 }
 
 /** Что получилось в результате — по виду пайплайна: «2 ролика», «3 картинки», «1 файл». */
-export function resultWord(kind: 'image' | 'video' | 'tool' | string | undefined, n: number): string {
+export function resultWord(kind: 'image' | 'video' | 'audio' | 'tool' | string | undefined, n: number): string {
   if (kind === 'video') return countWord(n, 'ролик', 'ролика', 'роликов')
+  if (kind === 'audio') return countWord(n, 'запись', 'записи', 'записей')
   if (kind === 'tool') return countWord(n, 'файл', 'файла', 'файлов')
   return countWord(n, 'картинка', 'картинки', 'картинок')
 }

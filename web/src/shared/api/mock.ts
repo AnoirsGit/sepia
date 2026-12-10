@@ -53,7 +53,19 @@ export interface MockApi extends Api {
 
 // Апскейл идёт первым: он главный сценарий (docs/ui.md), остальные — как лежат в pipelines/.
 // SeedVR2 — ради «Апскейла»: в «Модели» он строки рядом с апскейлерами с диска (шаг 6в).
-const pipelines = [upscale, upscaleVideo, seedvr2Image, seedvr2Video, styleEdit, krea2, krea2Face, krea2FaceOnly, productScene, brandBanner] as unknown as Pipeline[]
+// Шаг 9б: пайплайны-команды «строки → звук» и «строки → текст». В репозитории таких нет (настоящие голос и модель —
+// свои пайплайны вне git, шаги 9г и 9д); здесь они — чтобы лента показала плеер и текст на демо-данных. Файлы — /demo.
+const lineParam = { name: 'text', type: 'text', label: 'Строки', node: 'job', input: 'text', required: true, max: 400 }
+const demoVoice = {
+  id: 'demo-voice', title: 'Строки → звук', description: 'Пайплайн-команда: каждая строка — свой шаг и свой wav.', kind: 'audio',
+  params: [lineParam], each: { param: 'text', max: 40 }, output: { node: 'job', input: 'out' },
+  runner: { kind: 'command', argv: ['say-line', '--text', '{param:text}', '--out', '{out}/line.wav'], ext: 'wav' }, vramGb: 6, estSeconds: 4, models: [],
+}
+const demoAnswers = {
+  ...demoVoice, id: 'demo-answers', title: 'Строки → ответы', description: 'Пайплайн-команда: строка-вопрос → текст ответа.', kind: 'tool',
+  runner: { kind: 'command', argv: ['answer', '--text', '{param:text}', '--out', '{out}/answer.txt'], ext: 'txt' },
+}
+const pipelines = [upscale, upscaleVideo, seedvr2Image, seedvr2Video, styleEdit, krea2, krea2Face, krea2FaceOnly, productScene, brandBanner, demoVoice, demoAnswers] as unknown as Pipeline[]
 
 // Что показывает страница «Пайплайны» в отметке проверки: одна на месте, одна не проверена, у одной нет модели.
 const CHECKS: Record<string, Pipeline['check']> = {
@@ -104,6 +116,8 @@ const mimeOf = (n: string) => (/\.png$/i.test(n) ? 'image/png' : /\.webp$/i.test
 const VIDEO_RE = /\.(mp4|mov|webm|mkv|m4v)$/i
 const MANIFEST = demoManifest as unknown as Record<string, Media>
 const demoMedia = (file: string): Media | null => MANIFEST[file] ?? null
+/** Оригиналы демо: загрузки — только картинки и видео (звук и текст бывают лишь результатом, шаг 9б). */
+const demoInput = (file: string) => demoMedia(file) as (Media & { kind: 'image' | 'video' }) | null
 /** Секунды работы карты на шаг у демо-вариантов — разные, чтобы под картинками было что сравнивать. */
 const DEMO_GPU_SECONDS: Record<string, number> = {
   '4x-UltraSharp': 9, '4x_NMKD-Siax_200k': 7, '4xLSDIR': 8, RealESRGAN_x4plus: 12, RealESRGAN_x2plus: 38,
@@ -500,12 +514,12 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
     // Готовые сравнения: картинки (2 файла × 4 модели) и видео (1 ролик × 2 модели) — материал для окна сравнения.
     for (const n of ['fractal', 'chart']) {
-      const m = demoMedia(`${n}-orig.png`)!
+      const m = demoInput(`${n}-orig.png`)!
       uploads.set(`${n}.png`, { ...m, name: `${n}.png`, original: `${n}.png`, url: `/demo/${n}-orig.png`, bytes: m.bytes! })
     }
-    const pm = demoMedia('portrait-orig.jpg')!
+    const pm = demoInput('portrait-orig.jpg')!
     uploads.set('portrait.png', { ...pm, name: 'portrait.png', original: 'portrait.png', url: '/demo/portrait-orig.jpg', bytes: pm.bytes! })
-    const vm = demoMedia('clip-orig.mp4')!
+    const vm = demoInput('clip-orig.mp4')!
     uploads.set('clip.mp4', { ...vm, name: 'clip.mp4', original: 'clip.mp4', url: '/demo/clip-orig.mp4', bytes: vm.bytes! })
     const finished = (pid: string, items: string[], vary: Vary, at: number) => {
       const r = makeRec(pid, {}, items, at, 'succeeded', vary)
@@ -537,6 +551,25 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     os.status = 'succeeded'; os.providerJobId = `cf-${hex(6)}`; os.result = resultFor(old, os); old.run.spentCredits = os.result.gpuSeconds
     emit(old, 'step.succeeded', { seq: 1, seconds: os.result.gpuSeconds }, t - 26 * 60 * min + 60_000)
     emit(old, 'run.succeeded', {}, t - 26 * 60 * min + 61_000)
+    // Шаг 9б: строки текста на входе, звук и текст на выходе — плеер и текст прямо в ленте.
+    const lines = (pid: string, items: string[], at: number, result: (i: number) => Omit<NonNullable<Step['result']>, 'path'>) => {
+      const r = makeRec(pid, {}, items, at, 'succeeded')
+      r.run.attempt = 1
+      emit(r, 'run.queued', {}, at)
+      r.steps.forEach((st, i) => {
+        st.status = 'succeeded'; st.providerJobId = `cmd:${st.idempotencyKey}:1`
+        st.result = { ...result(i), path: r.paths[i] ?? '' }
+        r.run.spentCredits += st.result.gpuSeconds
+        emit(r, 'step.succeeded', { seq: st.seq, gpuSeconds: st.result.gpuSeconds }, at + 4000 * (i + 1))
+      })
+      emit(r, 'run.succeeded', {}, at + 4000 * (items.length + 1))
+    }
+    const SOUNDS = [[1.6, 12_878], [1.9, 15_278], [2.2, 17_678]] as const // длина и вес файлов /demo/voice-N.wav
+    lines('demo-voice', ['Очередь держит одну карту.', 'Каждая строка — свой шаг и свой файл.', 'Готовое не считается дважды, даже если воркер упал.'], t - 3 * min,
+      (i) => ({ url: `/demo/voice-${i + 1}.wav`, gpuSeconds: 3 + i, kind: 'audio', width: null, height: null, seconds: SOUNDS[i]![0], bytes: SOUNDS[i]![1] }))
+    const ANSWERS = ['Очередь держит одну видеокарту: прогоны ждут своей очереди, а не дерутся за память.', 'Шаг — одна строка. Упала строка — повторяется только она, готовые не считаются дважды.']
+    lines('demo-answers', ['Зачем очередь к одной карте?', 'Что будет, если упадёт одна строка?'], t - 4 * min,
+      (i) => ({ url: `/demo/answer-${i + 1}.txt`, gpuSeconds: 6, kind: 'text', width: null, height: null, seconds: null, bytes: new TextEncoder().encode(ANSWERS[i]!).length, text: ANSWERS[i]! }))
     // Результаты без настоящих файлов тоже получают путь — тот, что посчитан при постановке.
     for (const r of recs.values()) for (const st of r.steps) if (st.result && !st.result.path) st.result.path = r.paths[st.seq - 1] ?? ''
     renumber()

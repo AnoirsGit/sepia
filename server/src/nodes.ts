@@ -6,7 +6,8 @@ import { classify, GROUP_LABELS, GROUP_ORDER } from './influence.ts'
 import type { InputSpec, ObjectInfo } from './objectinfo.ts'
 
 const MAX_EDITS = 200
-const MAX_TEXT = 10_000
+/** Предел свободного текста в знаках: у промпта в правке графа и (шаг 9б) у параметра `text` без своего `max`. */
+export const MAX_TEXT = 10_000
 /** Входы, куда нельзя писать из запроса ни при каком типе: пути, префиксы файлов, код, адреса. */
 const FORBIDDEN_INPUT = /filename_prefix|path|file|dir|folder|code|expr|script|url/i
 

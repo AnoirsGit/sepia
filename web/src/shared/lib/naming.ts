@@ -18,8 +18,9 @@ export class NamingError extends Error {
 /** Шаблон по умолчанию: при сравнении различает варианты, без него — пайплайны. */
 export const defaultPattern = (compare: boolean) => (compare ? '{name}__{variant}' : '{name}__{pipeline}')
 
-const EXT: Record<Pipeline['kind'], string> = { image: 'png', video: 'mp4', tool: 'txt' }
-export const extensionFor = (kind: Pipeline['kind']) => EXT[kind]
+const EXT: Record<Pipeline['kind'], string> = { image: 'png', video: 'mp4', audio: 'wav', tool: 'txt' }
+/** Расширение результата: пайплайн-команда называет его сама (`runner.ext`), у графа — по виду, как у сервера. */
+export const extensionFor = (p: Pick<Pipeline, 'kind' | 'runner'>) => p.runner?.ext ?? EXT[p.kind]
 
 /** Из имени файла и значения параметра убираем расширение: `cat.png` → `cat`, `4x-UltraSharp.pth` → `4x-UltraSharp`. */
 const stripExt = (s: string) => s.replace(/\.[a-z0-9]{1,5}$/i, '')
@@ -52,7 +53,7 @@ export function checkPattern(pattern: string): void {
 
 export interface PlanInput {
   req: Pick<NewRun, 'items' | 'vary' | 'save' | 'params' | 'pipelineId'>
-  pipeline: Pick<Pipeline, 'id' | 'kind' | 'each'>
+  pipeline: Pick<Pipeline, 'id' | 'kind' | 'each' | 'runner'> & { params?: Pipeline['params'] }
   /** Пути, которые уже заняты (от корня): готовые файлы и результаты других прогонов. */
   taken: Iterable<string>
   now: Date
@@ -83,15 +84,17 @@ export function planNames({ req, pipeline, taken, now, run, items }: PlanInput):
   const onDisk = new Set(taken)
   const used = new Set(onDisk)
   const inRun = new Set<string>() // что заняли шаги этого же прогона: их суффиксом разводим всегда
-  const ext = extensionFor(pipeline.kind)
+  const ext = extensionFor(pipeline)
+  // Строки текста (шаг 9б) в имя файла не идут — как у сервера, имя по номеру строки: line-01.
+  const lines = pipeline.params?.find((p) => p.name === pipeline.each?.param)?.type === 'text'
   const values: Array<string | number | null> = req.vary ? req.vary.values : [null]
   const files: Array<{ item: string | number; variant: string | number | null; path: string; skip?: boolean }> = []
   const warnings: string[] = []
   let seq = 0
-  for (const item of items) {
+  for (const [i, item] of items.entries()) {
     for (const variant of values) {
       seq += 1
-      const name = typeof item === 'number' ? `seed-${item}` : stripExt(itemBase(item))
+      const name = lines ? `line-${String(i + 1).padStart(String(items.length).length, '0')}` : typeof item === 'number' ? `seed-${item}` : stripExt(itemBase(item))
       const base = safe(
         fill(pattern, {
           name: safe(name), variant: variant === null ? '' : safe(stripExt(String(variant))), pipeline: pipeline.id,

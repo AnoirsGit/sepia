@@ -34,11 +34,17 @@ const voice = {
   vramGb: 0, estSeconds: 1, models: [],
 }
 
+/** Эхо-подделка: строка → текстовый файл «эхо: <строка>». Так будет выглядеть языковая модель (шаг 9д). */
+const echo = {
+  ...voice, id: 'fake-echo', title: 'Подделка-эхо', description: 'Строка → текст, без карты', kind: 'tool',
+  runner: { kind: 'command', argv: [process.execPath, FAKE, '--text', '{param:text}', '--txt', '{out}/answer.txt'], ext: 'txt' },
+}
+
 before(async () => {
   db = await testDb()
   const dataDir = await mkdtemp(join(tmpdir(), 'sepia-9b-'))
   const pipelinesDir = join(dataDir, 'pipelines')
-  for (const p of [voice]) {
+  for (const p of [voice, echo]) {
     await mkdir(join(pipelinesDir, p.id), { recursive: true })
     await writeFile(join(pipelinesDir, p.id, 'pipeline.json'), JSON.stringify(p))
   }
@@ -50,6 +56,8 @@ after(async () => { await db?.drop() })
 
 /** Поставить прогон по HTTP, отработать его воркером здесь же и прочитать, как его видит клиент. */
 async function runThrough(payload: object): Promise<RunDetail> {
+  // Итог прогона пишет воркер (worker.ts), его здесь нет: прошлый прогон теста остался бы «идущим», а карта одна.
+  await db!.pool.query("UPDATE runs SET status = 'failed', lease_owner = NULL, lease_until = NULL WHERE status IN ('queued', 'running', 'cancelling')")
   const res = await app.inject({ method: 'POST', url: '/runs', payload })
   assert.equal(res.statusCode, 201, res.body)
   const lease = (await claim(db!.pool, 'w', 30, { exclusive: true }))!
@@ -64,7 +72,7 @@ test('ШАГ 9б: три строки — три wav; у каждого резу
   assert.ok(catalog.items.has('fake-voice'), catalog.problems.join('\n'))
   const lines = ['Раз.', 'Два слова.', 'Три слова тут.']
   const d = await runThrough({ pipelineId: 'fake-voice', params: {}, items: lines })
-  assert.equal(d.run.status, 'succeeded', d.run.error ?? '')
+  assert.deepEqual(d.steps.map((s) => s.status), ['succeeded', 'succeeded', 'succeeded'], d.steps.map((s) => s.error).join('; '))
   assert.deepEqual(d.steps.map((s) => s.item), lines, 'шаг = строка, по порядку')
   assert.deepEqual(d.steps.map((s) => s.result?.kind), ['audio', 'audio', 'audio'])
   // Подделка пишет 0,1 с тишины на знак: 4, 10 и 14 знаков → 0,4, 1 и 1,4 с. Длину меряет ffprobe по файлу.
@@ -75,4 +83,42 @@ test('ШАГ 9б: три строки — три wav; у каждого резу
   assert.equal(file.statusCode, 200)
   assert.equal(file.headers['content-type'], 'audio/wav')
   assert.equal(file.rawPayload.length, 44 + 14 * 800 * 2)
+})
+
+test('результат-текст: вид «текст», начало текста — в самом результате, файл отдаётся как текст', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const d = await runThrough({ pipelineId: 'fake-echo', params: {}, items: ['Привет, очередь'] })
+  const r = d.steps[0]!.result!
+  assert.equal(r.kind, 'text')
+  assert.equal(r.text, 'эхо: Привет, очередь', 'лента показывает текст сразу, без второго запроса')
+  assert.equal(r.seconds, null)
+  const file = await app.inject({ url: r.url })
+  assert.equal(file.headers['content-type'], 'text/plain; charset=utf-8')
+  assert.equal(file.body, 'эхо: Привет, очередь')
+})
+
+test('пустая строка, строка длиннее предела, строк больше each.max — bad_params и в оценке, и в постановке', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const runs = async () => (await db!.pool.query<{ n: number }>('SELECT count(*)::int AS n FROM runs')).rows[0]!.n
+  const before = await runs()
+  // Предел длины — `max: 40` параметра `text`, предел числа строк — `each.max: 5` (описание `voice` выше).
+  const bad: Array<[string, unknown[], RegExp]> = [
+    ['пустая', ['Раз.', ''], /строка 2 пустая/],
+    ['из одних пробелов', ['   '], /строка 1 пустая/],
+    ['длиннее предела', ['Раз.', 'б'.repeat(41)], /строка 2: знаков 41, а можно не больше 40/],
+    ['строк больше предела', ['1', '2', '3', '4', '5', '6'], /6.*не больше 5/],
+  ]
+  for (const url of ['/quote', '/runs']) {
+    for (const [why, items, message] of bad) {
+      const res = await app.inject({ method: 'POST', url, payload: { pipelineId: 'fake-voice', params: {}, items } })
+      assert.equal(res.statusCode, 400, `${url}, ${why}: ${res.body}`)
+      assert.equal(res.json().error, 'bad_params')
+      assert.match(res.json().message, message, `${url}, ${why}`)
+    }
+  }
+  assert.equal(await runs(), before, 'отказанная постановка прогона не создала')
+  // Ровно 40 знаков — можно. Строка «fs:…» — просто строка: файлом с диска её никто не раскрывает.
+  const ok = await app.inject({ method: 'POST', url: '/quote', payload: { pipelineId: 'fake-voice', params: {}, items: ['б'.repeat(40), 'fs:outputs/a.png'] } })
+  assert.equal(ok.statusCode, 200, ok.body)
+  assert.equal(ok.json().steps, 2)
 })

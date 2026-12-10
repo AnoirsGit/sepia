@@ -23,6 +23,9 @@ export interface CompareFile {
 
 export const ORIGINAL_ID = 'orig'
 
+/** Сравнивают картинки и ролики; звук и текст (шаг 9б) окну сравнения не по силам — их показывает лента. */
+const visual = (s: Step): s is Step & { result: NonNullable<Step['result']> & { kind: 'image' | 'video' } } => s.result?.kind === 'image' || s.result?.kind === 'video'
+
 export { variantLabel }
 
 /**
@@ -34,18 +37,18 @@ export function buildFiles(detail: RunDetail, pipeline: Pipeline | undefined, or
   if (eachParam && eachParam.type !== 'image' && eachParam.type !== 'video') return []
   const byItem = new Map<string, Step[]>()
   for (const s of detail.steps) {
-    if (s.status !== 'succeeded' || !s.result || s.item == null) continue
+    if (s.status !== 'succeeded' || !visual(s) || s.item == null) continue
     const k = String(s.item)
     byItem.set(k, [...(byItem.get(k) ?? []), s])
   }
   return [...byItem.entries()].map(([name, steps]) => {
-    const kind = steps[0]!.result!.kind
+    const kind = steps[0]!.result!.kind === 'video' ? 'video' : 'image'
     return {
       name, title: itemLabel(detail.run.itemNames, name),
       candidates: [
         { id: ORIGINAL_ID, label: 'Оригинал', url: originalUrl(name), kind, media: null, gpuSeconds: null, starrable: false },
         ...steps.map((s): Candidate => ({
-          id: String(s.variant ?? 'result'), label: variantLabel(s.variant, pipeline?.presets), url: s.result!.url, kind: s.result!.kind,
+          id: String(s.variant ?? 'result'), label: variantLabel(s.variant, pipeline?.presets), url: s.result!.url, kind,
           media: s.result!, gpuSeconds: s.result!.gpuSeconds, starrable: true, path: s.result!.path,
         })),
       ],
@@ -70,19 +73,20 @@ export const variantsOf = (file: CompareFile) => file.candidates.filter((c) => c
 export function buildFileResults(
   name: string, results: Array<{ run: Run; step: Step }>, pipelines: Pipeline[], originalUrl: (name: string) => string,
 ): CompareFile | null {
-  const ok = results.filter((r) => r.step.status === 'succeeded' && r.step.result)
+  const ok = results.filter((r) => r.step.status === 'succeeded' && visual(r.step))
   if (!ok.length) return null
+  const kind = ok[0]!.step.result!.kind === 'video' ? 'video' : 'image'
   return {
     name, title: itemLabel(ok[0]!.run.itemNames, name),
     candidates: [
-      { id: ORIGINAL_ID, label: 'Оригинал', url: originalUrl(name), kind: ok[0]!.step.result!.kind, media: null, gpuSeconds: null, starrable: false },
+      { id: ORIGINAL_ID, label: 'Оригинал', url: originalUrl(name), kind, media: null, gpuSeconds: null, starrable: false },
       ...ok.map(({ run, step }): Candidate => {
         const pipeline = pipelines.find((p) => p.id === run.pipelineId)?.title ?? run.pipelineId
         const pl = pipelines.find((p) => p.id === run.pipelineId)
         const model = step.variant ?? run.params.preset ?? run.params.model ?? null
         return {
           id: `${run.id}:${step.seq}`, label: [pipeline, model === null ? null : variantLabel(model, pl?.presets), formatShortDate(run.createdAt)].filter(Boolean).join(' · '),
-          url: step.result!.url, kind: step.result!.kind, media: step.result!, gpuSeconds: step.result!.gpuSeconds, starrable: true, path: step.result!.path,
+          url: step.result!.url, kind: step.result!.kind === 'video' ? 'video' : 'image', media: step.result!, gpuSeconds: step.result!.gpuSeconds, starrable: true, path: step.result!.path,
         }
       }),
     ],

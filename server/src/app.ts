@@ -21,7 +21,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
 import type { ApiError, NewRun, OutputPlan, PipelineParam, Run } from '../../shared/types.ts'
 import type { Config } from './config.ts'
-import type { Catalog } from './pipelines.ts'
+import { eachIsText, type Catalog } from './pipelines.ts'
+import { isSoundOrText } from './media.ts'
 import { buildTasks, diskKinds } from '../../shared/tasks.ts'
 import { sendFile } from './files.ts'
 import { GuardError, readablePath, resolveIn, takenIn } from './guard.ts'
@@ -183,7 +184,9 @@ export function buildApp(deps: Deps): FastifyInstance {
     let req = body
     let meta: FsMeta = {}
     try {
-      if (body && typeof body === 'object' && Array.isArray(body.items) && body.items.some(isFsItem)) {
+      // Строки текста (шаг 9б) — не файлы: строка «fs:…» остаётся строкой, а не раскрывается в файлы с диска.
+      const lines = body && typeof body === 'object' && typeof body.pipelineId === 'string' && eachIsText(catalog.items.get(body.pipelineId)?.pipeline)
+      if (body && typeof body === 'object' && Array.isArray(body.items) && !lines && body.items.some(isFsItem)) {
         const x = await expandFsItems(config.roots, body.items)
         req = { ...body, items: x.items }
         meta = x.meta
@@ -440,7 +443,8 @@ export function buildApp(deps: Deps): FastifyInstance {
     r.get<{ Querystring: { root?: string; path?: string } }>('/fs/file', async (req, reply) => {
       const root = rootById(req.query.root)
       const rel = req.query.path
-      if (!root || !rel || !mediaKindOf(rel)) return fail(reply, 404, 'not_found', 'Файла нет.')
+      // Картинки и видео — и входы, и результаты; звук и текст — только результаты команды (шаг 9б), лёгшие в свой корень.
+      if (!root || !rel || !(mediaKindOf(rel) || isSoundOrText(rel))) return fail(reply, 404, 'not_found', 'Файла нет.')
       try {
         if (await sendFile(req, reply, await readablePath(root.path, rel))) return reply
         return fail(reply, 404, 'not_found', 'Файла нет.')
@@ -500,6 +504,7 @@ export function buildApp(deps: Deps): FastifyInstance {
     /** Имена загрузок («cafe.png» вместо uuid) — во все прогоны, которые отдаёт API. */
     async function withNames<T extends Run>(runs: T[]): Promise<T[]> {
       for (const run of runs) {
+        if (eachIsText(catalog.items.get(run.pipelineId)?.pipeline)) continue // строки текста (шаг 9б) — сами себе имя
         for (const it of run.items) if (typeof it === 'string') run.itemNames[it] = isFsItem(it) ? fsBase(it) : (await readOriginal(config.dataDir, it)) ?? it
       }
       return runs

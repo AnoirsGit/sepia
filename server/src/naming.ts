@@ -93,10 +93,14 @@ export interface PlanInput {
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
-/** Что подставить вместо {name}: «cat» из загруженного cat.png; для сидов — seed-42. */
-function itemName(p: Pipeline, item: string | number, originalOf: PlanInput['originalOf']): string {
-  const isSeed = p.params.find((x) => x.name === p.each?.param)?.type === 'seed'
-  if (typeof item === 'number' || isSeed) return `seed-${item}`
+/**
+ * Что подставить вместо {name}: «cat» из загруженного cat.png; для сидов — seed-42; для строк текста (шаг 9б) — номер
+ * строки, line-01: сама строка в имя файла не идёт (она бывает длинной, с «/» и просто личной).
+ */
+function itemName(p: Pipeline, item: string | number, i: number, count: number, originalOf: PlanInput['originalOf']): string {
+  const type = p.params.find((x) => x.name === p.each?.param)?.type
+  if (type === 'text') return `line-${String(i + 1).padStart(String(count).length, '0')}`
+  if (typeof item === 'number' || type === 'seed') return `seed-${item}`
   if (isFsItem(item)) return stripExt(fsBase(item)) // вход с этого ПК: имя самого файла, не «fs:корень/…»
   return stripExt(originalOf(item) ?? item)
 }
@@ -106,7 +110,8 @@ export function planOutputs(inp: PlanInput): OutputPlan {
   const vary = req.vary
   const pattern = req.save?.pattern ?? defaultPattern(!!vary)
   const dir = cleanDir(req.save?.dir)
-  const ext = p.kind === 'video' ? 'mp4' : 'png'
+  // Пайплайн-команда сама называет расширение своего файла (`runner.ext`: wav, txt…); у графа ComfyUI — по виду.
+  const ext = p.runner?.ext ?? (p.kind === 'video' ? 'mp4' : 'png')
   // Файлы прогона: свой список items, а нет его — значение each-параметра из params (один файл).
   let items: Array<string | number> = req.items ?? []
   if (items.length === 0) {
@@ -126,7 +131,7 @@ export function planOutputs(inp: PlanInput): OutputPlan {
       const seq = i * values.length + v + 1 // та же формула, что в docs/architecture.md
       const variant = value === null ? '' : typeof value === 'string' ? value.replace(MODEL_EXT, '') : String(value)
       const subst: Record<string, string> = {
-        name: itemName(p, item, inp.originalOf), variant, pipeline: p.id, seq: String(seq), date, time, run,
+        name: itemName(p, item, i, items.length, inp.originalOf), variant, pipeline: p.id, seq: String(seq), date, time, run,
       }
       const base = safeName(pattern.replace(/\{(\w+)\}/g, (_m, k: string) => (subst[k] ?? '').replace(UNSAFE, '_')))
       const join = (n: string) => (dir ? `${dir}/${n}.${ext}` : `${n}.${ext}`)

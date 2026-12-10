@@ -40,6 +40,18 @@ describe('ряды для ленты', () => {
     expect(r).toHaveLength(1)
     expect(r[0]!.tiles[0]!.label).toBe('сид 42')
   })
+  it('шаг 9б: строки текста — один ряд; подпись — сама строка, готовое — звук, неготовое уже ждёт звук', () => {
+    const p = { id: 'voice', title: 'Голос', kind: 'audio', params: [{ name: 'text', type: 'text' }], each: { param: 'text', max: 40 } } as unknown as Pipeline
+    const wav = { url: '/a/line-1.wav', path: 'line-1.wav', gpuSeconds: 2, kind: 'audio' as const, width: null, height: null, seconds: 0.4, bytes: 6444 }
+    const d = { run: { id: 'r', status: 'running', params: {}, itemNames: {} }, steps: [
+      { seq: 1, status: 'succeeded', item: 'Раз.', variant: null, result: wav },
+      { seq: 2, status: 'pending', item: 'Два слова.', variant: null, result: null },
+    ], events: [] } as unknown as RunDetail
+    const r = buildRows(d, p, (n) => n)
+    expect(r).toHaveLength(1)
+    expect(r[0]!.tiles.map((t) => [t.label, t.kind, t.state])).toEqual([['Раз.', 'audio', 'ready'], ['Два слова.', 'audio', 'waiting']])
+    expect(r[0]!.tiles[0]!.media?.seconds).toBe(0.4)
+  })
 })
 
 describe('день в ленте', () => {

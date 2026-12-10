@@ -8,6 +8,7 @@ import { formatDuration } from '@/shared/lib/format'
 import { IconStar } from '@/shared/ui/icons'
 import { SafeImg, SafeVideo } from '@/shared/ui/SafeMedia'
 import { rowAspect } from './Preview'
+import { SoundOrText } from './SoundOrText'
 
 const clamp = (a: number) => Math.max(0.5, Math.min(2.2, a))
 
@@ -17,6 +18,7 @@ const clamp = (a: number) => Math.max(0.5, Math.min(2.2, a))
  */
 function Cell({ tile, orig, aspect, onOpen, onStar }: { tile: Tile; orig: Tile | null; aspect: number; onOpen: () => void; onStar?: () => void }) {
   const [frac, setFrac] = useState<number | null>(null)
+  if (tile.kind === 'audio' || tile.kind === 'text') return <SoundOrText tile={tile} onStar={onStar} compact /> // шаг 9б
   const ready = tile.state === 'ready' && tile.url
   const style = { aspectRatio: String(clamp(tile.media?.width && tile.media.height ? tile.media.width / tile.media.height : aspect)) }
   const box = 'relative w-full overflow-hidden rounded-md border border-line bg-raise'

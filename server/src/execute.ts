@@ -24,9 +24,9 @@ import { SpanKind, type Attributes, type Span } from '@opentelemetry/api'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type pg from 'pg'
-import type { Failure, Media, NewRun } from '../../shared/types.ts'
+import type { Failure, NewRun } from '../../shared/types.ts'
 import type { Config } from './config.ts'
-import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
+import { eachIsText, type Catalog, type LoadedPipeline, type Workflow } from './pipelines.ts'
 import { journalPlan, NeedsApproval, parkForApproval, reserve, RunCancelled, SETTLED, useApproval, writeStep, type Lease } from './lease.ts'
 import { estimateSteps, runHash, shapeSteps, type StepShape } from './estimate.ts'
 import { itemOf, type RunInput } from './runs.ts'
@@ -41,7 +41,7 @@ import type { Root } from './roots.ts'
 import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
-import { probeVideo } from './probe.ts'
+import { mediaOf, resultKind } from './media.ts'
 import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
 import { RunPaused } from './executor.ts'
@@ -95,7 +95,8 @@ async function planOnce(d: ExecDeps, lease: Lease, lp: LoadedPipeline, input: Ru
   let row: { kind: string; result: unknown } | undefined = seen.rows[0]
   if (!row) {
     const originals = new Map<string, string>()
-    for (const it of input.items) if (typeof it === 'string') originals.set(it, isFsItem(it) ? fsBase(it) : (await readOriginal(d.config.dataDir, it)) ?? it)
+    // Строки текста (шаг 9б) — не имена файлов: искать их среди загрузок незачем, имя файла план даёт по номеру строки.
+    if (!eachIsText(lp.pipeline)) for (const it of input.items) if (typeof it === 'string') originals.set(it, isFsItem(it) ? fsBase(it) : (await readOriginal(d.config.dataDir, it)) ?? it)
     const req: NewRun = { pipelineId: input.pipeline, params: input.params, items: input.items, ...(input.vary ? { vary: input.vary } : {}), ...(input.save ? { save: input.save } : {}) }
     const plan = planOutputs({
       pipeline: lp.pipeline, req, runId: lease.runId, now: d.now?.() ?? new Date(), root: '',
@@ -706,7 +707,7 @@ async function collect(
     const placed = await placeOnce(root.path, outPath, bytes)
     if (placed.reused) d.log?.(`шаг ${seq}: файл ${placed.rel} уже лежит с прошлой попытки — второй раз не пишу`)
     span.setAttributes({ 'sepia.output.bytes': bytes.length, 'sepia.output.reused': placed.reused })
-    return { placed, media: await mediaOf(p.kind, placed.real, bytes) }
+    return { placed, media: await mediaOf(resultKind(p, placed.real), placed.real, bytes) }
   }, { judge: verdictOf })
   outPath = placed.rel
 
@@ -882,13 +883,4 @@ async function stopCommandStep(d: RunDeps, lease: Lease, seq: number, jobId: str
   const secs = done?.seconds ?? 0
   await mustWrite(d, lease, seq, { status: 'cancelled', error: STOPPED }, { type: 'step.cancelled', payload: { gpuSeconds: Math.round(secs * 10) / 10 } }, secs)
   return null
-}
-
-async function mediaOf(kind: string, abs: string, bytes: Uint8Array): Promise<Media> {
-  if (kind === 'video') {
-    const v = await probeVideo(abs)
-    return { kind: 'video', width: v.width, height: v.height, seconds: v.seconds, bytes: bytes.length }
-  }
-  const s = imageSize(bytes)
-  return { kind: 'image', width: s?.width ?? null, height: s?.height ?? null, seconds: null, bytes: bytes.length }
 }

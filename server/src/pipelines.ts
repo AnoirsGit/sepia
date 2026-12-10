@@ -8,6 +8,7 @@ import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
 import { familyFromName } from './families.ts'
 import { NO_FAMILY_KINDS } from './models.ts'
+import { AUDIO_EXT } from './media.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
@@ -43,7 +44,7 @@ export const pipelineSchema = z.object({
   id: z.string().min(1),
   title: z.string(),
   description: z.string(),
-  kind: z.enum(['image', 'video', 'tool']),
+  kind: z.enum(['image', 'video', 'audio', 'tool']),
   task: z.enum(TASKS).optional(),
   choices: z.array(z.union([diskChoiceSchema, modelChoiceSchema])).min(1).optional(),
   toggle: z.strictObject({ id: slug, label: z.string().min(1), hint: z.string().optional() }).optional(),
@@ -107,9 +108,15 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
   if (p.each && !p.params.some((x) => x.name === p.each!.param)) {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }
+  // Шаг 9б: строки и звук — только у команды. В граф ComfyUI строка шага не подставляется, а звук его нодами sepia не собирает.
+  if (eachIsText(p) && !p.runner) errors.push('each: строки текста подставляет в шаг только исполнитель «команда» (runner), граф ComfyUI их не получит')
+  if (p.kind === 'audio' && !p.runner) errors.push('kind audio: звук делает только исполнитель «команда» (runner)')
   errors.push(...checkChoices(p))
   return errors
 }
+
+/** Шаги — строки текста (шаг 9б): `each` по параметру `text`, элементы `items` — сами строки, а не имена файлов. */
+export const eachIsText = (p: Pipeline | undefined): boolean => !!p?.each && p.params.find((x) => x.name === p.each!.param)?.type === 'text'
 
 /** Заголовок единственной «ноды» пайплайна-команды: параметры адресуются `node: "job"`, `input` — имя поля в job.json. */
 export const JOB_NODE = 'job'
@@ -141,6 +148,7 @@ export function checkRunner(p: Pipeline): string[] {
   }
   if (!p.runner!.argv[0] || /\{[^{}]*\}/.test(p.runner!.argv[0])) errors.push('runner.argv: первым идёт сама программа, без подстановок')
   if (p.lora) errors.push('lora: свои LoRA встраиваются в граф ComfyUI, у команды графа нет')
+  if (p.kind === 'audio' && !AUDIO_EXT.has(p.runner!.ext)) errors.push(`runner.ext: пайплайн звука пишет звук (${[...AUDIO_EXT].join(', ')}), а не «.${p.runner!.ext}»`)
   return errors
 }
 

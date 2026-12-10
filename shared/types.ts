@@ -54,6 +54,7 @@ export interface PipelineParam {
   required?: boolean
   default?: string | number
   min?: number
+  /** У `int` и `seed` — наибольшее значение; у `text` — предел длины в знаках (нет — 10 000, шаг 9б). */
   max?: number
   options?: string[] // для select
   /** Для `model`: какой вид файла и (необязательно) какого семейства. Список — файлы на диске (`GET /models`), не `options`. */
@@ -128,7 +129,8 @@ export interface Pipeline {
   id: string // имя папки в pipelines/
   title: string
   description: string
-  kind: 'image' | 'video' | 'tool'
+  /** Что получается: картинки, ролики, звук (шаг 9б — только у пайплайна-команды) или «файл» (`tool`). */
+  kind: 'image' | 'video' | 'audio' | 'tool'
   /** Задача, в которой пайплайн виден в форме (шаг 6в). Нет — попадает в «Другое» (`other`) одной строкой. */
   task?: TaskId
   /** Строки списка «Модель», которые даёт этот пайплайн в своей задаче. */
@@ -149,7 +151,8 @@ export interface Pipeline {
   params: PipelineParam[]
   /**
    * По значениям какого параметра прогон делится на шаги: по одному шагу на значение.
-   * `image` — «в архиве двадцать картинок — двадцать шагов»; `seed` — «три сида — три генерации».
+   * `image` — «в архиве двадцать картинок — двадцать шагов»; `seed` — «три сида — три генерации»;
+   * `text` (шаг 9б, только у пайплайна-команды) — «три строки — три шага», значения — сами строки.
    */
   each?: { param: string; max: number }
   /**
@@ -209,7 +212,7 @@ export interface Run {
   pipelineId: string
   status: RunStatus
   params: Record<string, string | number>
-  items: Array<string | number> // значения параметра `each`
+  items: Array<string | number> // значения параметра `each`: имена файлов, сиды или (шаг 9б) сами строки текста
   vary: Vary | null // сравнение вариантов, если прогон его просил
   loras: LoraUse[]
   nodes: NodeEdits // правки литералов графа; у прогонов без них — {}
@@ -239,7 +242,7 @@ export interface Step {
   providerJobId: string | null
   item: string | number | null // какой файл или сид обрабатывает шаг; считается из `seq`, колонки в базе нет
   variant: string | number | null // значение параметра сравнения у этого шага; null — сравнения нет
-  /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика. */
+  /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика или звука. */
   /** `path` — где файл лежит, от корня `root` (нет поля — корень `outputs`). */
   result: ({ url: string; path: string; root?: string; gpuSeconds: number } & Media) | null
   /** Почему шаг упал; у `skipped` — почему пропущен («имя занято, save.onTaken = skip»). */
@@ -371,7 +374,10 @@ export interface ComfyQueue {
 export interface NewRun {
   pipelineId: string
   params: Record<string, string | number> // общие для всех шагов
-  /** Значения параметра `each`: имена загруженных файлов или сиды. Сколько значений — столько шагов. */
+  /**
+   * Значения параметра `each`: имена загруженных файлов, сиды или (у `each` по параметру `text`, шаг 9б) сами строки —
+   * непустые и не длиннее `max` параметра. Сколько значений — столько шагов.
+   */
   items?: Array<string | number>
   /**
    * Сравнение вариантов: каждый файл прогоняется с каждым значением этого параметра.
@@ -564,18 +570,24 @@ export interface Vary {
   values: Array<string | number>
 }
 
-/** Что лежит в файле: нужно экрану сравнения, чтобы показать «было 768×768 — стало 3072×3072». */
+/**
+ * Что лежит в файле: нужно экрану сравнения, чтобы показать «было 768×768 — стало 3072×3072». Звук и текст (шаг 9б)
+ * бывают только результатом пайплайна-команды; загрузки и входы `fs:` — по-прежнему картинки и видео.
+ */
 export interface Media {
-  kind: 'image' | 'video'
-  width: number | null // null — не смогли прочитать
+  kind: 'image' | 'video' | 'audio' | 'text'
+  width: number | null // null — не смогли прочитать; у звука и текста null
   height: number | null
-  seconds: number | null // длина видео; у картинки null
+  seconds: number | null // длина видео или звука (ffprobe); у картинки и текста null, null и когда ffprobe не смог
   fps?: number | null // частота кадров видео, если удалось прочитать: нужна шагу «кадр вперёд»
   bytes: number | null
+  /** Только у текста (шаг 9б): начало файла, до 500 знаков, с «…», если обрезано. Ленте хватает; файл целиком — по `url`. */
+  text?: string
 }
 
 /** Загруженный файл. Архив с картинками сервер распаковывает и отдаёт по записи на каждую. */
 export interface Upload extends Media {
+  kind: 'image' | 'video' // на вход — только картинки и видео: звук и текст бывают лишь результатом (шаг 9б)
   name: string // имя, под которым файл лежит у нас; его и передают в `items` или в параметр-файл
   original: string // как файл назывался у человека
   bytes: number

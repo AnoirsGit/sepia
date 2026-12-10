@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { validateLoras } from './loras.ts'
 import { validateSave } from './naming.ts'
+import { MAX_TEXT } from './nodes.ts'
 import type { FsMeta } from './fsitems.ts'
 import type { Root } from './roots.ts'
 import type { NewRun, Pipeline, PipelineParam, Quote, Vary } from '../../shared/types.ts'
@@ -31,6 +32,12 @@ export function checkValue(spec: PipelineParam, value: unknown, label: string, m
     return null
   }
   if (typeof value !== 'string') return `${label} должно быть строкой`
+  if (spec.type === 'text') {
+    // Знаки, а не единицы UTF-16: эмодзи — один знак, как его видит человек (шаг 9б).
+    const n = [...value].length
+    const max = spec.max ?? MAX_TEXT
+    return n > max ? `${label}: знаков ${n}, а можно не больше ${max}` : null
+  }
   if (spec.type === 'model') return models ? models(spec, value, label) : null // файл на диске: проверка у слоя с диском
   if (spec.type === 'lora') return loras ? loras(spec, value, label) : null
   if (spec.type === 'select' && !spec.options?.includes(value)) return `${label}: значение «${value}» не из списка (${spec.options?.join(', ')})`
@@ -76,6 +83,24 @@ function validateVary(p: Pipeline, vary: Vary, models?: ModelCheck, loras?: Mode
   return errors
 }
 
+/**
+ * Строки текста (шаг 9б): у `each` по параметру `text` элементы `items` — сами строки. Каждая — текст, не пустой и не
+ * длиннее предела параметра; номер — с единицы, как его видит человек. Сколько строк можно — `each.max`, ниже.
+ */
+function checkLines(spec: PipelineParam, items: unknown[]): string[] {
+  const errors: string[] = []
+  items.forEach((v, i) => {
+    const label = `строка ${i + 1}`
+    if (typeof v !== 'string') errors.push(`${label} — не текст`)
+    else if (v.trim() === '') errors.push(`${label} пустая`)
+    else {
+      const err = checkValue(spec, v, label)
+      if (err) errors.push(err)
+    }
+  })
+  return errors
+}
+
 /** Список ошибок проверки параметров по описанию пайплайна; пусто — параметры годны. */
 export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (name: string) => string | undefined; models?: ModelCheck; loras?: ModelCheck; roots?: Root[] } = {}): string[] {
   const errors: string[] = []
@@ -103,7 +128,9 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (n
     const err = checkValue(spec, value, `«${spec.name}»`, opts.models, opts.loras)
     if (err) errors.push(err)
   }
-  if (p.each && items.length > p.each.max) errors.push(`шагов ${items.length}, а в этом пайплайне не больше ${p.each.max}`)
+  const each = p.each ? p.params.find((x) => x.name === p.each!.param) : undefined
+  if (each?.type === 'text') errors.push(...checkLines(each, items))
+  if (p.each && items.length > p.each.max) errors.push(`${each?.type === 'text' ? 'строк' : 'шагов'} ${items.length}, а в этом пайплайне не больше ${p.each.max}`)
   return errors
 }
 
