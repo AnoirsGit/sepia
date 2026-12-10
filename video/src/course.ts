@@ -171,9 +171,26 @@ const CARD_AUDIO = 'card.wav'
  * у всех кусков, а их проще всего получить тем же рендером, что и у уроков. Звук — тишина: у куска без звуковой
  * дорожки склейка `-c copy` сломала бы звук всего фильма.
  */
-export function cardProps(courseTitle: string, number: number, title: string, language: string, profile: PlatformProfile, seconds: number): FilmProps {
+export function cardProps(
+  courseTitle: string,
+  number: number,
+  title: string,
+  language: string,
+  profile: PlatformProfile,
+  seconds: number,
+  outline: { number: number; title: string }[],
+): FilmProps {
   const labels = LABELS[language]
   if (!labels) throw new Error(`нет подписей кадра для языка «${language}»: добавьте их в src/film/labels.ts`)
+  // Тело заставки — оглавление курса: пройденные с галочкой, текущий подсвечен. Зритель видит, где он в курсе,
+  // а пустая середина кадра не выглядит как сломанный рендер. Подписи справа — только по-русски, как и CARD_LABEL.
+  const rows = outline.map((ch) => ({
+    text: `${pad(ch.number)}. ${ch.title}`,
+    value: ch.number === number ? 'сейчас' : '',
+    // ✓ у пройденных; accent значка не рисует — у текущего видна только подпись «сейчас», у будущих ничего
+    // (у muted значок «?», он читался бы как «неясно»).
+    tone: ch.number < number ? ('ok' as const) : ('accent' as const),
+  }))
   return {
     lessonId: `course/card-${pad(number)}`,
     title: courseTitle,
@@ -181,7 +198,7 @@ export function cardProps(courseTitle: string, number: number, title: string, la
     labels: { ...labels, scene: CARD_LABEL[language] ?? labels.scene },
     overlay: null,
     profile,
-    scenes: [{ number, title, illustration: '', art: [], code: [], audio: CARD_AUDIO, durationInFrames: Math.round(seconds * profile.fps), captions: [] }],
+    scenes: [{ number, title, illustration: '', art: [{ kind: 'checklist', rows }], code: [], audio: CARD_AUDIO, durationInFrames: Math.round(seconds * profile.fps), captions: [] }],
   }
 }
 
@@ -218,7 +235,8 @@ export async function makeCourse(request: CourseRequest, deps: CourseDeps = {}):
     const chapter = `${pad(item.number)}. ${item.title}`
 
     if (request.cards) {
-      const props = cardProps(request.title, item.number, item.title, base.language, profile, cardSeconds)
+      const outline = plan.flatMap((p) => (p.title === null ? [] : [{ number: p.number, title: p.title }]))
+      const props = cardProps(request.title, item.number, item.title, base.language, profile, cardSeconds, outline)
       const cardDir = join(outDir, 'cards', pad(item.number))
       const cardFile = join(outDir, 'cards', `${pad(item.number)}-${profile.id}.mp4`)
       const stampFile = join(cardDir, `${profile.id}.done.json`)

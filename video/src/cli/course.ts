@@ -5,11 +5,13 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { courseLessons, makeCourse, type CourseResult } from '../course.ts'
 import { VIDEO_DIR } from '../film/render.ts'
+import { spawnRun } from '../run.ts'
+import type { RunCommand } from '../contract.ts'
 import { base, readProfile, readProvider, speechTools } from './make.ts'
 
 const USAGE =
   'npm run video:course -- <папка курса | урок.md …> [--title «название»] [--cards] [--card-seconds 3] [--max-minutes 60] [--rebuild] ' +
-  '[--lang ru] [--voice silence|qwen|espeech] [--qwen <настройки.json>] [--espeech <настройки.json>] [--align] [--video-profile youtube-16x9] [--out data/video]'
+  '[--lang ru] [--voice silence|qwen|espeech] [--qwen <настройки.json>] [--espeech <настройки.json>] [--align] [--video-profile youtube-16x9] [--concurrency 4] [--out data/video]'
 
 /** «1:02:49» или «10:05» — как длину показывает плеер. */
 export function clock(seconds: number): string {
@@ -58,6 +60,7 @@ async function main() {
       espeech: { type: 'string' },
       align: { type: 'boolean', default: false },
       'video-profile': { type: 'string', default: 'youtube-16x9' },
+      concurrency: { type: 'string' },
       out: { type: 'string', default: join(VIDEO_DIR, '..', 'data', 'video') },
     },
   })
@@ -78,6 +81,13 @@ async function main() {
   const videoProfile = await readProfile(values['video-profile'])
   const maxSeconds = maxMinutes === 0 ? null : maxMinutes * 60
 
+  // --concurrency: сколько кадров Remotion снимает параллельно. По умолчанию он берёт половину ядер; на машине, где
+  // рендерят несколько курсов или идёт другая тяжёлая работа, это число стоит ограничить.
+  const concurrency = values.concurrency
+  if (concurrency !== undefined && !/^[1-9]\d*$/.test(concurrency)) throw new Error(`--concurrency — целое больше нуля, а не «${concurrency}»`)
+  const run: RunCommand = (command, args, cwd) =>
+    spawnRun(command, concurrency !== undefined && args.includes('remotion') ? [...args, `--concurrency=${concurrency}`] : args, cwd)
+
   const result = await makeCourse({
     lessonFiles,
     title: values.title ?? (await defaultTitle(folder)),
@@ -94,7 +104,7 @@ async function main() {
     cardSeconds,
     maxSeconds,
     rebuild: values.rebuild,
-  })
+  }, { run })
   report(result, maxSeconds)
 }
 
