@@ -5,7 +5,9 @@
 // не трогают: память — подставной вывод nvidia-smi и строка `executors`, программа — подделка `fixtures/fake-command.ts`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decide, newMemory, type ComfyView, type Decision, type GateTimes, type Inputs, type Memory, type UnitInfo } from '../src/gate.ts'
+import { decide, newMemory, tick, type ComfyView, type Decision, type GateIO, type GateTimes, type Inputs, type Memory, type UnitInfo } from '../src/gate.ts'
+import { gpuMemory } from '../src/gate-io.ts'
+import type { Publish } from '../src/executor.ts'
 
 const MIN = 60_000
 const T0 = Date.parse('2026-12-11T12:00:00Z')
@@ -83,4 +85,47 @@ test('ШАГ 9в: голос в очереди не будит спящий Comf
   // За голосом встала картинка: вот ей ComfyUI нужен — поднимаем заранее, пока голос считает.
   const withImage = decide({ now: T0 + 10 * MIN, control: { desired: 'auto', desiredAtMs: null, holdUntilMs: null }, ...asleep, load: { demand: 2, busy: 1, inflight: 0, command: { demand: 1, head: true } } }, voiceOnly.mem, TIMES)
   assert.deepEqual(withImage.actions, ['start'])
+})
+
+test('ШАГ 9в: память карты — по nvidia-smi; gate видит её и когда ComfyUI спит', async () => {
+  // Подставной вывод nvidia-smi: «занято, всего» в МиБ, строка на карту.
+  const asked: string[][] = []
+  const smi = async (cmd: string, args: string[]) => { asked.push([cmd, ...args]); return { stdout: '1234, 16311\n', stderr: '' } }
+  assert.deepEqual(await gpuMemory(smi), { usedMb: 1234, totalMb: 16311 })
+  assert.equal(asked[0]![0], 'nvidia-smi')
+  assert.ok(asked[0]!.includes('--query-gpu=memory.used,memory.total'), asked[0]!.join(' '))
+  assert.deepEqual(await gpuMemory(async () => ({ stdout: '500, 8000\n9000, 24000\n', stderr: '' })), { usedMb: 500, totalMb: 8000 }, 'карт две — берём первую')
+  assert.equal(await gpuMemory(async () => { throw new Error('spawn nvidia-smi ENOENT') }), null, 'nvidia-smi нет — память неизвестна, а не 0')
+  assert.equal(await gpuMemory(async () => ({ stdout: 'No devices were found\n', stderr: '' })), null)
+
+  // Оборот gate: ComfyUI спит, служба погашена — память всё равно известна и уходит в строку executors.
+  const published: Publish[] = []
+  let comfyUp = false
+  let smiOut = '1234, 16311\n'
+  const io: GateIO = {
+    now: () => T0, log: () => {},
+    store: {
+      control: async () => ({ desired: 'auto', desiredAtMs: null, holdUntilMs: null }),
+      load: async () => ({ demand: 0, busy: 0, inflight: 0 }),
+      ourJobs: async () => new Map(), publish: async (p) => { published.push(p) }, clearUp: async () => {}, clearHold: async () => {},
+    },
+    comfy: {
+      probe: async () => comfyUp
+        ? { up: true, vramUsedMb: 9000, vramTotalMb: 16000, running: [], pending: [], lastFinishedMs: null, listenerPid: MAIN_PID, starterPids: [] }
+        : { up: false, vramUsedMb: null, vramTotalMb: null, running: [], pending: [], lastFinishedMs: null, listenerPid: null, starterPids: [] },
+      free: async () => {},
+    },
+    gpu: { memory: () => gpuMemory(async () => ({ stdout: smiOut, stderr: '' })) },
+    unit: { show: async () => ({ installed: true, active: comfyUp ? 'active' : 'inactive', mainPid: comfyUp ? MAIN_PID : null, detail: '' }), start: async () => {}, stop: async () => {}, resetFailed: async () => {} },
+  }
+  await tick(io, newMemory(T0), TIMES)
+  assert.deepEqual([published[0]!.vramUsedMb, published[0]!.vramTotalMb], [1234, 16311])
+  // ComfyUI поднят: источник тот же — nvidia-smi (вся карта по драйверу), а не system_stats ComfyUI.
+  comfyUp = true
+  await tick(io, newMemory(T0), TIMES)
+  assert.deepEqual([published[1]!.vramUsedMb, published[1]!.vramTotalMb], [1234, 16311])
+  // nvidia-smi не ответил — как до шага: что сказал ComfyUI.
+  smiOut = 'No devices were found\n'
+  await tick(io, newMemory(T0), TIMES)
+  assert.deepEqual([published[2]!.vramUsedMb, published[2]!.vramTotalMb], [9000, 16000])
 })
