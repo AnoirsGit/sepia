@@ -10,12 +10,14 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { buildApp } from '../src/app.ts'
 import { loadConfig } from '../src/config.ts'
-import { loadPipelines } from '../src/pipelines.ts'
+import { loadPipelines, type Catalog } from '../src/pipelines.ts'
+import { createRunOnce, findByKey } from '../src/runs.ts'
 import { repoPipelines, wholePng } from './helpers.ts'
 import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
 
 let db: TestDb | null = null
 let app: ReturnType<typeof buildApp>
+let catalog: Catalog
 before(async () => {
   db = await testDb()
   if (!db) return
@@ -23,7 +25,8 @@ before(async () => {
   await mkdir(join(dataDir, 'uploads'))
   for (const f of ['a.png', 'b.png']) await writeFile(join(dataDir, 'uploads', f), wholePng(8, 8))
   const config = loadConfig({ DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9', SEPIA_ROOTS: join(dataDir, 'нет-roots.json') })
-  app = buildApp({ config, catalog: await loadPipelines(repoPipelines), pool: db.pool })
+  catalog = await loadPipelines(repoPipelines)
+  app = buildApp({ config, catalog, pool: db.pool })
 })
 after(async () => { await db?.drop() })
 
@@ -130,4 +133,15 @@ test('ошибка проверки ключ не занимает: после 4
   const key = randomUUID()
   assert.equal((await post({ ...body, items: ['нет-такой.png'] }, key)).statusCode, 400)
   assert.equal((await post(body, key)).statusCode, 201)
+})
+
+test('гонка, которую не видит проверка «нет ли уже»: второй INSERT с тем же ключом ничего не пишет и отдаёт null', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  // Оба запроса прошли findByKey, пока прогона ещё не было, и оба дошли до вставки. Решает уникальный индекс.
+  const pipeline = catalog.items.get('upscale')!.pipeline
+  const runKey = { key: randomUUID(), hash: 'отпечаток' }
+  const [a, b] = await Promise.all([1, 2].map(() => createRunOnce(db!.pool, pipeline, body, 1000, undefined, undefined, runKey)))
+  assert.equal([a, b].filter((r) => r === null).length, 1)
+  assert.equal((await findByKey(db.pool, runKey.key))!.id, (a ?? b)!.id)
+  assert.deepEqual(await counted(runKey.key), { runs: 1, steps: 2 })
 })
