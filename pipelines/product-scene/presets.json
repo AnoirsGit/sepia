@@ -1,0 +1,29 @@
+[
+  {
+    "id": "marble-podium",
+    "title": "Мрамор, мягкий свет",
+    "hint": "Товар на белом мраморном подиуме, мягкий дневной свет, 1024×1280. Слова — что рядом: «веточка эвкалипта», «капли воды».",
+    "prompt": "Place this exact product on a polished white Carrara marble podium in a minimal studio with a warm beige backdrop. Soft diffused daylight from the left, a gentle contact shadow and a faint reflection on the marble, premium advertising photograph, sharp focus on the product. {user}",
+    "preserve": "Preserve: the product exactly as in the photo — shape, proportions, cap, label, logo and every printed letter, colors and materials; do not redraw, restyle or duplicate the product.",
+    "params": { "width": 1024, "height": 1280 },
+    "locked": ["width", "height"]
+  },
+  {
+    "id": "silk-drape",
+    "title": "Шёлк",
+    "hint": "Товар на струящемся шёлке цвета шампанского, тёплый студийный свет, 1024×1280. Слова — оттенок или детали: «пудровый розовый», «жемчуг».",
+    "prompt": "Place this exact product on flowing champagne-colored silk with soft folds and gentle highlights, a warm studio key light from the upper right, shallow depth of field, luxury beauty advertising photograph. {user}",
+    "preserve": "Preserve: the product exactly as in the photo — shape, proportions, cap, label, logo and every printed letter, colors and materials; do not redraw, restyle or duplicate the product.",
+    "params": { "width": 1024, "height": 1280 },
+    "locked": ["width", "height"]
+  },
+  {
+    "id": "water-splash",
+    "title": "Вода, квадрат",
+    "hint": "Товар на мокром тёмном камне в брызгах воды, холодный контровой свет, квадрат 1024×1024 — для карточки маркетплейса. Слова — акцент: «лёд», «лайм».",
+    "prompt": "Place this exact product on a wet dark slate surface with clear water splashes and droplets frozen in the air around it, cool fresh rim light, crisp high-speed product photograph. {user}",
+    "preserve": "Preserve: the product exactly as in the photo — shape, proportions, cap, label, logo and every printed letter, colors and materials; do not redraw, restyle or duplicate the product.",
+    "params": { "width": 1024, "height": 1024 },
+    "locked": ["width", "height"]
+  }
+]

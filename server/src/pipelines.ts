@@ -3,11 +3,12 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { TASKS, type Pipeline } from '../../shared/types.ts'
+import { TASKS, type Pipeline, type PromptPreset } from '../../shared/types.ts'
 import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
 import { familyFromName } from './families.ts'
 import { NO_FAMILY_KINDS } from './models.ts'
+import { checkPresets, presetInfo, presetVersion, readPresets } from './prompt-presets.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
@@ -65,6 +66,8 @@ export type Workflow = Record<string, { class_type: string; inputs: Record<strin
 export interface LoadedPipeline {
   pipeline: Pipeline
   workflow: Workflow
+  /** Пресеты из presets.json целиком, со скрытым промптом (шаг 13е). Наружу уходит только `pipeline.promptPresets`. */
+  presets?: PromptPreset[]
 }
 
 export interface Catalog {
@@ -177,9 +180,14 @@ async function loadDir(dir: string, optional: boolean): Promise<Catalog> {
       const pipeline: Pipeline = parsed.data
       if (pipeline.id !== name) throw new Error(`id «${pipeline.id}» не совпадает с именем папки`)
       const workflow = JSON.parse(await readFile(join(dir, name, 'workflow.api.json'), 'utf8')) as Workflow
-      const errors = checkAgainstWorkflow(pipeline, workflow)
+      const presets = await readPresets(join(dir, name)) // нет файла — пустой список
+      const errors = [...checkAgainstWorkflow(pipeline, workflow), ...checkPresets(pipeline, presets)]
       if (errors.length) throw new Error(errors.join('; '))
-      catalog.items.set(name, { pipeline, workflow })
+      const loaded: LoadedPipeline = { pipeline, workflow, presets }
+      // Версия и список пресетов — в описании, которое отдаёт API; текст пресетов остаётся в `loaded.presets`.
+      pipeline.version = presetVersion(loaded, null)
+      if (presets.length) pipeline.promptPresets = presets.map((x) => presetInfo(loaded, x))
+      catalog.items.set(name, loaded)
     } catch (e) {
       catalog.problems.push(`пайплайн «${name}» пропущен: ${e instanceof Error ? e.message : String(e)}`)
     }

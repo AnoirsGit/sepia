@@ -33,6 +33,7 @@ import { eventCursor, runExists, streamRunEvents, type EventBell } from './event
 import { ping, schemaReady } from './db.ts'
 import { planOutputs } from './naming.ts'
 import { validateParams } from './quote.ts'
+import { checkPresetRequest, findPreset, presetVersion } from './prompt-presets.ts'
 import { quoteRun, runHash } from './estimate.ts'
 import { journal } from './journal.ts'
 import { context, propagation, SpanKind } from '@opentelemetry/api'
@@ -161,9 +162,19 @@ export function buildApp(deps: Deps): FastifyInstance {
     if (body.vary !== undefined && (typeof body.vary !== 'object' || body.vary === null || typeof body.vary.param !== 'string' || !Array.isArray(body.vary.values))) {
       return bad('vary должен быть вида { param, values: [...] }.')
     }
+    // Пресет (шаг 13е): закреплённое — 422, остальные ошибки — 400. Проверяются слова и значения человека; значения
+    // пресета проверены при загрузке (как у наборов: файл LoRA может ещё не лежать на диске).
+    let supplied: Set<string> | undefined
+    if (body.preset !== undefined) {
+      const r = checkPresetRequest(found, body)
+      if (r.kind === 'locked') { fail(reply, 422, 'preset_locked', `${r.message}.`); return null }
+      if (r.kind === 'bad') return bad(`${r.message}.`)
+      supplied = r.supplied
+    }
     // Файл модели: есть на диске, семейство подходит, и загрузчик ноды его возьмёт (список ComfyUI или расширение).
     const classOf = (spec: PipelineParam) => Object.values(found.workflow).find((n) => n._meta?.title === spec.node)?.class_type
     const errors = validateParams(found.pipeline, body, {
+      supplied,
       roots: config.roots,
       loraFamily: (n) => familyOfSync(config.loraRoot, n, families),
       // Апскейлеры и модели SeedVR2 грузчик берёт из той же папки, что мы листаем; кэш object_info отстал бы от диска и отверг свежий файл.
@@ -522,7 +533,9 @@ export function buildApp(deps: Deps): FastifyInstance {
             q.setAttributes({ 'sepia.quote.credits': got.credits, 'sepia.quote.basis': got.basis })
             return got
           })
-          return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote)]))[0])
+          // Версия входа (шаг 13е) — по каталогу сервера; воркер сверит её со своим перед работой.
+          const version = presetVersion(p.found, findPreset(p.found, p.req.preset) ?? null)
+          return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote, version)]))[0])
         })()
         span.setAttribute('http.response.status_code', reply.statusCode)
         if (reply.statusCode >= 500) markError(span, String(reply.statusCode)) // 4xx — ошибка зовущего, не сервера (конвенции HTTP)

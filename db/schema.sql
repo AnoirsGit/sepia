@@ -15,6 +15,7 @@ CREATE TABLE runs (
   cancel_requested boolean NOT NULL DEFAULT false, -- человек нажал «стоп»
   error            text,
   hidden           boolean NOT NULL DEFAULT false, -- убран из ленты и списков (миграция 001); файлы на диске остаются
+  preset_version   text,                           -- версия входа: sha256 пресета, графа и привязки параметров (миграция 007)
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now()
 );

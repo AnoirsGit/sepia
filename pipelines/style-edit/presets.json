@@ -1,0 +1,56 @@
+[
+  {
+    "id": "photo-to-watercolor",
+    "title": "Фото → акварель",
+    "hint": "Ручная акварель по фото: прозрачные заливки, зерно бумаги. Слова — что добавить: «осень», «тёплый вечер».",
+    "prompt": "Repaint this photo as a hand-made watercolor illustration: transparent layered washes, soft wet-in-wet edges, visible cold-press paper grain, a light pencil underdrawing showing through, bare white paper in the highlights. {user}",
+    "preserve": "Preserve: the composition and framing, every person's pose and body proportions, faces and expressions, the clothing, and the layout of the background.",
+    "params": {
+      "style_lora_strength": "0",
+      "skin": "0",
+      "negative": "photograph, photorealistic, 3d render, cgi, digital painting, harsh black outlines, oversaturated, blurry, deformed, extra fingers, watermark, text"
+    },
+    "locked": ["style_lora", "style_lora_strength", "skin", "negative"]
+  },
+  {
+    "id": "photo-to-anime",
+    "title": "Фото → аниме",
+    "hint": "Чистая 2D-аниме-картинка по фото, своя LoRA. Слова — настроение или время суток: «закат», «дождь».",
+    "prompt": "Redraw this photo as a clean 2D anime key visual: confident clean line art, two-tone cel shading, flat luminous colors, expressive anime eyes, a simplified painted background. {user}",
+    "preserve": "Preserve: the composition and framing, every person's pose and body proportions, faces and expressions, the clothing, and the layout of the background.",
+    "params": {
+      "style_lora": "qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors",
+      "style_lora_strength": "0.9",
+      "skin": "0",
+      "negative": "photograph, photorealistic, 3d render, blurry, deformed, extra fingers, bad anatomy, low quality, watermark, text, signature"
+    },
+    "locked": ["style_lora", "style_lora_strength", "skin", "negative"]
+  },
+  {
+    "id": "anime-to-photo",
+    "title": "Аниме → фото",
+    "hint": "Из аниме или рисунка — настоящая фотография: кожа, ткань, свет. Слова — где и когда: «зимняя улица», «студия».",
+    "prompt": "Turn this anime or illustrated image into a real photograph of real people in a real place: natural skin with pores and fine hair, real fabric texture, physically correct daylight and shadows, shot on a full-frame camera with a 50 mm lens. {user}",
+    "preserve": "Preserve: the composition and framing, every person's pose and body proportions, faces and expressions, the clothing, and the layout of the background.",
+    "params": {
+      "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
+      "style_lora_strength": "0.8",
+      "skin": "0.5",
+      "negative": "anime, cartoon, illustration, 3d render, cgi, painting, plastic skin, doll face, blurry, deformed"
+    },
+    "locked": ["style_lora", "style_lora_strength", "skin", "negative"]
+  },
+  {
+    "id": "photo-to-comic",
+    "title": "Фото → комикс",
+    "hint": "Кадр западного комикса: чёрный контур, растр, плоские цвета, без облачков с текстом. Слова — палитра или жанр: «нуар», «ретро».",
+    "prompt": "Redraw this photo as a western comic book panel: bold black ink contours with varied line weight, halftone dot shading, flat vivid colors, dramatic contrast, no speech bubbles or captions. {user}",
+    "preserve": "Preserve: the composition and framing, every person's pose and body proportions, faces and expressions, the clothing, and the layout of the background.",
+    "params": {
+      "style_lora_strength": "0",
+      "skin": "0",
+      "negative": "photograph, photorealistic, 3d render, blurry, deformed, extra fingers, bad anatomy, speech bubble, text, watermark"
+    },
+    "locked": ["style_lora", "style_lora_strength", "skin", "negative"]
+  }
+]

@@ -14,6 +14,7 @@ import { imageSize } from './imagesize.ts'
 import type { LoadedPipeline, Workflow } from './pipelines.ts'
 import { probeVideo } from './probe.ts'
 import { canonical, makeQuote, type Price } from './quote.ts'
+import { presetStamp } from './prompt-presets.ts'
 import { itemOf, stepCount, type RunInput } from './runs.ts'
 import type { NewRun, Quote } from '../../shared/types.ts'
 
@@ -27,15 +28,15 @@ export const graphHash = (wf: Workflow): string => createHash('sha256').update(c
 /** Запрос, из которого получился этот прогон, — чтобы отпечаток прогона совпадал с отпечатком из `/quote`. */
 function requestOf(input: RunInput): NewRun {
   return {
-    pipelineId: input.pipeline, params: input.params, items: input.items,
+    pipelineId: input.pipeline, ...(input.preset !== undefined ? { preset: input.preset } : {}), params: input.params, items: input.items,
     ...(input.vary ? { vary: input.vary } : {}), ...(input.save ? { save: input.save } : {}),
     ...(input.loras?.length ? { loras: input.loras } : {}), ...(input.nodes && Object.keys(input.nodes).length ? { nodes: input.nodes } : {}),
   }
 }
 
-/** Отпечаток прогона, как он запустился бы сейчас: параметры и файлы — из прогона, граф — из каталога этого процесса. */
+/** Отпечаток прогона, как он запустился бы сейчас: параметры и файлы — из прогона, граф и пресет — из каталога этого процесса. */
 export function runHash(lp: LoadedPipeline, input: RunInput): string {
-  return makeQuote(lp.pipeline, requestOf(input), input.fsMeta, graphHash(lp.workflow)).paramsHash
+  return makeQuote(lp.pipeline, requestOf(input), input.fsMeta, graphHash(lp.workflow), presetStamp(lp, input.preset)).paramsHash
 }
 
 /** Мегапиксели входа: у картинки ширина × высота, у видео — ещё × секунды. null — размер не узнать. */
@@ -135,7 +136,7 @@ export async function estimateSteps(pool: pg.Pool | null, lp: LoadedPipeline, sh
 
 /** Оценка до запуска: секунды карты по шагам и отпечаток того, что будет запущено. */
 export async function quoteRun(pool: pg.Pool | null, config: Config, lp: LoadedPipeline, req: NewRun, fsMeta?: FsMeta): Promise<Price & { perStep: number[] }> {
-  const base = makeQuote(lp.pipeline, req, fsMeta, graphHash(lp.workflow))
+  const base = makeQuote(lp.pipeline, req, fsMeta, graphHash(lp.workflow), presetStamp(lp, req.preset))
   const input: RunInput = { pipeline: lp.pipeline.id, params: req.params ?? {}, items: req.items ?? [], vary: req.vary ?? null, save: req.save ?? null, ...(fsMeta && Object.keys(fsMeta).length ? { fsMeta } : {}) }
   const est = await estimateSteps(pool, lp, await shapeSteps(config, lp, input))
   const seconds = est.perStep.reduce((a, b) => a + b, 0)

@@ -32,6 +32,7 @@ import { itemOf, type RunInput } from './runs.ts'
 import { insertLoras } from './loras.ts'
 import { applyNodes } from './nodes.ts'
 import { mergeValues } from './effective.ts'
+import { checkRunVersion, runParams } from './prompt-presets.ts'
 import { placeOnce, readablePath, takenIn } from './guard.ts'
 import { fsBase, isFsItem, openFsInput } from './fsitems.ts'
 import { failureOf, StepFailure } from './failures.ts'
@@ -135,13 +136,14 @@ export function stepLimitMs(estSeconds: number, fromHistory: boolean, c: Config[
 /**
  * Граф для одного шага: копия графа пайплайна с подставленными значениями.
  * Значения сводит mergeValues: по умолчанию ← параметры ← набор (preset) ← набор шага ← файл, сид и вариант шага.
+ * У прогона с пресетом (шаг 13е) «параметры» — уже развёрнутые: скрытый промпт со словами человека и значения пресета.
  * Параметр адресуется заголовком ноды, не номером (docs/architecture.md).
  */
 export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Record<string, string | number>, outputPrefix: string): Workflow {
   const wf: Workflow = structuredClone(lp.workflow)
   const byTitle = new Map<string, Workflow[string]>()
   for (const node of Object.values(wf)) if (node._meta?.title) byTitle.set(node._meta.title, node)
-  const effective = mergeValues(lp.pipeline, input.params, values)
+  const effective = mergeValues(lp.pipeline, runParams(lp, input), values)
   for (const p of lp.pipeline.params) {
     const v = effective[p.name]
     if (v === undefined) continue
@@ -230,11 +232,14 @@ function inStep<T>(d: RunDeps, seq: number, attrs: Attributes, fn: () => Promise
 
 async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, run: Span): Promise<void> {
   const log = d0.log ?? (() => {})
-  const { rows } = await d0.pool.query<{ input: RunInput }>('SELECT input FROM runs WHERE id = $1', [lease.runId])
+  const { rows } = await d0.pool.query<{ input: RunInput; preset_version: string | null }>('SELECT input, preset_version FROM runs WHERE id = $1', [lease.runId])
   const input = rows[0]!.input
   run.setAttribute('sepia.pipeline.id', input.pipeline)
   const lp = d0.catalog.items.get(input.pipeline)
   if (!lp) throw new Error(`нет пайплайна «${input.pipeline}»`)
+  // Шаг 13е: пресет у воркера тот же, что при постановке, — иначе на карту ничего не идёт (каталоги сервера и воркера
+  // читаются каждый при своём старте и могут разойтись).
+  checkRunVersion(lp, input, rows[0]!.preset_version)
   const d: RunDeps = { ...d0, pipelineId: lp.pipeline.id, stepSpans: new Map() }
 
   // Корень записи: из save.root, по умолчанию outputs. Писать можно только в rw (запрос это уже проверил; здесь — на случай,

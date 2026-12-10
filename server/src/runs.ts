@@ -13,6 +13,8 @@ export const OWNER = '00000000-0000-0000-0000-000000000001'
 /** Что лежит в runs.input. Шаги считаются отсюда же, поэтому храним всё, из чего они получились. */
 export interface RunInput {
   pipeline: string
+  /** Пресет (шаг 13е): `params` тогда — слова человека и его незакреплённые значения; развёртка — у исполнителя. */
+  preset?: string
   params: Record<string, string | number>
   items: Array<string | number>
   vary: Vary | null
@@ -72,14 +74,18 @@ async function ring(pool: pg.Pool, runIds: string[]) {
  * Шаг 8: создание — спан `sepia.run.create` (PRODUCER: прогон — сообщение в очередь). Его контекст (`traceparent`)
  * пишется в событие `run.queued`: воркер возьмёт прогон позже, в другом процессе, и поставит на него ссылку. Это
  * «контекст в заголовках сообщения» из урока 07 — только сообщение здесь строка таблицы. Без телеметрии поля нет.
+ *
+ * Шаг 13е: `version` — версия входа (`presetVersion` из prompt-presets.ts), её считает тот, у кого каталог (сервер).
+ * Пишется в колонку `preset_version`, а не в `input`: `input` — что просили, версия — с чем приняли.
  */
-export function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
-  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote), { kind: SpanKind.PRODUCER })
+export function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, version?: string): Promise<Run> {
+  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote, version), { kind: SpanKind.PRODUCER })
 }
 
-async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
+async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, version?: string): Promise<Run> {
   const input: RunInput = {
     pipeline: pipeline.id,
+    ...(req.preset !== undefined ? { preset: req.preset } : {}),
     params: req.params ?? {},
     items: req.items ?? [],
     vary: req.vary ?? null,
@@ -94,8 +100,8 @@ async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: New
     const budget = req.budgetCredits ?? defaultBudget
     const over = quote !== undefined && quote.credits > budget
     const { rows } = await c.query(
-      `INSERT INTO runs (tenant_id, user_id, input, budget_credits, status) VALUES ($1, $1, $2, $3, $4) RETURNING id`,
-      [OWNER, input, budget, over ? 'waiting_approval' : 'queued'],
+      `INSERT INTO runs (tenant_id, user_id, input, budget_credits, status, preset_version) VALUES ($1, $1, $2, $3, $4, $5) RETURNING id`,
+      [OWNER, input, budget, over ? 'waiting_approval' : 'queued', version ?? null],
     )
     const runId: string = rows[0].id
     const n = stepCount(input)
@@ -132,7 +138,7 @@ const RUN_SELECT = `
   FROM runs r`
 
 interface RunRow {
-  id: string; status: RunStatus; input: RunInput; budget_credits: number; spent_credits: number; attempt: number; reclaims: number
+  id: string; status: RunStatus; input: RunInput; preset_version: string | null; budget_credits: number; spent_credits: number; attempt: number; reclaims: number
   cancel_requested: boolean; error: string | null; created_at: Date; updated_at: Date
   steps_total: number; steps_done: number; position: number | null; last_event: string | null
 }
@@ -160,6 +166,8 @@ function toRun(r: RunRow): Run {
     params: r.input.params,
     items: r.input.items,
     vary: r.input.vary,
+    preset: r.input.preset ?? null,
+    presetVersion: r.preset_version ?? null,
     save: r.input.save,
     loras: r.input.loras ?? [],
     nodes: r.input.nodes ?? {},

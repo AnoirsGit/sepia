@@ -159,6 +159,16 @@ export interface Pipeline {
    */
   presets?: Preset[]
   /**
+   * Пресеты из `presets.json` (шаг 13е) — как их видит клиент: что выбрать и чего не трогать. Текста скрытого
+   * промпта, строки preserve и значений здесь нет: они живут на сервере. Нет файла — поля нет.
+   */
+  promptPresets?: PromptPresetInfo[]
+  /**
+   * Версия пайплайна: та же формула, что у версии пресета (`PromptPresetInfo.version`), только без пресета —
+   * sha256 графа и привязки параметров к нодам с их умолчаниями. Её же получает `Run.presetVersion` прогона без пресета.
+   */
+  version?: string
+  /**
    * Свои LoRA: из какой папки `models/loras/<family>/` их можно брать и после какой ноды (по заголовку)
    * встраивать цепочку загрузчиков. Нет поля — пайплайн LoRA не принимает.
    */
@@ -192,6 +202,13 @@ export interface Run {
   params: Record<string, string | number>
   items: Array<string | number> // значения параметра `each`
   vary: Vary | null // сравнение вариантов, если прогон его просил
+  /** Пресет прогона (`NewRun.preset`, шаг 13е); null — без пресета. В `params` тогда лежат слова человека, а не развёрнутый промпт. */
+  preset: string | null
+  /**
+   * Версия входа (шаг 13е): sha256 канонического JSON пресета, графа и привязки параметров на момент постановки. У прогона
+   * без пресета — та же формула без пресета (версия пайплайна). null — прогон старше шага 13е.
+   */
+  presetVersion: string | null
   loras: LoraUse[]
   nodes: NodeEdits // правки литералов графа; у прогонов без них — {}
   /** Имя на диске → как файл назывался у человека. Чтобы показывать «cafe.png», а не uuid. */
@@ -351,6 +368,12 @@ export interface ComfyQueue {
 
 export interface NewRun {
   pipelineId: string
+  /**
+   * Пресет пайплайна (шаг 13е): id из `Pipeline.promptPresets`. Слова человека — `params.prompt`: сервер вставит их в
+   * скрытый промпт на место `{user}`. Закреплённые пресетом параметры, правки нод и свои LoRA с пресетом — 422
+   * `preset_locked`; набор (`params.preset`) вместе с пресетом не бывает.
+   */
+  preset?: string
   params: Record<string, string | number> // общие для всех шагов
   /** Значения параметра `each`: имена загруженных файлов или сиды. Сколько значений — столько шагов. */
   items?: Array<string | number>
@@ -538,6 +561,35 @@ export interface Preset {
   label: string // подпись в форме и в сравнении
   hint?: string
   values: Record<string, string | number>
+}
+
+/**
+ * Пресет (шаг 13е, `pipelines/<id>/presets.json`): человек даёт файл и пару слов, сервер разворачивает их в скрытый
+ * промпт и зафиксированные параметры. Не путать с набором (`Preset`, поле `presets` в pipeline.json): набор — видимые
+ * значения полей формы, их видно в API и можно поправить; пресет — контракт сервера: промпт наружу не отдаётся, а
+ * закреплённое (`locked`) запрос поменять не может.
+ */
+export interface PromptPreset {
+  id: string // [a-z0-9_-]{1,40}; в прогоне — `Run.preset`
+  title: string // подпись для человека и агента
+  hint?: string
+  /** Шаблон скрытого промпта; `{user}` — место для слов человека (`params.prompt`). Без `{user}` параметр `prompt` закреплён. */
+  prompt: string
+  /** «Preserve: …» — что модели сохранить. Ложится последней строкой после промпта. */
+  preserve?: string
+  /** Значения параметров пайплайна поверх умолчаний. Не закреплённые человек может перекрыть своими. */
+  params: Record<string, string | number>
+  /** Параметры, которые человек не меняет: такое имя в `params` или `vary` запроса — 422 `preset_locked`. */
+  locked: string[]
+}
+
+/** Пресет, как его отдаёт API: без промпта, preserve и значений. `version` — та, что запишется в `Run.presetVersion`. */
+export interface PromptPresetInfo {
+  id: string
+  title: string
+  hint?: string
+  locked: string[]
+  version: string
 }
 
 export interface Vary {

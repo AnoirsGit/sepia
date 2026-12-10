@@ -77,7 +77,7 @@ function validateVary(p: Pipeline, vary: Vary, models?: ModelCheck, loras?: Mode
 }
 
 /** Список ошибок проверки параметров по описанию пайплайна; пусто — параметры годны. */
-export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (name: string) => string | undefined; models?: ModelCheck; loras?: ModelCheck; roots?: Root[] } = {}): string[] {
+export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (name: string) => string | undefined; models?: ModelCheck; loras?: ModelCheck; roots?: Root[]; supplied?: ReadonlySet<string> } = {}): string[] {
   const errors: string[] = []
   const params = req.params ?? {}
   const items = req.items ?? []
@@ -96,8 +96,9 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (n
     const isEach = p.each?.param === spec.name
     const value = params[spec.name]
     // Параметр `each` задаётся списком items, а варьируемый — списком vary.values: отдельного значения не требуем.
+    // Значение даёт набор или пресет (`opts.supplied`, шаг 13е) — тоже не требуем.
     if (value === undefined || value === '') {
-      if (spec.required && !(isEach && items.length > 0) && vary?.param !== spec.name && !presetSupplies(p, req, spec.name)) errors.push(`нет обязательного параметра «${spec.name}» (${spec.label})`)
+      if (spec.required && !(isEach && items.length > 0) && vary?.param !== spec.name && !presetSupplies(p, req, spec.name) && !opts.supplied?.has(spec.name)) errors.push(`нет обязательного параметра «${spec.name}» (${spec.label})`)
       continue
     }
     const err = checkValue(spec, value, `«${spec.name}»`, opts.models, opts.loras)
@@ -112,15 +113,15 @@ export type Price = Omit<Quote, 'budget'>
 
 /**
  * `fsMeta` — размер и время правки входов с этого ПК: заменили файл — хеш другой, и согласие на цену не подойдёт.
- * `graph` — отпечаток графа пайплайна (шаг 5): поправили граф — хеш другой. Секунды здесь — из описания пайплайна;
- * оценку по своей истории поверх этого считает `estimate.ts`.
+ * `graph` — отпечаток графа пайплайна (шаг 5): поправили граф — хеш другой. `preset` — id и версия пресета (шаг 13е):
+ * поправили пресет — хеш другой. Секунды здесь — из описания пайплайна; оценку по своей истории поверх этого считает `estimate.ts`.
  */
-export function makeQuote(p: Pipeline, req: NewRun, fsMeta?: FsMeta, graph?: string): Price {
+export function makeQuote(p: Pipeline, req: NewRun, fsMeta?: FsMeta, graph?: string, preset?: { id: string; version: string }): Price {
   // Шагов «файлы × варианты»: шаг seq = i × V + v + 1 (docs/architecture.md, «База»).
   const steps = Math.max(1, req.items?.length ?? 0) * (req.vary?.values.length ?? 1)
   const seconds = p.estSeconds * steps
   const paramsHash = createHash('sha256')
-    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}), ...(req.loras?.length ? { loras: req.loras } : {}), ...(req.nodes && Object.keys(req.nodes).length ? { nodes: req.nodes } : {}), ...(fsMeta && Object.keys(fsMeta).length ? { fs: fsMeta } : {}), ...(graph ? { graph } : {}) }))
+    .update(canonical({ pipelineId: p.id, params: req.params ?? {}, items: req.items ?? [], ...(req.vary ? { vary: req.vary } : {}), ...(req.save ? { save: req.save } : {}), ...(req.loras?.length ? { loras: req.loras } : {}), ...(req.nodes && Object.keys(req.nodes).length ? { nodes: req.nodes } : {}), ...(fsMeta && Object.keys(fsMeta).length ? { fs: fsMeta } : {}), ...(graph ? { graph } : {}), ...(preset ? { preset } : {}) }))
     .digest('hex')
   return { credits: seconds, seconds, steps, basis: 'manifest', samples: 0, paramsHash }
 }
