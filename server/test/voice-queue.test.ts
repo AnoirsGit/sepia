@@ -42,11 +42,17 @@ const dirInDefault = {
   params: [...sayVoice.params, { name: 'recipe', type: 'text', label: 'Рецепт', node: 'job', input: 'recipe', default: '{dir}/recipes/a.json' }],
 }
 
+/**
+ * Оценка по знакам: у строк нет мегапикселей, их «размер» — число знаков. Пока своей истории нет, секунды карты на
+ * знак — из описания (`estPerChar`); `estSeconds` — для шага, размер которого неизвестен, у строк он не нужен.
+ */
+const perChar = { ...sayVoice, id: 'per-char', estSeconds: 7, estPerChar: 0.25 }
+
 before(async () => {
   db = await testDb()
   const base = await mkdtemp(join(tmpdir(), 'sepia-9g-'))
   foreign = join(base, 'client', 'sepia-pipelines')
-  for (const p of [sayVoice, dirInDefault]) {
+  for (const p of [sayVoice, dirInDefault, perChar]) {
     await mkdir(join(foreign, p.id), { recursive: true })
     await writeFile(join(foreign, p.id, 'pipeline.json'), JSON.stringify(p))
   }
@@ -92,4 +98,13 @@ test('голос из чужой папки идёт через очередь: 
   assert.deepEqual(d.steps.map((s) => s.status), ['succeeded', 'succeeded'], d.steps.map((s) => s.error).join('; '))
   // Подделка пишет 0,1 с тишины на знак: 4 и 10 знаков → 0,4 и 1 с (длину меряет ffprobe по файлу).
   assert.deepEqual(d.steps.map((s) => s.result?.seconds), [0.4, 1])
+})
+
+test('оценка строки — по числу знаков: секунды на знак из описания × знаки строки, с округлением вверх у каждой строки', async () => {
+  assert.ok(catalog.items.has('per-char'), catalog.problems.join('\n'))
+  const res = await app.inject({ method: 'POST', url: '/quote', payload: { pipelineId: 'per-char', params: {}, items: ['Раз.', 'Два слова.', 'Три слова тут.'] } })
+  assert.equal(res.statusCode, 200, res.body)
+  // 4, 10 и 14 знаков по 0,25 с: 1, 2,5 → 3 и 3,5 → 4 секунды карты; всего 8. По `estSeconds` было бы 7 × 3 = 21.
+  assert.equal(res.json().credits, 8)
+  assert.equal(res.json().basis, 'manifest')
 })
