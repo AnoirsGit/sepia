@@ -16,8 +16,10 @@
     "studio": "remotion studio src/remotion/index.ts"
   },
   "dependencies": {
+    "@remotion/bundler": "4.0.549",
     "@remotion/cli": "4.0.549",
     "@remotion/media": "4.0.549",
+    "@remotion/renderer": "4.0.549",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "remotion": "4.0.549"
