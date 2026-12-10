@@ -8,10 +8,11 @@ import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { decide, newMemory, tick, type ComfyView, type Decision, type GateIO, type GateTimes, type Inputs, type Memory, type UnitInfo } from '../src/gate.ts'
 import { dbStore, gpuMemory } from '../src/gate-io.ts'
-import type { Publish } from '../src/executor.ts'
+import { publish, type Publish } from '../src/executor.ts'
 import { claim, finish } from '../src/lease.ts'
 import { createRun } from '../src/runs.ts'
 import { loadPipelines, type Catalog } from '../src/pipelines.ts'
@@ -255,6 +256,44 @@ test('ШАГ 9в: воркер берёт прогон-команду, когд�
     assert.equal(waiting.run.status, 'queued')
     assert.equal(waiting.run.attempt, 0, 'картинку не брали ни разу')
     assert.deepEqual(waiting.steps.map((s) => s.status), ['pending'])
+  } finally {
+    await w.stop()
+  }
+})
+
+/** Строка executors так, как её пишет gate: состояние ComfyUI и память карты по nvidia-smi (МиБ), пульс — сейчас. */
+const gateSays = (name: string, state: Publish['state'], usedMb: number, totalMb = 16_384) =>
+  publish(db!.pool, name, { state, reason: '', since: Date.now(), owned: false, vramUsedMb: usedMb, vramTotalMb: totalMb, queue: [] })
+/** Папки попыток прогона: `data/work/<прогон>/<шаг>-<n>` — есть папка, значит, программу запускали. */
+const workOf = (runId: string) => join(dataDir, 'work', runId)
+
+test('ШАГ 9в: памяти карты не хватает — голос ждёт с причиной, программа не запущена, ничего не списано; память освободилась — готов', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const name = `9в-память-${process.pid}`
+  // Голосу нужно 4 ГБ (vramGb). Карта 16 ГБ, занято 15: свободен 1 ГБ. ComfyUI спит — карту держит кто-то ещё.
+  await gateSays(name, 'sleeping', 15_360)
+  const say = await speech(['Раз.'])
+  const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: '600' }), 'память')
+  try {
+    const why = 'жду память карты: нужно 4 ГБ, свободно 1 из 16 ГБ'
+    assert.ok(await until(async () => (await seen(say.id)).run.reason === why, 10_000), `${(await seen(say.id)).run.reason}\n${w.log()}`)
+    await sleep(2500) // воркер не крутится «взял — отпустил»: пока памяти нет, прогон не берут вовсе
+    let r = await seen(say.id)
+    assert.equal(r.run.status, 'queued')
+    assert.equal(r.run.reason, why)
+    assert.equal(r.run.attempt, 0, 'не брали ни разу')
+    assert.equal(r.run.spentCredits, 0, 'ничего не списано')
+    assert.equal(existsSync(workOf(say.id)), false, 'программа не запускалась')
+    // Память держит ComfyUI, запущенный руками: в причине — что его не трогаем (выгружать его вправе только владелец).
+    await gateSays(name, 'external', 15_360)
+    assert.ok(await until(async () => (await seen(say.id)).run.reason === `${why} · ComfyUI запущен не нами — его не трогаю`, 20_000), `${(await seen(say.id)).run.reason}`)
+    // Владелец закрыл свой ComfyUI: занято 1 ГБ из 16 — голос идёт.
+    await gateSays(name, 'sleeping', 1024)
+    assert.ok(await until(async () => (await seen(say.id)).run.status === 'succeeded', 30_000), w.log())
+    r = await seen(say.id)
+    assert.deepEqual(r.steps.map((s) => [s.status, s.result?.kind]), [['succeeded', 'audio']])
+    assert.equal(r.run.reason, null)
   } finally {
     await w.stop()
   }
