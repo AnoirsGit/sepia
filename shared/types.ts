@@ -290,8 +290,10 @@ export interface RunEvent {
   type:
     | 'run.queued' // payload.steps; с телеметрией ещё payload.traceparent — контекст спана создания по W3C (шаг 8)
     | 'run.claimed'
-    | 'run.waiting_comfy' // нет связи с ComfyUI: прогон отпущен назад в очередь, не провален (payload.since — с какого часа)
+    | 'run.waiting_comfy' // ComfyUI не готов (нет связи, запускается) или пауза «Играю до …»: прогон в очереди, не провален (payload.reason, payload.since — с какого часа)
     | 'run.comfy_back' // ComfyUI снова отвечает: прежняя причина ожидания снята
+    | 'run.waiting_memory' // прогону-команде не хватает памяти карты или она неизвестна (шаг 9в): прогон в очереди, не провален; payload.reason — «жду память карты: нужно N ГБ, свободно M из T ГБ», payload.since. В телеметрии — событие sepia.run.waiting_memory, исход waiting_memory
+    | 'run.memory_back' // памяти карты снова хватает: прежняя причина ожидания снята
     | 'run.reclaimed' // прогон подобрал другой воркер после смерти прежнего
     | 'run.planned' // имена файлов результата посчитаны и записаны в журнал (шаг 0): при продолжении берутся оттуда
     | 'step.submitted'

@@ -42,7 +42,8 @@ await workerLoop(pool, {
         ? commandReadiness(pool, config.executorName, config.gate.staleMs, p.vramGb) // команде — память карты, а не ComfyUI
         : gateReadiness(pool, config.executorName, config.gate.staleMs, () => comfyReady(config.comfyUrl))
     },
-    waiting: (e: unknown) => (e instanceof ComfyUnreachable || e instanceof RunPaused || e instanceof MemoryShort ? e.message : null),
+    waiting: (e: unknown) => (e instanceof MemoryShort ? { reason: e.message, event: 'run.waiting_memory' as const }
+      : e instanceof ComfyUnreachable || e instanceof RunPaused ? e.message : null),
   } : {}),
   log,
   work:

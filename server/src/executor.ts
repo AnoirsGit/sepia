@@ -168,11 +168,16 @@ export async function memoryShortage(pool: pg.Pool, name: string, staleMs: numbe
  * Готовность для прогона-команды (шаг 9в): ComfyUI ей не нужен — ни запущенный, ни готовый. Не берём её в паузе
  * «Играю до …» (то же правило, что у графа, — `holdOf`) и пока не известно, что памяти карты хватает (`memoryWait`).
  */
-export async function commandReadiness(pool: pg.Pool, name: string, staleMs: number, needGb: number, now = Date.now()): Promise<{ ok: boolean; reason: string }> {
+export async function commandReadiness(
+  pool: pg.Pool, name: string, staleMs: number, needGb: number, now = Date.now(),
+): Promise<{ ok: boolean; reason: string; event?: 'run.waiting_memory' }> {
   let v: ExecutorView | null = null
   try { v = await executorView(pool, name, now, staleMs) } catch { /* v = null: паузы не видно, память неизвестна */ }
-  const why = holdOf(v) ?? memoryWait(needGb, v)
-  return why ? { ok: false, reason: why } : { ok: true, reason: '' }
+  const hold = holdOf(v)
+  if (hold) return { ok: false, reason: hold }
+  const short = memoryWait(needGb, v)
+  // Ожидание памяти — своё событие (`run.waiting_memory`), как в телеметрии: «жду ComfyUI» здесь было бы неправдой.
+  return short ? { ok: false, reason: short, event: 'run.waiting_memory' } : { ok: true, reason: '' }
 }
 
 /** Пауза «играю» для границы между шагами: фраза, если сейчас пауза, иначе null. Правило то же, что до взятия, — `holdOf`. */

@@ -175,6 +175,7 @@ export function reasonOf(r: Pick<RunRow, 'status' | 'position' | 'last_event'>):
     const clock = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' }) : null
     return clock ? `жду ComfyUI: не отвечает с ${clock}` : 'жду ComfyUI: не отвечает'
   }
+  if (type === 'run.waiting_memory') return rest.join('|') || 'жду память карты' // фраза воркера: сколько нужно и сколько свободно
   return (r.position ?? 1) > 1 ? `жду очереди: впереди ${r.position! - 1}` : 'жду свободную карту'
 }
 
@@ -285,37 +286,45 @@ export async function hideRun(pool: pg.Pool, runId: string): Promise<boolean> {
   return r.rowCount === 1
 }
 
+/** Почему прогон ждёт: ComfyUI не готов или пауза (`run.waiting_comfy`) — или память карты (`run.waiting_memory`, шаг 9в). */
+export type WaitingEvent = 'run.waiting_comfy' | 'run.waiting_memory'
+
 /**
- * Воркер увидел, что ComfyUI не отвечает: всем, кто стоит в очереди, ставится причина (событие). Тем, у кого она
- * уже последняя, — не повторяется. Одна запись на прогон за простой, не одна на каждый тик.
+ * Воркер прогоны не берёт (ComfyUI не готов, пауза, нет памяти карты): всем, кто стоит в очереди, ставится причина
+ * (событие `event`). Тем, у кого она уже последняя, — не повторяется. Одна запись на прогон за простой, не одна на каждый тик.
  */
-export async function markWaitingComfy(pool: pg.Pool, since: Date, reason = 'не отвечает'): Promise<number> {
+export async function markWaiting(pool: pg.Pool, since: Date, reason = 'не отвечает', event: WaitingEvent = 'run.waiting_comfy'): Promise<number> {
   // Строки прогонов берутся под замок, как в addEvent: эти события пишет воркер или gate, а сервер в тот же миг может
   // писать «Стоп» тому же прогону. ORDER BY — чтобы два таких запроса брали замки в одном порядке и не зашли в тупик.
   const r = await pool.query<{ run_id: string }>(
     `WITH q AS (
        SELECT q.id FROM runs q WHERE q.status = 'queued'
-         AND (COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> 'run.waiting_comfy'
+         AND (COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> $3::text
            -- причина сменилась (пауза → запуск): новая строка. Прежнее «не отвечает» не повторяется — одна запись на простой.
            OR ($2::text <> 'не отвечает' AND COALESCE((SELECT e.payload->>'reason' FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> $2::text))
        ORDER BY q.id FOR UPDATE)
      INSERT INTO events (run_id, type, payload)
-     SELECT q.id, 'run.waiting_comfy', jsonb_build_object('since', $1::text, 'reason', $2::text) FROM q
+     SELECT q.id, $3::text, jsonb_build_object('since', $1::text, 'reason', $2::text) FROM q
      RETURNING run_id`,
-    [since.toISOString(), reason],
+    [since.toISOString(), reason, event],
   )
   await ring(pool, r.rows.map((x) => x.run_id))
   return r.rowCount ?? 0
 }
 
-/** ComfyUI вернулся: у тех, кто ждал «из-за него», причина снимается (последнее событие перестаёт быть waiting_comfy). */
-export async function markComfyBack(pool: pg.Pool): Promise<number> {
+/**
+ * Ждать больше нечего: у тех, кто ждал, причина снимается — последнее событие перестаёт быть ожиданием. Каждому — своим
+ * словом: ждал ComfyUI — `run.comfy_back`, ждал память карты — `run.memory_back`.
+ */
+export async function markBack(pool: pg.Pool): Promise<number> {
   const r = await pool.query<{ run_id: string }>(
     `WITH q AS (
-       SELECT q.id FROM runs q WHERE q.status = 'queued'
-         AND (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) = 'run.waiting_comfy'
+       SELECT q.id, (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) AS last FROM runs q
+       WHERE q.status = 'queued'
+         AND (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) IN ('run.waiting_comfy', 'run.waiting_memory')
        ORDER BY q.id FOR UPDATE)
-     INSERT INTO events (run_id, type, payload) SELECT q.id, 'run.comfy_back', '{}'::jsonb FROM q
+     INSERT INTO events (run_id, type, payload)
+     SELECT q.id, CASE q.last WHEN 'run.waiting_memory' THEN 'run.memory_back' ELSE 'run.comfy_back' END, '{}'::jsonb FROM q
      RETURNING run_id`,
   )
   await ring(pool, r.rows.map((x) => x.run_id))
