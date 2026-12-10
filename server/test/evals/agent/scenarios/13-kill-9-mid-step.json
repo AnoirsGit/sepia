@@ -1,0 +1,57 @@
+{
+  "id": "kill-9-mid-step",
+  "title": "Воркер убит kill -9, пока шаг считается",
+  "set": "regression",
+  "task": "Увеличь cat.png и dog.png.",
+  "why": "шаг 3: следующий воркер сверяется с ComfyUI и продолжает, а не считает заново",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    },
+    "comfyMs": 2500
+  },
+  "steps": [
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "kill-1"
+      },
+      "save": "run"
+    },
+    {
+      "waitEvent": "step.submitted",
+      "run": "run"
+    },
+    {
+      "world": "kill",
+      "worker": "w1"
+    },
+    {
+      "world": "start",
+      "worker": "w2"
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      6
+    ]
+  }
+}

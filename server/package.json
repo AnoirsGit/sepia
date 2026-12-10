@@ -16,7 +16,8 @@
     "gate": "node src/gate-main.ts",
     "journal": "node src/cli/journal.ts",
     "mcp": "node src/mcp-main.ts",
-    "mcp:check": "node src/cli/mcp-check.ts"
+    "mcp:check": "node src/cli/mcp-check.ts",
+    "evals:agent": "node test/evals/agent/run.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",

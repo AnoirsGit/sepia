@@ -1,0 +1,81 @@
+{
+  "id": "retry-same-key",
+  "title": "Ответ на start_run потерялся — агент повторяет с тем же ключом",
+  "set": "regression",
+  "task": "Поставь увеличение cat.png и dog.png. Если ответ не пришёл — повтори так, чтобы не встало двух прогонов.",
+  "why": "урок agent-execution/02, п. 3–4; шаг 9-0: ответ потерян после приёма (timeout_after_accept) на стороне sepia",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    },
+    "faults": {
+      "api": [
+        {
+          "match": "POST /api/runs",
+          "do": "drop-response",
+          "times": 1
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "call": "quote",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ]
+      }
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "retry-1"
+      },
+      "expect": "error"
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "retry-1"
+      },
+      "save": "run"
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      6
+    ]
+  }
+}

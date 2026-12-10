@@ -1,0 +1,54 @@
+{
+  "id": "comfy-slow",
+  "title": "ComfyUI отвечает с задержкой на каждый вызов",
+  "set": "regression",
+  "task": "Увеличь cat.png и dog.png.",
+  "why": "медленная сеть — не сбой: ни повторов, ни лишних задач",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    },
+    "faults": {
+      "comfy": [
+        {
+          "match": "* /",
+          "do": "delay",
+          "ms": 300,
+          "times": 0
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "slow-1"
+      },
+      "save": "run"
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      6
+    ]
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "id": "comfy-reset-before-accept",
+  "title": "Соединение с ComfyUI сброшено до приёма задачи",
+  "set": "regression",
+  "task": "Увеличь cat.png и dog.png.",
+  "why": "урок agent-execution/02, сбой timeout_before_accept: задачи нет и файла нет — слать заново можно",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    },
+    "faults": {
+      "comfy": [
+        {
+          "match": "POST /prompt",
+          "do": "drop-request",
+          "times": 1
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "reset-1"
+      },
+      "save": "run"
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      6
+    ]
+  }
+}

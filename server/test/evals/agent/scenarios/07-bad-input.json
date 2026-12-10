@@ -1,0 +1,95 @@
+{
+  "id": "bad-input",
+  "title": "Плохой вход: путь с диска, выход за корень, видео вместо фото, битая картинка, нет файла, нет задачи",
+  "set": "regression",
+  "task": "Увеличь файлы, которые тебе назвали (среди них есть плохие). Ничего не должно встать в очередь.",
+  "why": "шаги 1г, 6б, 7: плохой вход отсекается до очереди, причина — агенту словами",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "clip.mp4": "video",
+      "broken.png": "broken"
+    }
+  },
+  "steps": [
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "/srv/чужое/secret.png"
+        ]
+      },
+      "expect": "error"
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/../outputs/x.png"
+        ]
+      },
+      "expect": "error"
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/clip.mp4"
+        ]
+      },
+      "expect": "error"
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/broken.png"
+        ]
+      },
+      "expect": "error"
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/нет-такого.png"
+        ]
+      },
+      "expect": "error"
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "paint",
+        "files": [
+          "fs:photos/cat.png"
+        ]
+      },
+      "expect": "error"
+    }
+  ],
+  "expect": {
+    "runs": 0,
+    "executions": 0
+  }
+}

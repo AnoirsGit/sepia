@@ -1,0 +1,73 @@
+{
+  "id": "happy-path",
+  "title": "Весь путь: файлы в корне → цена → постановка → ожидание → результаты",
+  "set": "regression",
+  "task": "Увеличь фото cat.png и dog.png из корня photos моделью 4x-UltraSharp, дождись и скажи, где лежат результаты.",
+  "why": "шаг 7: путь агента без поломок — эталонное решение (урок 09, п. 1): задача решаема, оценщик настроен",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    }
+  },
+  "steps": [
+    {
+      "call": "list_tasks"
+    },
+    {
+      "call": "list_files",
+      "args": {
+        "root": "photos",
+        "path": ""
+      }
+    },
+    {
+      "call": "quote",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ]
+      }
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "happy-1"
+      },
+      "save": "run"
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    },
+    {
+      "call": "get_results",
+      "args": {
+        "runId": "$run"
+      }
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      6
+    ]
+  }
+}

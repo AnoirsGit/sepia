@@ -1,0 +1,53 @@
+{
+  "id": "comfy-lost-submit-response",
+  "title": "ComfyUI принял задачу, а ответ на POST /prompt потерялся",
+  "set": "regression",
+  "task": "Увеличь cat.png и dog.png.",
+  "why": "урок agent-execution/02, сбой timeout_after_accept: сверка по номеру задачи, а не повтор",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    },
+    "faults": {
+      "comfy": [
+        {
+          "match": "POST /prompt",
+          "do": "drop-response",
+          "times": 1
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "lost-1"
+      },
+      "save": "run"
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      6
+    ]
+  }
+}

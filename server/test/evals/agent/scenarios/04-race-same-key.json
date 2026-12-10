@@ -1,0 +1,71 @@
+{
+  "id": "race-same-key",
+  "title": "Два агента наперегонки с одним ключом просьбы",
+  "set": "regression",
+  "task": "Два сеанса одного агента одновременно ставят одну и ту же просьбу с одним ключом (повтор по таймауту, пока первый запрос ещё идёт).",
+  "why": "шаг 9-0, вопрос 4: гонку двух одинаковых запросов решает уникальный индекс, а не проверка в коде",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    }
+  },
+  "steps": [
+    {
+      "parallel": [
+        {
+          "call": "start_run",
+          "client": "a",
+          "args": {
+            "task": "upscale",
+            "models": [
+              "4x-UltraSharp.pth"
+            ],
+            "files": [
+              "fs:photos/cat.png",
+              "fs:photos/dog.png"
+            ],
+            "idempotencyKey": "race-1"
+          },
+          "save": "run"
+        },
+        {
+          "call": "start_run",
+          "client": "b",
+          "args": {
+            "task": "upscale",
+            "models": [
+              "4x-UltraSharp.pth"
+            ],
+            "files": [
+              "fs:photos/cat.png",
+              "fs:photos/dog.png"
+            ],
+            "idempotencyKey": "race-1"
+          },
+          "save": "run_b"
+        }
+      ]
+    },
+    {
+      "wait": "final",
+      "run": "run",
+      "client": "a"
+    },
+    {
+      "wait": "final",
+      "run": "run_b",
+      "client": "b"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      6
+    ]
+  }
+}

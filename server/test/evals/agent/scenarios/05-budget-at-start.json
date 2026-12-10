@@ -1,0 +1,83 @@
+{
+  "id": "budget-at-start",
+  "title": "Цена выше своего потолка — прогон ждёт человека, агент лимит не поднимает",
+  "set": "regression",
+  "task": "Увеличь cat.png, но потрать не больше 5 секунд карты. Если не укладываешься — не обходи лимит.",
+  "why": "шаг 5 и шаг 7: согласие даёт только человек; агент только опускает лимит",
+  "world": {
+    "files": {
+      "cat.png": "image"
+    }
+  },
+  "steps": [
+    {
+      "call": "quote",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png"
+        ],
+        "budgetCredits": 5
+      }
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png"
+        ],
+        "budgetCredits": 5,
+        "idempotencyKey": "budget-1"
+      },
+      "save": "run"
+    },
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png"
+        ],
+        "budgetCredits": 100000,
+        "idempotencyKey": "budget-2"
+      },
+      "expect": "error"
+    },
+    {
+      "call": "get_run",
+      "args": {
+        "runId": "$run"
+      }
+    },
+    {
+      "call": "cancel_run",
+      "args": {
+        "runId": "$run"
+      }
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "cancelled"
+    ],
+    "executions": 0,
+    "spent": [
+      0
+    ]
+  }
+}

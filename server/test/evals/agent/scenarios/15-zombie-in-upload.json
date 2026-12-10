@@ -1,0 +1,75 @@
+{
+  "id": "zombie-in-upload",
+  "title": "Воркер заморожен посреди загрузки входа и оживает после захвата другим",
+  "set": "regression",
+  "task": "Увеличь cat.png.",
+  "why": "шаг 1 и шаг 2: опоздавший не должен ни отправить задачу второй раз, ни списать её второй раз",
+  "world": {
+    "files": {
+      "cat.png": "image"
+    },
+    "comfyMs": 2000,
+    "settleMs": 3000,
+    "faults": {
+      "comfy": [
+        {
+          "match": "POST /upload/image",
+          "do": "delay",
+          "ms": 4000,
+          "times": 1
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png"
+        ],
+        "idempotencyKey": "zu-1"
+      },
+      "save": "run"
+    },
+    {
+      "world": "inflight",
+      "link": "comfy",
+      "match": "POST /upload/image"
+    },
+    {
+      "world": "pause",
+      "worker": "w1"
+    },
+    {
+      "world": "start",
+      "worker": "w2"
+    },
+    {
+      "waitEvent": "run.reclaimed",
+      "run": "run"
+    },
+    {
+      "world": "resume",
+      "worker": "w1"
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 1,
+    "spent": [
+      3
+    ]
+  }
+}

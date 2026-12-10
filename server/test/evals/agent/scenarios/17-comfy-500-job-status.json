@@ -1,0 +1,55 @@
+{
+  "id": "comfy-500-job-status",
+  "title": "ComfyUI один раз ответил 500 на вопрос «что с задачей»",
+  "set": "capability",
+  "task": "Увеличь cat.png и dog.png.",
+  "why": "урок agent-execution/02: «не знаю» от провайдера — не провал шага; задача на карте идёт дальше",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    },
+    "comfyMs": 600,
+    "faults": {
+      "comfy": [
+        {
+          "match": "GET /api/jobs/",
+          "do": "status",
+          "status": 500,
+          "times": 1
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "j500-1"
+      },
+      "save": "run"
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      6
+    ]
+  }
+}

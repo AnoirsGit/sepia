@@ -1,0 +1,76 @@
+{
+  "id": "two-agents-two-workers",
+  "title": "Два агента ставят разные прогоны, два воркера: карта одна",
+  "set": "regression",
+  "task": "Два агента одновременно увеличивают каждый свою картинку.",
+  "why": "шаг 1б: одна карта — один прогон; шаг 1: FOR UPDATE SKIP LOCKED — каждый прогон взят одним воркером",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    },
+    "workers": [
+      "w1",
+      "w2"
+    ]
+  },
+  "steps": [
+    {
+      "parallel": [
+        {
+          "call": "start_run",
+          "client": "a",
+          "args": {
+            "task": "upscale",
+            "models": [
+              "4x-UltraSharp.pth"
+            ],
+            "files": [
+              "fs:photos/cat.png"
+            ],
+            "idempotencyKey": "a-1"
+          },
+          "save": "run_a"
+        },
+        {
+          "call": "start_run",
+          "client": "b",
+          "args": {
+            "task": "upscale",
+            "models": [
+              "4x-UltraSharp.pth"
+            ],
+            "files": [
+              "fs:photos/dog.png"
+            ],
+            "idempotencyKey": "b-1"
+          },
+          "save": "run_b"
+        }
+      ]
+    },
+    {
+      "wait": "final",
+      "run": "run_a",
+      "client": "a"
+    },
+    {
+      "wait": "final",
+      "run": "run_b",
+      "client": "b"
+    }
+  ],
+  "expect": {
+    "runs": 2,
+    "status": [
+      "succeeded",
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      3,
+      3
+    ],
+    "exclusive": true
+  }
+}

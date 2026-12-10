@@ -1,0 +1,55 @@
+{
+  "id": "comfy-500-history",
+  "title": "ComfyUI отвечает 500 на опрос истории",
+  "set": "regression",
+  "task": "Увеличь cat.png и dog.png.",
+  "why": "разовая ошибка опроса — не повод слать задачу заново: ждём, пока история ответит",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    },
+    "comfyMs": 600,
+    "faults": {
+      "comfy": [
+        {
+          "match": "GET /history/",
+          "do": "status",
+          "status": 500,
+          "times": 6
+        }
+      ]
+    }
+  },
+  "steps": [
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "h500-1"
+      },
+      "save": "run"
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "succeeded"
+    ],
+    "executions": 2,
+    "spent": [
+      6
+    ]
+  }
+}

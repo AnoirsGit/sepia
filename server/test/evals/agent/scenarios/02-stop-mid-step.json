@@ -1,0 +1,52 @@
+{
+  "id": "stop-mid-step",
+  "title": "«Стоп», пока шаг считается на карте",
+  "set": "regression",
+  "task": "Поставь увеличение cat.png и dog.png, а когда первая картинка пойдёт на карту — останови прогон: он больше не нужен.",
+  "why": "шаг 4: «Стоп» доходит до провайдера, отработанное списано, недоделанное не начинается",
+  "world": {
+    "files": {
+      "cat.png": "image",
+      "dog.png": "image"
+    },
+    "comfyMs": 4000
+  },
+  "steps": [
+    {
+      "call": "start_run",
+      "args": {
+        "task": "upscale",
+        "models": [
+          "4x-UltraSharp.pth"
+        ],
+        "files": [
+          "fs:photos/cat.png",
+          "fs:photos/dog.png"
+        ],
+        "idempotencyKey": "stop-1"
+      },
+      "save": "run"
+    },
+    {
+      "waitEvent": "step.submitted",
+      "run": "run"
+    },
+    {
+      "call": "cancel_run",
+      "args": {
+        "runId": "$run"
+      }
+    },
+    {
+      "wait": "final",
+      "run": "run"
+    }
+  ],
+  "expect": {
+    "runs": 1,
+    "status": [
+      "cancelled"
+    ],
+    "executions": 1
+  }
+}
