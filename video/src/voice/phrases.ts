@@ -80,11 +80,12 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * поэтому термин в кавычках тоже находится. Длинные термины раньше коротких: иначе `toml` съел бы
  * хвост `pyproject.toml`, и длинное чтение уже не нашлось бы.
  */
-export function applyLexicon(text: string, lexicon: LexiconTerm[]): string {
+export function applyLexicon(text: string, lexicon: LexiconTerm[], ignoreCase = false): string {
   const longestFirst = [...lexicon].sort((a, b) => b.written.length - a.written.length)
   let result = text
   for (const term of longestFirst) {
-    const pattern = new RegExp(BEFORE + escapeRegExp(term.written) + AFTER, 'gu')
+    // Без регистра — только для проверки распознаванием: Whisper пишет «Sdk» и «sdk» там, где в тексте «SDK».
+    const pattern = new RegExp(BEFORE + escapeRegExp(term.written) + AFTER, ignoreCase ? 'giu' : 'gu')
     result = result.replace(pattern, () => term.spoken) // функцией: знак «$» в чтении не должен значить подстановку
   }
   return result

@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import type { RunCommand, SpeechTools, VoiceLine, VoiceTrack } from '../src/contract.ts'
 import { splitCaptions } from '../src/film/captions.ts'
 import { makeAlignVoice, spokenWords, wordTimings } from '../src/voice/align.ts'
-import { cer, checkVoice, judge, missingRun } from '../src/voice/asr.ts'
+import { cer, checkVoice, judge, lostWords } from '../src/voice/asr.ts'
 import { silenceWav } from '../src/voice/wav.ts'
 
 const tools: SpeechTools = { python: '/opt/speech/bin/python', device: 'cpu' }
@@ -20,23 +20,30 @@ test('CER: правки по буквам на длину текста, как j
   assert.equal(cer('абв где', 'абвгде'), 1 / 7, 'пробел — тоже знак')
 })
 
-test('пропуск: самая длинная серия слов текста подряд, которых не слышно', () => {
-  assert.equal(missingRun('раз два три четыре', 'раз два три четыре'), 0)
-  assert.equal(missingRun('раз два три четыре пять', 'раз пять'), 3)
-  assert.equal(missingRun('раз два три четыре', 'раз два тру четыре'), 1, 'одно не то слово — серия 1')
-  assert.equal(missingRun('раз два три', 'раз лишнее два три'), 0, 'вставка не пропуск')
-  assert.equal(missingRun('она только просила', 'она же тогда все сделал'), 2)
+test('пропавшие слова: сравнение по буквам, слова делятся по-разному, числа — до цифры', () => {
+  const w = (s: string) => s.split(' ')
+  assert.deepEqual(lostWords(w('раз два три четыре'), w('раз два три четыре')), [false, false, false, false])
+  assert.deepEqual(lostWords(w('раз два три четыре пять'), w('раз пять')), [false, true, true, true, false])
+  assert.deepEqual(lostWords(w('на конец кот'), w('наконец кот')), [false, false, false], '«на конец» = «наконец»')
+  assert.deepEqual(lostWords(w('от 71 до 76'), w('от 71 до 71')), [false, false, false, true], 'не то число — пропало')
+  assert.deepEqual(lostWords(w('раз два три'), w('раз лишнее два три')), [false, false, false], 'вставка не пропуск')
 })
 
-test('флаг: CER выше 0,05 или три слова подряд пропали', () => {
-  assert.equal(judge('a', 'x', 'раз два три', 'раз два три').flag, false)
-  assert.equal(judge('a', 'x', 'раз два три', 'раз два тру').flag, true, 'CER 1/11')
-  const long = Array.from({ length: 100 }, (_, i) => `слово${i}`).join(' ')
-  const cut = long.split(' ').filter((_, i) => i < 10 || i > 12).join(' ')
-  const j = judge('a', 'x', long, cut)
+test('флаг: CER выше 0,05, три слова подряд или одно слово от трёх букв', () => {
+  assert.equal(judge('a', 'раз два три', 'раз два три', []).flag, false)
+  assert.equal(judge('a', 'раз два три', 'раз два тру', []).flag, true, 'CER 1/9')
+  const C = 'бвгдзклмнпрстфх' // сто разных слов без цифр: цифры нормализация отделила бы от букв
+  const words = Array.from({ length: 100 }, (_, i) => `ве${C[i % 15]}ра${C[Math.floor(i / 15)]}ик`)
+  const long = words.join(' ')
+  const cut = words.filter((_, i) => i < 10 || i > 12).join(' ')
+  const j = judge('a', long, cut, [])
   assert.ok(j.cer < 0.05, 'букв потеряно мало')
   assert.equal(j.missingRun, 3)
   assert.equal(j.flag, true)
+  const one = judge('a', long, words.filter((_, i) => i !== 50).join(' '), [])
+  assert.deepEqual([one.missingRun, one.lost.length, one.flag], [1, 1, true], 'одно слово — уже флаг')
+  const along = 'Мы с тобой пойдём в старый дом у реки и там спокойно посидим до самого вечера.'
+  assert.equal(judge('a', along, along.replace(' в ', ' '), []).flag, false, 'предлог в одну букву Whisper глотает сам')
 })
 
 async function voiceDir(ids: string[]) {
@@ -61,8 +68,8 @@ test('проверка: одно задание скрипту, asr.json ряд�
     const job = JSON.parse(await readFile(args[3]!, 'utf8'))
     calls.push({ command, args, job })
     const out = { lines: [
-      { id: 'scene-01', heard: 'Ставим Пайтон 3.', ref: 'ставим python три', hyp: 'ставим пайтон три' },
-      { id: 'scene-02', heard: 'Раз, два.', ref: 'раз два', hyp: 'раз два' },
+      { id: 'scene-01', heard: 'Ставим Пайтон.' },
+      { id: 'scene-02', heard: 'Раз, 2. Продолжение следует.' },
     ] }
     await writeFile(args[5]!, JSON.stringify(out))
   }
@@ -80,7 +87,8 @@ test('проверка: одно задание скрипту, asr.json ряд�
     ],
   })
   assert.deepEqual(result.map((r) => [r.id, r.flag]), [['scene-01', true], ['scene-02', false]])
-  assert.equal(result[0]!.heard, 'Ставим Пайтон 3.')
+  assert.equal(result[0]!.heard, 'Ставим Пайтон.')
+  assert.deepEqual(result[0]!.lost, ['3'], 'Python — по словарю озвучки, пропало «три»')
   assert.deepEqual(JSON.parse(await readFile(join(dir, 'asr.json'), 'utf8')), result)
   assert.deepEqual((await readdir(dir)).sort(), ['asr.json', 'scene-01.wav', 'scene-02.wav', 'voice.json'])
 })

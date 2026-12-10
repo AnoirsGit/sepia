@@ -1,12 +1,12 @@
 """Проверка озвучки распознаванием и выравнивание слов — две команды одного скрипта, одно окружение Python.
 
-Перенесено из lantern (tts/asr_check.py и tts/align.py). Окружение — не наше: faster-whisper, num2words, librosa,
+Перенесено из lantern (tts/asr_check.py и tts/align.py). Окружение — не наше: faster-whisper, librosa,
 soundfile, ctc-forced-aligner, torch. Модели только из кэша Hugging Face, ничего не скачивается.
 
   python speech_check.py asr --job job.json --out result.json
     job: {"language": "ru", "device": "cpu", "lines": [{"id": …, "text": …, "wav": …}]}
-    result: {"lines": [{"id": …, "heard": …, "ref": …, "hyp": …}]} — ref и hyp уже нормализованы;
-    CER и пропуски считает video/src/voice/asr.ts: там их видно тестам.
+    result: {"lines": [{"id": …, "heard": …}]} — услышанное как есть; нормализацию (числа, латиница,
+    галлюцинации на хвосте), CER и пропуски делает video/src/voice/asr.ts: там их видно тестам.
 
   python speech_check.py align --job job.json --out result.json
     job: {"language": "ru", "device": "cpu", "lines": [{"id": …, "words": ["слово", …], "wav": …}]}
@@ -20,7 +20,6 @@ soundfile, ctc-forced-aligner, torch. Модели только из кэша Hu
 import argparse
 import json
 import os
-import re
 import sys
 
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -29,17 +28,6 @@ WHISPER = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
 ALIGNER = "MahmoudAshraf/mms-300m-1130-forced-aligner"
 # Код языка для uroman в выравнивателе (ISO 639-3); Whisper берёт двухбуквенный.
 ISO3 = {"ru": "rus", "en": "eng"}
-
-
-def norm(s: str, language: str) -> str:
-    """Числа словами (Whisper пишет «1100», а диктор говорит словами), без знаков и ударений, ё → е, нижний регистр."""
-    from num2words import num2words
-
-    s = re.sub(r"(?<=\d)[ \u00a0](?=\d{3}\b)", "", s)  # «1 100» — одно число
-    s = re.sub(r"\d+(?:[.,]\d+)?",
-               lambda m: " ".join(num2words(int(x), lang=language) for x in re.split(r"[.,]", m.group())), s)
-    s = s.replace("+", "").replace("\u0301", "").lower().replace("ё", "е")
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", s)).strip()
 
 
 def asr(job):
@@ -54,7 +42,7 @@ def asr(job):
         x, sr = sf.read(line["wav"], dtype="float32")
         segments, _ = model.transcribe(librosa.resample(x, orig_sr=sr, target_sr=16000), language=job["language"], beam_size=5)
         heard = " ".join(s.text.strip() for s in segments)
-        out.append({"id": line["id"], "heard": heard, "ref": norm(line["text"], job["language"]), "hyp": norm(heard, job["language"])})
+        out.append({"id": line["id"], "heard": heard})
         print(f"asr {line['id']}: {heard}", file=sys.stderr, flush=True)
     return out
 

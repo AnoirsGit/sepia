@@ -49,7 +49,10 @@ function speechTools(): SpeechTools {
 }
 
 function printAsr(lines: AsrLine[]) {
-  for (const l of lines) console.log(`${l.flag ? '!!' : 'ok'} ${l.id} cer=${l.cer} пропуск=${l.missingRun} | ${l.heard}`)
+  for (const l of lines) {
+    const lost = l.lost.length > 0 ? ` нет: ${l.lost.join(', ')}` : ''
+    console.log(`${l.flag ? '!!' : 'ok'} ${l.id} cer=${l.cer} пропуск=${l.missingRun}${lost} | ${l.heard}`)
+  }
   const bad = lines.filter((l) => l.flag).length
   console.log(`проверка распознаванием: с флагом ${bad} из ${lines.length}${bad ? ' — послушать; латиница и цифры часто ошибка Whisper' : ''}`)
 }
