@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createMockApi } from '@/shared/api/mock'
-import { attemptNumber } from './status'
+import { attemptNumber, eventText } from './status'
 
 describe('attemptNumber', () => {
   it('«попытка» — подборы после падения воркера, а не захваты: двенадцать захватов без падений — попытка 1', () => {
@@ -17,5 +17,13 @@ describe('attemptNumber', () => {
     expect(died).toBeGreaterThan(0)
     expect(d.run.reclaims).toBe(died)
     expect(attemptNumber(d.run)).toBe(died + 1)
+  })
+})
+
+describe('eventText: ожидание памяти карты (шаг 9в)', () => {
+  it('своё событие и свои слова: причина от воркера — как есть, без «жду ComfyUI»', () => {
+    const why = 'жду память карты: нужно 4 ГБ, свободно 1 из 16 ГБ'
+    expect(eventText('run.waiting_memory', { reason: why, since: '2026-12-11T12:00:00Z' })).toBe(why)
+    expect(eventText('run.memory_back', {})).toBe('памяти карты хватает — причина ожидания снята')
   })
 })

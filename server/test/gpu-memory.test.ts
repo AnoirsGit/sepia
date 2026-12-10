@@ -290,6 +290,8 @@ test('ШАГ 9в: воркер берёт прогон-команду, когд�
 /** Строка executors так, как её пишет gate: состояние ComfyUI и память карты по nvidia-smi (МиБ), пульс — сейчас. */
 const gateSays = (name: string, state: Publish['state'], usedMb: number, totalMb = 16_384) =>
   publish(db!.pool, name, { state, reason: '', since: Date.now(), owned: false, vramUsedMb: usedMb, vramTotalMb: totalMb, queue: [] })
+/** Типы событий ожидания у прогона: почему его не брали или отпустили. */
+const waits = (d: RunDetail) => d.events.map((e) => e.type).filter((x) => x.startsWith('run.waiting_'))
 /** Папки попыток прогона: `data/work/<прогон>/<шаг>-<n>` — есть папка, значит, программу запускали. */
 const workOf = (runId: string) => join(dataDir, 'work', runId)
 
@@ -311,6 +313,8 @@ test('ШАГ 9в: памяти карты не хватает — голос ж�
     assert.equal(r.run.attempt, 0, 'не брали ни разу')
     assert.equal(r.run.spentCredits, 0, 'ничего не списано')
     assert.equal(existsSync(workOf(say.id)), false, 'программа не запускалась')
+    // Ожидание памяти — своё событие, как в телеметрии (`waiting_memory`): «нет связи с ComfyUI» здесь было бы неправдой.
+    assert.deepEqual(waits(r), ['run.waiting_memory'])
     // Память держит ComfyUI, запущенный руками: в причине — что его не трогаем (выгружать его вправе только владелец).
     await gateSays(name, 'external', 15_360)
     assert.ok(await until(async () => (await seen(say.id)).run.reason === `${why} · ComfyUI запущен не нами — его не трогаю`, 20_000), `${(await seen(say.id)).run.reason}`)
@@ -320,6 +324,8 @@ test('ШАГ 9в: памяти карты не хватает — голос ж�
     r = await seen(say.id)
     assert.deepEqual(r.steps.map((s) => [s.status, s.result?.kind]), [['succeeded', 'audio']])
     assert.equal(r.run.reason, null)
+    assert.ok(!waits(r).includes('run.waiting_comfy'), waits(r).join(', '))
+    assert.ok(r.events.some((e) => e.type === 'run.memory_back'), 'память освободилась — причина снята своим событием')
   } finally {
     await w.stop()
   }
@@ -348,6 +354,8 @@ test('ШАГ 9в: память кончилась посреди прогона 
     assert.equal(r.run.attempt, 1, 'взят один раз и отпущен, а не брошен')
     assert.deepEqual(attemptsOf(say.id), ['1-1'], 'вторую фразу не запускали')
     assert.equal(r.run.spentCredits, Math.ceil(secondsOf(say.id, '1-1')), 'списано только то, что карта отработала за первую фразу')
+    const released = r.events.filter((e) => e.type.startsWith('run.waiting_'))
+    assert.deepEqual(released.map((e) => [e.type, e.payload.reason]), [['run.waiting_memory', why]], 'отпущен ради памяти — так и записано')
     // Игру закрыли — прогон продолжается со второй фразы.
     await gateSays(name, 'sleeping', 1024)
     assert.ok(await until(async () => (await seen(say.id)).run.status === 'succeeded', 30_000), w.log())
