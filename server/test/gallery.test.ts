@@ -43,6 +43,9 @@ test('itemNames: исходное имя загрузки во всех отве
 
 test('/runs/recent: свежие сверху, с шагами, без событий, limit, не путается с /runs/:id', async (t) => {
   if (!db) return t.skip(SKIP_NO_DB)
+  // Три прогона заводим сами: «до 20» и потолок 100 проверяются на трёх, а не на том, что оставил соседний тест
+  // (одиночный запуск через --test-name-pattern видел в базе только два прогона и падал на `>= 3`).
+  await post(['b.png'])
   const a = (await post(['a.png'])).json()
   const b = (await post(['a.png', 'b.png'], { vary: { param: 'model', values: ['4xLSDIR.pth', 'RealESRGAN_x4plus.pth'] } })).json()
   const res = await app.inject({ url: '/runs/recent?limit=2' })
