@@ -21,7 +21,10 @@ function guess(v: NodeValue): InputSpec {
 /** Параметр пайплайна, который уже задаёт этот вход: ключ `нода\0вход` → имя параметра. */
 function curatedMap(lp: LoadedPipeline): Map<string, string> {
   const m = new Map<string, string>()
-  for (const p of lp.pipeline.params) m.set(`${p.node}\0${p.input}`, p.name)
+  for (const p of lp.pipeline.params) {
+    m.set(`${p.node}\0${p.input}`, p.name)
+    for (const more of p.also ?? []) m.set(`${more.node}\0${more.input}`, p.name) // тот же параметр задаёт и этот вход (шаг 13з)
+  }
   return m
 }
 

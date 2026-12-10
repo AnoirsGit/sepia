@@ -2,12 +2,13 @@ import type { RunEvent } from '@contract'
 import { eventText } from '@/entities/run/lib/status'
 import { formatClock } from '@/shared/lib/format'
 
-// Три события — те, ради которых курс: их красим, остальное серое. Слово остаётся, цвет — подсказка.
+// События, ради которых курс, и сбои: их красим, остальное серое. Слово остаётся, цвет — подсказка.
 const EMPHASIS: Partial<Record<RunEvent['type'], string>> = {
   'run.reclaimed': 'text-st-cancelling',
   'step.unknown': 'text-st-unknown',
   'step.reconciled': 'text-st-ok',
   'step.failed': 'text-st-fail',
+  'step.retrying': 'text-st-cancelling', // повтор — ещё не провал: цвет «в пути», как у подобранного прогона
   'run.failed': 'text-st-fail',
 }
 

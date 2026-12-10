@@ -317,6 +317,58 @@ export async function writeStep(
 }
 
 /**
+ * Записать упавшую попытку, за которой будет следующая (шаг 13з): списать секунды, которые карта на неё отработала, и
+ * записать событие `step.retrying` — одной транзакцией, под ограждающим номером. Умрёт воркер до записи — следующий
+ * увидит ту же упавшую задачу и решит заново; после — прочтёт запись и пойдёт на следующую попытку. Попытка не
+ * потеряется и не спишется дважды.
+ *
+ * Потолок секунд карты на прогон — бюджет шага 5. Повтор пишется, только если с этой попыткой всё списанное и
+ * забронированное остаётся в бюджете: бронь шага не снимается, она достаётся следующей попытке. Не влезает — не пишется
+ * ничего, ответ `{ spent, budget }`: шаг запишут `failed` с причиной, и попытку спишет уже та запись.
+ *
+ * `fresh` — задача у ComfyUI кончилась (ошибкой или прерыванием): номер задачи стирается и шаг снова `pending`, следующая
+ * попытка — новая отправка. Без `fresh` номер остаётся: следующая попытка сначала спросит ComfyUI (шаг 2).
+ */
+export async function retryStep(
+  pool: pg.Pool, lease: Lease, seq: number, fresh: boolean, record: Record<string, unknown>, spentSeconds: number,
+): Promise<'ok' | 'lost' | { spent: number; budget: number }> {
+  const c = await pool.connect()
+  const spent = Math.ceil(spentSeconds) // 1 кредит = 1 секунда карты, вверх — как у любой записи шага
+  try {
+    await c.query('BEGIN')
+    const r = await c.query(
+      `UPDATE runs SET spent_credits = spent_credits + $4, updated_at = now()
+       WHERE id = $1 AND lease_owner = $2 AND attempt = $3
+         AND spent_credits + $4 <= budget_credits`, // ← потолок: попытка, за которой карте не на что считать следующую, — последняя
+      [lease.runId, lease.owner, lease.attempt, spent],
+    )
+    if (r.rowCount === 1) {
+      await c.query(
+        `UPDATE steps SET status = CASE WHEN $3 THEN 'pending' ELSE status END,
+           provider_job_id = CASE WHEN $3 THEN NULL ELSE provider_job_id END,
+           updated_at = now()
+         WHERE run_id = $1 AND seq = $2`,
+        [lease.runId, seq, fresh],
+      )
+      await addEvent(c, lease.runId, 'step.retrying', { seq, ...record })
+      await c.query('COMMIT')
+      return 'ok'
+    }
+    // Ноль строк, как у брони: аренда ушла или не влезает в бюджет. Различаем — и для причины берём числа.
+    const mine = await c.query<{ spent_credits: number; budget_credits: number }>(
+      'SELECT spent_credits, budget_credits FROM runs WHERE id = $1 AND lease_owner = $2 AND attempt = $3', [lease.runId, lease.owner, lease.attempt])
+    await c.query('COMMIT')
+    const row = mine.rows[0]
+    return row ? { spent: row.spent_credits + spent, budget: row.budget_credits } : 'lost'
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+/**
  * Записать в журнал шаг плана (seq 0, вид `plan`) — один раз на прогон, под тем же ограждающим номером, что и writeStep.
  * Возвращает то, что лежит в журнале ПОСЛЕ записи: если план уже записал прежний воркер, вернётся его план, а не наш
  * (ON CONFLICT DO NOTHING). null — аренды больше нет.

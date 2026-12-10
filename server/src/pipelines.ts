@@ -8,6 +8,7 @@ import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
 import { familyFromName } from './families.ts'
 import { NO_FAMILY_KINDS } from './models.ts'
+import { RELATIVE } from './retry.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
@@ -17,6 +18,7 @@ const paramSchema = z.object({
   label: z.string(),
   node: z.string().min(1),
   input: z.string().min(1),
+  also: z.array(z.object({ node: z.string().min(1), input: z.string().min(1) })).optional(),
   required: z.boolean().optional(),
   default: z.union([z.string(), z.number()]).optional(),
   min: z.number().optional(),
@@ -52,6 +54,8 @@ export const pipelineSchema = z.object({
   params: z.array(paramSchema),
   each: z.object({ param: z.string(), max: z.number().int().positive() }).optional(),
   presets: z.array(presetSchema).optional(),
+  // Ступеней немного: попыток на шаг три (шаг 13з), лишние ступени недостижимы и только путают.
+  ladder: z.array(z.record(z.string(), z.union([z.string(), z.number()]))).max(5).optional(),
   lora: z.object({ family: z.string().regex(/^[a-z0-9_-]{1,40}$/), after: z.string().min(1) }).optional(),
   output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
   vramGb: z.number(),
@@ -81,6 +85,11 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
     const node = titles.get(param.node)
     if (!node) errors.push(`параметр «${param.name}»: в графе нет ноды с заголовком «${param.node}»`)
     else if (!(param.input in node.inputs)) errors.push(`параметр «${param.name}»: у ноды «${param.node}» нет входа «${param.input}»`)
+    for (const more of param.also ?? []) {
+      const other = titles.get(more.node)
+      if (!other) errors.push(`параметр «${param.name}», also: в графе нет ноды с заголовком «${more.node}»`)
+      else if (!(more.input in other.inputs)) errors.push(`параметр «${param.name}», also: у ноды «${more.node}» нет входа «${more.input}»`)
+    }
   }
   const out = titles.get(p.output.node)
   if (!out) errors.push(`output: в графе нет ноды с заголовком «${p.output.node}»`)
@@ -101,12 +110,39 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
       }
     }
   }
+  errors.push(...checkLadder(p))
   if (p.group && !p.variant) errors.push('group: у пайплайна из группы нужна подпись варианта (variant)')
   if (p.variant && !p.group) errors.push('variant: подпись варианта без группы (group)')
   if (p.each && !p.params.some((x) => x.name === p.each!.param)) {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }
   errors.push(...checkChoices(p))
+  return errors
+}
+
+/**
+ * Лестница повторов (шаг 13з): как наборы — ключи настоящие параметры, значения годны для них. Процент — только у целого
+ * параметра со значением по умолчанию: ему нужно, от чего считать. Пустая ступень — повтор «полегче», который не легче.
+ */
+export function checkLadder(p: Pipeline): string[] {
+  const errors: string[] = []
+  ;(p.ladder ?? []).forEach((rung, i) => {
+    const at = `ladder, ступень ${i + 1}`
+    if (!Object.keys(rung).length) errors.push(`${at}: пустая — повтор с ней ничем не легче`)
+    for (const [key, value] of Object.entries(rung)) {
+      const spec = p.params.find((x) => x.name === key)
+      if (!spec) { errors.push(`${at}: параметра «${key}» нет в пайплайне`); continue }
+      if (spec.type === 'image' || spec.type === 'video') { errors.push(`${at}: файловый параметр «${key}» ступенью не задаётся`); continue }
+      const rel = typeof value === 'string' ? RELATIVE.exec(value) : null
+      if (rel) {
+        if (spec.type !== 'int' || typeof spec.default !== 'number') errors.push(`${at}: процент («${value}») — только у целого параметра со значением по умолчанию, а у «${key}» вид ${spec.type}${spec.default === undefined ? ' без значения по умолчанию' : ''}`)
+        else if (Number(rel[1]) <= -100) errors.push(`${at}: «${key}» ${value} — от параметра ничего не останется`)
+        continue
+      }
+      const err = checkValue(spec, value, `${at}, «${key}»`)
+      if (err) errors.push(err)
+    }
+  })
   return errors
 }
 

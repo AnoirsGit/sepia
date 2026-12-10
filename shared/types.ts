@@ -51,6 +51,8 @@ export interface PipelineParam {
   label: string // подпись поля по-русски
   node: string // заголовок ноды в графе (`_meta.title`), не её номер: номера меняются при правке графа
   input: string // имя входа этой ноды
+  /** То же значение — ещё в эти входы (шаг 13з): тайл VAE у SeedVR2 — и для кодирования, и для сборки кадров. */
+  also?: Array<{ node: string; input: string }>
   required?: boolean
   default?: string | number
   min?: number
@@ -123,6 +125,13 @@ export interface Task {
   models: TaskModel[]
 }
 
+/**
+ * Ступень лестницы (шаг 13з): с какими значениями параметров шаг повторяют после нехватки памяти карты. Ключ — имя
+ * параметра пайплайна. Число или строка — как есть; «-25%», «+50%» — от значения на прошлой ступени (только у `int`),
+ * до чётного и в пределах `min`–`max`. Ступени накапливаются: вторая ставится поверх первой.
+ */
+export type LadderRung = Record<string, string | number>
+
 /** Пайплайн — граф ComfyUI в API-формате плюс описание того, что в нём можно менять. */
 export interface Pipeline {
   id: string // имя папки в pipelines/
@@ -158,6 +167,11 @@ export interface Pipeline {
    * перекрывают `params` запроса.
    */
   presets?: Preset[]
+  /**
+   * Лестница повторов после `out_of_memory` (шаг 13з): ступени от лёгкой к тяжёлой деградации. Нет поля — нехватку
+   * памяти не повторяем: полегче повторять нечем.
+   */
+  ladder?: LadderRung[]
   /**
    * Свои LoRA: из какой папки `models/loras/<family>/` их можно брать и после какой ноды (по заголовку)
    * встраивать цепочку загрузчиков. Нет поля — пайплайн LoRA не принимает.
@@ -222,7 +236,8 @@ export interface Step {
   variant: string | number | null // значение параметра сравнения у этого шага; null — сравнения нет
   /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика. */
   /** `path` — где файл лежит, от корня `root` (нет поля — корень `outputs`). */
-  result: ({ url: string; path: string; root?: string; gpuSeconds: number } & Media) | null
+  /** `ladder` — результат сделан не с параметрами запроса, а со ступени лестницы (шаг 13з): какой и с какими значениями. */
+  result: ({ url: string; path: string; root?: string; gpuSeconds: number; ladder?: { rung: number; values: Record<string, string | number> } } & Media) | null
   /** Почему шаг упал; у `skipped` — почему пропущен («имя занято, save.onTaken = skip»). */
   error: string | null
   /** Вид сбоя из закрытого списка: есть у `failed` и `unknown`, у остальных null (шаг 6). */
@@ -276,6 +291,7 @@ export interface RunEvent {
     | 'step.progress' // в базу не пишется: идёт в поток напрямую, после обрыва не догоняется
     | 'step.succeeded'
     | 'step.failed'
+    | 'step.retrying' // попытка шага упала, будет следующая (шаг 13з): payload — причина, номер попытки, ступень и её значения, пауза
     | 'step.skipped' // имя занято, а в запросе save.onTaken = skip: шаг не считался
     | 'step.unknown'
     | 'step.reconciled' // сверка нашла задачу у провайдера

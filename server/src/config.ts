@@ -49,6 +49,8 @@ export interface Config {
   defaultBudget: number // секунд карты на прогон, если в запросе не сказано (проверяется с шага 5)
   approvalTtlMs: number // сколько живёт согласие на цену, пока прогон не начался
   stepDeadline: { factor: number; minMs: number; blindMs: number } // срок шага: во сколько раз дольше оценки можно считать, нижняя граница и срок, когда своей истории ещё нет
+  /** Лестница повторов (шаг 13з): сколько попыток на шаг всего и пауза перед повтором с паузой — база и потолок экспоненты. */
+  retry: { maxTries: number; baseMs: number; capMs: number }
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -98,5 +100,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     // (первый шаг грузит модели, а оценка из описания пайплайна бывает далека от правды).
     // Без своей истории срок широкий — 6 часов: гасить честную долгую задачу хуже, чем подождать.
     stepDeadline: { factor: Number(env.STEP_DEADLINE_FACTOR ?? 4), minMs: Number(env.STEP_DEADLINE_MIN_S ?? 600) * 1000, blindMs: Number(env.STEP_DEADLINE_BLIND_S ?? 21600) * 1000 },
+    // Три попытки на шаг: первая и две ступени лестницы. Больше — уже не «повтор», а сжигание карты на одну и ту же
+    // ошибку. Пауза перед повтором после сбоя связи — 2 с, растёт вдвое, не больше 30 с (урок 02, п. 8).
+    retry: { maxTries: Number(env.RETRY_MAX_TRIES ?? 3), baseMs: Number(env.RETRY_BASE_MS ?? 2000), capMs: Number(env.RETRY_CAP_MS ?? 30_000) },
   }
 }

@@ -19,15 +19,20 @@ export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA
  * Шаг 6: `uploadLimit` — файл больше стольких байт загрузка отвергает ответом 413, как настоящий с `--max-upload-size`;
  * `uploads` — имена принятых файлов. `failWith` — с чем падает задача (`exception_type`, `exception_message`); в истории
  * упавшей задачи, как у настоящего, есть отметки начала и ошибки — по ним видно, сколько карта отработала.
+ * Шаг 13з: `rejectGraph` — столько следующих графов ComfyUI не примет (400 и `node_errors`, как при проверке графа),
+ * `rejected` — сколько графов отвергнуто; `interruptNext` — столько следующих задач прервёт «кто-то другой» (в истории
+ * `execution_interrupted`); `failView` — столько следующих скачиваний результата ответят 500 (служебный вызов сбоит,
+ * а файл лежит).
  */
 export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   const prompts: Array<{ id: string; prompt: any }> = []
-  const queued = new Map<string, { startAt: number; at: number; tick: number; prompt: any; fail: boolean }>() // в очереди (до startAt) или считается
+  const queued = new Map<string, { startAt: number; at: number; tick: number; prompt: any; fail: boolean; interrupt?: boolean }>() // в очереди (до startAt) или считается
   const history = new Map<string, any>() // закончено; стирается restart()
   const disk = new Set<string>() // «subfolder/filename» в output; перезапуск не стирает
-  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop', gpuMs: 2500, uploadLimit: 0, rejectEarly: false, failWith: { exception_message: 'нет памяти карты' } as Record<string, string> } // gpuMs — сколько «карта считала» по отметкам в истории // failNext — сколько следующих задач упадут с ошибкой исполнения
+  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop', gpuMs: 2500, uploadLimit: 0, rejectEarly: false, rejectGraph: 0, interruptNext: 0, failView: 0, failWith: { exception_message: 'нет памяти карты' } as Record<string, string> } // gpuMs — сколько «карта считала» по отметкам в истории // failNext — сколько следующих задач упадут с ошибкой исполнения
   const cancels: string[] = [] // номера задач, которые просили остановить
   const uploads: string[] = [] // имена файлов, которые загрузка приняла
+  const counts = { rejected: 0 } // графы, которые ComfyUI не принял (rejectGraph)
   const forbidden: string[] = [] // вызовы, которые задевают чужое: /interrupt, /free, правка очереди
   let busyUntil = 0 // до этого времени карту держит чужая задача
   let ticks = 0
@@ -43,6 +48,10 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
       const prefix: string = save.inputs.filename_prefix
       const subfolder = prefix.slice(0, prefix.lastIndexOf('/'))
       const filename = `${prefix.slice(prefix.lastIndexOf('/') + 1)}_00001_.png`
+      if (q.interrupt) { // прервал не sepia (руками в ComfyUI): файла нет, в истории — прерывание с отметками
+        history.set(id, { status: { status_str: 'error', completed: false, messages: [['execution_start', { timestamp: q.at - flags.gpuMs }], ['execution_interrupted', { timestamp: q.at }]] }, outputs: {} })
+        continue
+      }
       const failed = opts.fail || q.fail
       const status = failed
         ? { status_str: 'error', completed: false, messages: [['execution_start', { timestamp: q.at - flags.gpuMs }], ['execution_error', { ...flags.failWith, timestamp: q.at }]] }
@@ -73,10 +82,15 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
     }
     if (url.pathname === '/prompt') {
       const parsed = JSON.parse(body.toString())
+      if (flags.rejectGraph > 0) { // проверка графа не прошла: задачи нет, ComfyUI отвечает 400 с ошибками нод
+        flags.rejectGraph--
+        counts.rejected++
+        return json(400, { error: { type: 'prompt_outputs_failed_validation', message: 'Prompt outputs failed validation' }, node_errors: { '2': { errors: [{ message: 'Value not in list' }] } } })
+      }
       const id: string = parsed.prompt_id ?? `p${++n}`
       prompts.push({ id, prompt: parsed.prompt }) // одинаковый id — вторая запись: ComfyUI дубль не отсекает
       const startAt = Math.max(Date.now(), busyUntil) // карта занята чужой задачей — наша ждёт в очереди
-      queued.set(id, { startAt, at: startAt + flags.ms, tick: ticks, prompt: parsed.prompt, fail: flags.failNext > 0 && flags.failNext-- > 0 })
+      queued.set(id, { startAt, at: startAt + flags.ms, tick: ticks, prompt: parsed.prompt, fail: flags.failNext > 0 && flags.failNext-- > 0, interrupt: flags.interruptNext > 0 && flags.interruptNext-- > 0 })
       if (flags.dropResponse > 0) { flags.dropResponse--; return req.socket.destroy() } // принял, а ответ не дошёл
       return json(200, { prompt_id: id })
     }
@@ -108,6 +122,7 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
     if (url.pathname === '/view') {
       const key = `${url.searchParams.get('subfolder')}/${url.searchParams.get('filename')}`
       if (!disk.has(key)) { res.writeHead(404); return res.end() }
+      if (req.method === 'GET' && flags.failView > 0) { flags.failView--; res.writeHead(500); return res.end() } // файл есть, а отдать не вышло
       res.writeHead(200, { 'content-type': 'image/png' })
       return res.end(req.method === 'HEAD' ? undefined : bad.on ? Buffer.from('обрыв') : PNG)
     }
@@ -116,7 +131,7 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   return {
-    url, prompts, disk, flags, cancels, forbidden, uploads,
+    url, prompts, disk, flags, cancels, forbidden, uploads, counts,
     /** Чужая задача (владельца или другого агента) занимает карту на `ms`. Возвращает её номер. */
     foreign: (ms: number) => { const id = `чужая-${++n}`; busyUntil = Date.now() + ms; queued.set(id, { startAt: Date.now(), at: busyUntil, tick: ticks, prompt: {}, fail: false }); return id },
     /** Что с задачей: как ответил бы `/api/jobs/{id}`. */

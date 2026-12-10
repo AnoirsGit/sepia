@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createMockApi } from '@/shared/api/mock'
-import { attemptNumber } from './status'
+import { attemptNumber, eventText } from './status'
 
 describe('attemptNumber', () => {
   it('«попытка» — подборы после падения воркера, а не захваты: двенадцать захватов без падений — попытка 1', () => {
@@ -17,5 +17,14 @@ describe('attemptNumber', () => {
     expect(died).toBeGreaterThan(0)
     expect(d.run.reclaims).toBe(died)
     expect(attemptNumber(d.run)).toBe(died + 1)
+  })
+})
+
+describe('eventText: повтор шага (шаг 13з)', () => {
+  it('говорит, какая попытка упала, почему и чем будет следующая', () => {
+    expect(eventText('step.retrying', { seq: 2, try: 1, failure: 'out_of_memory', how: 'ladder', rung: 1, values: { tile: 512 } }))
+      .toBe('шаг 2: попытка 1 упала (out_of_memory) — повтор полегче, ступень 1: tile 512')
+    expect(eventText('step.retrying', { seq: 1, try: 1, failure: 'execution_error', how: 'once' })).toBe('шаг 1: попытка 1 упала (execution_error) — повтор с теми же параметрами')
+    expect(eventText('step.retrying', { seq: 1, try: 2, failure: 'provider_error', how: 'backoff', delayMs: 2500 })).toBe('шаг 1: попытка 2 упала (provider_error) — повтор через 2.5 с')
   })
 })

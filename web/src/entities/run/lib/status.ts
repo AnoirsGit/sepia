@@ -62,6 +62,13 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
     case 'step.progress': return `шаг ${seq}: ${payload.progress}%`
     case 'step.succeeded': return `шаг ${seq} готов${payload.seconds ? ` за ${payload.seconds} с` : ''}`
     case 'step.failed': return `шаг ${seq} упал${payload.error ? `: ${payload.error}` : ''}`
+    case 'step.retrying': {
+      // Шаг 13з: попытка упала, будет следующая. Что меняется — ступень лестницы, тот же граф или пауза.
+      const values = payload.values && typeof payload.values === 'object' ? Object.entries(payload.values as Record<string, unknown>).map(([k, v]) => `${k} ${v}`).join(', ') : ''
+      const next = payload.how === 'ladder' ? `полегче, ступень ${payload.rung}${values ? `: ${values}` : ''}`
+        : payload.how === 'once' ? 'с теми же параметрами' : `через ${(Number(payload.delayMs ?? 0) / 1000).toFixed(1)} с`
+      return `шаг ${seq}: попытка ${payload.try ?? '?'} упала (${payload.failure ?? 'сбой'}) — повтор ${next}`
+    }
     case 'step.skipped': return `шаг ${seq} пропущен: ${payload.reason ?? 'имя занято'}`
     case 'step.unknown': return `шаг ${seq}: ответ потерялся, исход неизвестен`
     case 'step.reconciled': return `шаг ${seq}: сверка нашла задачу у карты, заново не отправляю`

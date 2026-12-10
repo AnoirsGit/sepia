@@ -158,16 +158,18 @@ test('один шаг упал у ComfyUI — готовые не теряютс
     const lease = (await claim(db.pool, 'w', 30, { exclusive: true }))!
     const d = deps(comfy.url)
     const real = d.comfy
-    // Упасть должна вторая задача: заряжаем сбой перед её отправкой.
+    // Упасть должен второй шаг: заряжаем сбой перед его отправкой — на обе попытки (шаг 13з: ошибку исполнения
+    // повторяют один раз с теми же параметрами, так что одной упавшей задачи для упавшего шага уже мало).
     const failSecond = Object.assign(Object.create(real), {
-      submit: async (...a: Parameters<ComfyClient['submit']>) => { if (comfy.prompts.length === 1) comfy.flags.failNext = 1; return real.submit(...a) },
+      submit: async (...a: Parameters<ComfyClient['submit']>) => { if (comfy.prompts.length === 1) comfy.flags.failNext = 2; return real.submit(...a) },
     }) as ComfyClient
     await assert.rejects(executeRun({ ...d, comfy: failSecond }, lease, () => true), /упало шагов: 1 из 3/)
     const detail = (await getRun(db.pool, run.id))!
     assert.deepEqual(detail.steps.map((s) => s.status), ['succeeded', 'failed', 'succeeded'])
     assert.deepEqual(await outDir('один-упал'), ['a__upscale.png', 'c__upscale.png'])
-    // Упавший шаг тоже списан: карта считала его 2,5 с до ошибки (шаг 6; раньше упавший шаг был бесплатным).
-    assert.equal(detail.run.spentCredits, 9, 'два готовых по 3 и упавший 3')
+    assert.equal(comfy.prompts.length, 4, 'упавший шаг попробован дважды, готовые — по разу')
+    // Упавший шаг тоже списан: карта считала каждую попытку 2,5 с до ошибки (шаг 6; раньше упавший шаг был бесплатным).
+    assert.equal(detail.run.spentCredits, 12, 'два готовых по 3 и две упавшие попытки по 3')
     assert.equal(detail.steps[1]!.failure, 'execution_error')
   } finally {
     await comfy.close()

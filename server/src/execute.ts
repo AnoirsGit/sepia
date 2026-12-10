@@ -18,6 +18,10 @@
 // сервер записал в `run.queued`), под ним план, проверка согласия и по спану на шаг; в шаге — фазы: бронь, вход, сверка,
 // отправка, ожидание, остановка, сбор, расчёт по факту. Итог шага (статус, секунды карты, вид сбоя) пишет в его спан и в
 // метрики `mustWrite` — то единственное место, где шаг записывается с итогом. Без телеметрии всё это — пустой API.
+//
+// Шаг 13з («Лестница повторов»): упавшая попытка — ещё не упавший шаг. `doStep` ведёт попытки, а после сбоя спрашивает
+// политику (retry.ts): повторить полегче, с теми же параметрами, после паузы или не повторять. Повтор — следующая
+// отправка того же шага (тот же ключ, новый prompt_id); запись о нём ложится в журнал до паузы, под арендой.
 import { openAsBlob } from 'node:fs'
 import { SpanKind, type Attributes, type Span } from '@opentelemetry/api'
 import { extname, join } from 'node:path'
@@ -26,12 +30,13 @@ import type pg from 'pg'
 import type { Failure, Media, NewRun } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
-import { journalPlan, NeedsApproval, parkForApproval, reserve, RunCancelled, SETTLED, useApproval, writeStep, type Lease } from './lease.ts'
+import { journalPlan, NeedsApproval, parkForApproval, reserve, retryStep, RunCancelled, SETTLED, useApproval, writeStep, type Lease } from './lease.ts'
 import { estimateSteps, runHash, shapeSteps, type StepShape } from './estimate.ts'
 import { itemOf, type RunInput } from './runs.ts'
 import { insertLoras } from './loras.ts'
 import { applyNodes } from './nodes.ts'
-import { mergeValues } from './effective.ts'
+import { mergeValues, type Values } from './effective.ts'
+import { decide, triesOf, type RetryRecord, type Tries } from './retry.ts'
 import { placeOnce, readablePath, takenIn } from './guard.ts'
 import { fsBase, isFsItem, openFsInput } from './fsitems.ts'
 import { failureOf, StepFailure } from './failures.ts'
@@ -41,7 +46,7 @@ import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
 import { probeVideo } from './probe.ts'
-import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
+import { ComfyError, ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
 import { RunPaused } from './executor.ts'
 import { inSpan, linkTo, markError, telemetryOn, under, type Verdict } from './telemetry.ts'
@@ -148,6 +153,7 @@ export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Recor
     const node = byTitle.get(p.node)! // узел есть: это проверено при загрузке пайплайна
     // Списки выбора отдают строки, а граф ждёт число там, где в нём стояло число (сила LoRA, мегапиксели).
     node.inputs[p.input] = typeof node.inputs[p.input] === 'number' && typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v
+    for (const more of p.also ?? []) byTitle.get(more.node)!.inputs[more.input] = node.inputs[p.input] // тот же параметр — ещё в эти входы
   }
   byTitle.get(lp.pipeline.output.node)!.inputs[lp.pipeline.output.input] = outputPrefix
   // Свои LoRA — цепочкой после ноды из описания пайплайна (проверено при загрузке и в запросе).
@@ -298,7 +304,7 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
       await inStep(d, s.seq, {}, async () => {
         try {
           const settled = await stopAtProvider(d, lease, s.seq, fresh.rows[0]?.provider_job_id ?? null, alive)
-          if (settled) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, settled, alive) // успела досчитаться — результат не теряем
+          if (settled) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, settled, alive, null, ladderOf(await triesOf(d.pool, lease.runId, s.seq))) // успела досчитаться — результат не теряем
         } catch (e) {
           if (e instanceof LeaseLost || e instanceof ComfyUnreachable) throw e
           if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } }); throw e }
@@ -337,6 +343,7 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
         if (e instanceof LeaseLost) throw e // тихая остановка — в executeRun
         if (e instanceof ComfyUnreachable) throw e
         if (e instanceof NeedsApproval) throw e // прогон уже стоит в waiting_approval — воркер его просто отпускает
+        if (e instanceof RunPaused) throw e // «Играю до …» перед повтором (шаг 13з): повтор записан, прогон отпускается
         if (e instanceof StepOverdue) { failed++; log(`шаг ${s.seq} упал: ${e.message}`); return } // срок вышел: шаг погашен и записан
         if (e instanceof StepStopped) { stopped = true; return } // шаг остановлен и записан — дальше только разбор оставшихся
         // Провайдер не подтвердил остановку до срока: задача могла остаться на карте. Шаг `unknown`, прогон — `failed` (воркер).
@@ -408,7 +415,8 @@ async function mustWrite(d: RunDeps, lease: Lease, seq: number, set: StepSet, ev
 async function writeFailed(d: RunDeps, lease: Lease, seq: number, e: unknown): Promise<void> {
   const f = failureOf(e)
   const secs = Math.round(f.gpuSeconds * 10) / 10
-  await mustWrite(d, lease, seq, { status: 'failed', error: f.message, failure: f.failure }, { type: 'step.failed', payload: { error: f.message, failure: f.failure, gpuSeconds: secs } }, f.gpuSeconds)
+  const tries = e instanceof StepFailure && e.tries > 1 ? { tries: e.tries } : {} // шаг пробовали не раз (шаг 13з): сколько
+  await mustWrite(d, lease, seq, { status: 'failed', error: f.message, failure: f.failure }, { type: 'step.failed', payload: { error: f.message, failure: f.failure, gpuSeconds: secs, ...tries } }, f.gpuSeconds)
 }
 
 /** Шаг остановлен по «Стоп», и это уже записано в его строке. */
@@ -547,7 +555,7 @@ type Tracked = { outcome: ComfyOutcome }
  * ожидание — `sepia.step.wait`.
  */
 async function startOrReconcile(
-  d: RunDeps, lp: LoadedPipeline, lease: Lease, seq: number, wf: Workflow, prefix: string, alive: () => boolean, limitMs?: number,
+  d: RunDeps, lp: LoadedPipeline, lease: Lease, seq: number, wf: Workflow, prefix: string, alive: () => boolean, limitMs?: number, base = 0,
 ): Promise<Tracked | { recovered: ComfyFile }> {
   const log = d.log ?? (() => {})
   const { rows } = await d.pool.query<{ status: string; provider_job_id: string | null; submissions: number; idempotency_key: string }>(
@@ -573,7 +581,9 @@ async function startOrReconcile(
         span.setAttribute('sepia.output.recovered', true)
         return { recovered: found }
       }
-      if (row.submissions >= MAX_SUBMISSIONS) throw new StepUnknown(`шаг отправлялся ${row.submissions} раза, и каждый раз задача пропадала без результата — слать в четвёртый раз не буду`)
+      // Потолок — на пропажи в этой попытке: отправки прошлых попыток (шаг 13з) кончились сбоем, а не пропали.
+      const lost = row.submissions - base
+      if (lost >= MAX_SUBMISSIONS) throw new StepUnknown(`шаг отправлялся ${lost} раза, и каждый раз задача пропадала без результата — слать в четвёртый раз не буду`)
       log(`шаг ${seq}: задачи ${jobId} у ComfyUI нет и файла нет — результата не будет, отправляю заново`)
       span.addEvent('sepia.step.resubmit')
       return 'resubmit' as const
@@ -592,14 +602,98 @@ async function startOrReconcile(
   return { outcome: await waitFor(d, promptId, alive, limitMs) }
 }
 
+type StepBudget = { limitMs: number; est: number; shape: StepShape | null }
+
+/**
+ * Шаг — это попытки (шаг 13з). Попытка упала — решает политика: повторить и как или бросить ошибку дальше, где её
+ * запишут `failed`. Где шаг на лестнице, читается из журнала перед каждой попыткой, а не держится в памяти: воркер,
+ * убитый в паузе перед повтором, не потеряет ни ступень, ни счёт попыток.
+ */
 async function doStep(
   d: RunDeps, lp: LoadedPipeline, input: RunInput, lease: Lease, root: Root, seq: number,
+  item: string | number | null, variant: string | number | null, outPath: string, alive: () => boolean, budget: StepBudget,
+) {
+  for (;;) {
+    const tries = await triesOf(d.pool, lease.runId, seq)
+    let next: { delayMs: number; fresh: boolean }
+    try {
+      return await tryStep(d, lp, input, lease, root, seq, item, variant, outPath, alive, budget, tries)
+    } catch (e) {
+      next = await retryOrThrow(d, lp, input, lease, seq, variant, e, tries, alive)
+    }
+    await pauseBeforeRetry(d, next.delayMs, alive)
+    // «Стоп» в паузе. Задача прошлой попытки кончилась (`fresh`) — гасить нечего, новую не ставим: шаг `cancelled`.
+    // Иначе задача могла досчитаться — следующая попытка сверится с ComfyUI и пройдёт обычным путём «Стоп».
+    if (d.stop?.()) {
+      if (next.fresh) { await stopAtProvider(d, lease, seq, null, alive); throw new StepStopped() }
+      continue
+    }
+    // «Играю до …»: повтор — новая задача на карте, а владелец попросил карту. Повтор уже в журнале — прогон отпускаем.
+    const why = await d.pause?.()
+    if (why) throw new RunPaused(why)
+  }
+}
+
+/** Значение параметра сравнения у этого шага — слой «значения шага» без файлов и сидов: от него считает лестница. */
+const variantOf = (input: RunInput, variant: string | number | null): Values =>
+  input.vary && variant !== null ? { [input.vary.param]: variant } : {}
+
+/** Что положить в результат: сделан со ступени лестницы — какой и с какими значениями; с параметров запроса — ничего. */
+const ladderOf = (t: Tries) => (t.rung > 0 ? { rung: t.rung, values: t.values } : null)
+
+/**
+ * Упала попытка (шаг 13з): повторять ли. Повтор рассматривается только у сбоя с видом — ответа ComfyUI или своего
+ * (`ComfyError`, `StepFailure`). «Нет связи», пропавшая задача, потеря аренды, «Стоп», срок, неизвестный исход — не
+ * сбои попытки, у них свои пути (шаги 1в, 2, 3, 4, 5), и сюда они проходят насквозь.
+ *
+ * Не повторяем — бросаем ту же ошибку; если вид повтор допускал, но упёрлись в потолок, — с припиской почему.
+ * Повторяем — пишем попытку (`retryStep`: списание и событие одной транзакцией) и отдаём паузу.
+ */
+async function retryOrThrow(
+  d: RunDeps, lp: LoadedPipeline, input: RunInput, lease: Lease, seq: number, variant: string | number | null,
+  e: unknown, t: Tries, alive: () => boolean,
+): Promise<{ delayMs: number; fresh: boolean }> {
+  const counted = (e instanceof ComfyError && !(e instanceof ComfyUnreachable) && !(e instanceof ComfyJobLost)) || e instanceof StepFailure
+  if (!counted || !alive()) throw e
+  const f = failureOf(e)
+  const final = (why: string | null) => new StepFailure(f.failure, why ? `${f.message} — повтора не будет: ${why}` : f.message, f.gpuSeconds, t.n)
+  const effective = mergeValues(lp.pipeline, input.params, { ...variantOf(input, variant), ...t.values })
+  const dec = decide(lp.pipeline, f.failure, t, d.config.retry, effective)
+  if (!dec.retry) throw dec.why || t.n > 1 ? final(dec.why) : e
+  const { rows } = await d.pool.query<{ submissions: number }>('SELECT submissions FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, seq])
+  const record: RetryRecord = {
+    try: t.n, failure: f.failure, error: f.message, gpuSeconds: Math.round(f.gpuSeconds * 10) / 10,
+    how: dec.how, rung: dec.rung, values: dec.values, delayMs: dec.delayMs, submissions: rows[0]?.submissions ?? 0,
+  }
+  const wrote = await retryStep(d.pool, lease, seq, dec.fresh, { ...record }, f.gpuSeconds)
+  if (wrote === 'lost') throw new LeaseLost()
+  if (wrote !== 'ok') throw final(`бюджет прогона: с этой попыткой списано ${wrote.spent} из ${wrote.budget} с карты, на следующую не остаётся`)
+  d.stepSpans.get(seq)?.addEvent('sepia.step.retry', { 'sepia.retry.try': t.n, 'error.type': f.failure, 'sepia.retry.how': dec.how, 'sepia.retry.rung': dec.rung, 'sepia.retry.delay_ms': dec.delayMs })
+  const what = dec.how === 'ladder' ? `полегче, ступень ${dec.rung}: ${Object.entries(dec.values).map(([k, v]) => `${k} ${v}`).join(', ')}`
+    : dec.how === 'once' ? 'с теми же параметрами' : `через ${(dec.delayMs / 1000).toFixed(1)} с`
+  d.log?.(`шаг ${seq}: попытка ${t.n} упала (${f.failure}) — повтор ${what}`)
+  return { delayMs: dec.delayMs, fresh: dec.fresh }
+}
+
+/** Пауза перед повтором. Аренду проверяем по ходу, «Стоп» прерывает паузу — разбирает его `doStep`. */
+async function pauseBeforeRetry(d: RunDeps, ms: number, alive: () => boolean): Promise<void> {
+  const until = Date.now() + ms
+  for (;;) {
+    if (!alive()) throw new LeaseLost()
+    const left = until - Date.now()
+    if (left <= 0 || d.stop?.()) return
+    await new Promise((r) => setTimeout(r, Math.min(left, 50)))
+  }
+}
+
+/** Одна попытка шага: входы в ComfyUI, граф со значениями ступени, отправка или сверка, ожидание, сбор результата. */
+async function tryStep(
+  d: RunDeps, lp: LoadedPipeline, input: RunInput, lease: Lease, root: Root, seq: number,
   item: string | number | null, variant: string | number | null, outPath: string, alive: () => boolean,
-  budget: { limitMs: number; est: number; shape: StepShape | null },
+  budget: StepBudget, tries: Tries,
 ) {
   const p = lp.pipeline
-  const values: Record<string, string | number> = {}
-  if (input.vary && variant !== null) values[input.vary.param] = variant
+  const values: Record<string, string | number> = { ...variantOf(input, variant) }
 
   // Файлы — и файл шага, и картинки-параметры (у «Товара в сцене») — сначала кладём в ComfyUI.
   const fileParams = p.params.filter((x) => x.type === 'image' || x.type === 'video')
@@ -629,6 +723,7 @@ async function doStep(
     }, { kind: local ? SpanKind.INTERNAL : SpanKind.CLIENT, judge: verdictOf })
   }
   if (p.each && typeof item === 'number') values[p.each.param] = item // сиды
+  Object.assign(values, tries.values) // ступень лестницы — сильнее всех слоёв: ради неё и повтор (шаг 13з)
 
   // Префикс файла результата — из номера прогона и шага: по нему находят файл шага, даже если ComfyUI забыл историю.
   const prefix = `sepia/${lease.runId}/${seq}`
@@ -636,7 +731,7 @@ async function doStep(
   let tracked: Awaited<ReturnType<typeof startOrReconcile>>
   for (let pass = 1; ; pass++) {
     try {
-      tracked = await startOrReconcile(d, lp, lease, seq, wf, prefix, alive, budget.limitMs)
+      tracked = await startOrReconcile(d, lp, lease, seq, wf, prefix, alive, budget.limitMs, tries.base)
       break
     } catch (e) {
       // Задача пропала, пока ждали (перезапуск): сверяемся заново, а не ждём вечно и не шлём вслепую.
@@ -660,7 +755,7 @@ async function doStep(
       throw e
     }
   }
-  await collect(d, lp, lease, root, seq, outPath, tracked, alive, budget.shape)
+  await collect(d, lp, lease, root, seq, outPath, tracked, alive, budget.shape, ladderOf(tries))
 }
 
 /**
@@ -670,6 +765,7 @@ async function doStep(
 async function collect(
   d: RunDeps, lp: LoadedPipeline, lease: Lease, root: Root, seq: number, outPath: string,
   tracked: Tracked | { recovered: ComfyFile }, alive: () => boolean, shape: StepShape | null = null,
+  ladder: { rung: number; values: Values } | null = null,
 ) {
   const p = lp.pipeline
   let file: ComfyFile | undefined
@@ -702,8 +798,8 @@ async function collect(
   const url = root.id === 'outputs'
     ? `/api/files/outputs/${outPath.split('/').map(encodeURIComponent).join('/')}`
     : `/api/fs/file?root=${encodeURIComponent(root.id)}&path=${encodeURIComponent(outPath)}`
-  const result = { url, path: outPath, ...(root.id === 'outputs' ? {} : { root: root.id }), gpuSeconds: Math.round(done.gpuSeconds * 10) / 10, ...media, ...(shape ? { est: shape } : {}) }
-  await mustWrite(d, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~'), ...(recovered ? { recovered: true } : {}) } }, done.gpuSeconds)
+  const result = { url, path: outPath, ...(root.id === 'outputs' ? {} : { root: root.id }), gpuSeconds: Math.round(done.gpuSeconds * 10) / 10, ...media, ...(shape ? { est: shape } : {}), ...(ladder ? { ladder } : {}) }
+  await mustWrite(d, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~'), ...(recovered ? { recovered: true } : {}), ...(ladder ? { rung: ladder.rung } : {}) } }, done.gpuSeconds)
 }
 
 async function mediaOf(kind: string, abs: string, bytes: Uint8Array): Promise<Media> {

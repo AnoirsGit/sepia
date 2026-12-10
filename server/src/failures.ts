@@ -6,11 +6,15 @@
 import type { Failure } from '../../shared/types.ts'
 import { ComfyError } from './providers/comfy.ts'
 
-/** Сбой шага, вид которого знает исполнитель: срок вышел, входной файл пропал, результата нет. */
+/**
+ * Сбой шага, вид которого знает исполнитель: срок вышел, входной файл пропал, результата нет. `tries` — шаг пробовали
+ * не один раз (шаг 13з): сколько попыток было до этого итога, в событие `step.failed`.
+ */
 export class StepFailure extends Error {
   readonly failure: Failure
   readonly gpuSeconds: number
-  constructor(failure: Failure, message: string, gpuSeconds = 0) { super(message); this.failure = failure; this.gpuSeconds = gpuSeconds }
+  readonly tries: number
+  constructor(failure: Failure, message: string, gpuSeconds = 0, tries = 1) { super(message); this.failure = failure; this.gpuSeconds = gpuSeconds; this.tries = tries }
 }
 
 /** Вид сбоя, текст для человека и сколько секунд карта отработала до сбоя (их списывают: карта работала). */
