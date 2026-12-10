@@ -37,12 +37,12 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
     for (const [id, q] of [...queued]) {
       if (Date.now() < q.at || ticks - q.tick < flags.needTicks) continue
       queued.delete(id)
-      const found = Object.entries<any>(q.prompt).find(([, x]) => x.class_type === 'SaveImage') // у пайплайнов номер ноды «Save» разный
+      const found = Object.entries<any>(q.prompt).find(([, x]) => x.class_type === 'SaveImage' || x.class_type === 'SaveVideo') // у пайплайнов номер ноды «Save» разный
       if (!found) { history.set(id, { status: { status_str: 'success', completed: true, messages: [] }, outputs: {} }); continue } // чужая задача: файлов sepia не даёт
       const [saveId, save] = found
       const prefix: string = save.inputs.filename_prefix
       const subfolder = prefix.slice(0, prefix.lastIndexOf('/'))
-      const filename = `${prefix.slice(prefix.lastIndexOf('/') + 1)}_00001_.png`
+      const filename = `${prefix.slice(prefix.lastIndexOf('/') + 1)}_00001_.${save.class_type === 'SaveVideo' ? 'mp4' : 'png'}`
       const failed = opts.fail || q.fail
       const status = failed
         ? { status_str: 'error', completed: false, messages: [['execution_start', { timestamp: q.at - flags.gpuMs }], ['execution_error', { ...flags.failWith, timestamp: q.at }]] }

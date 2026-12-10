@@ -1,0 +1,29 @@
+{
+  "camera": {
+    "param": "camera",
+    "tool": "ops/camera-check.py",
+    "firstFrame": true,
+    "cases": {
+      "static": {
+        "expect": "static",
+        "frozenOk": true,
+        "note": "При неподвижной камере фон стоит, а медиана потока по кадру — это фон: признак «заморожен» сработает и на честном клипе с движущимся героем. Мёртвый клип для static ловит другая мера (поток в движущейся части кадра)"
+      },
+      "push-in": { "expect": "zoom-in" },
+      "pull-out": { "expect": "zoom-out" },
+      "pan-left": { "expect": "pan-left" },
+      "pan-right": { "expect": "pan-right" },
+      "orbit": {
+        "expect": "orbit",
+        "alsoOk": ["pan-left", "pan-right"],
+        "note": "Облёт плоской сцены без заметного параллакса неотличим от панорамы — предел метода, не брак модели"
+      },
+      "crane-up": {
+        "expect": "tilt-up",
+        "alsoOk": ["orbit"],
+        "note": "Кран вверх сдвигает содержимое кадра вниз, как наклон вверх; при сильном параллаксе метод скажет orbit"
+      },
+      "handheld": { "expect": "handheld" }
+    }
+  }
+}

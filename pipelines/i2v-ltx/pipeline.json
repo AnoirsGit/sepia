@@ -1,0 +1,98 @@
+{
+  "id": "i2v-ltx",
+  "title": "Картинка → видео (LTX-2.3)",
+  "description": "Оживить картинку: ролик 2–5 с со звуком, первый кадр — ваша картинка, движение камеры — из списка (наезд, отъезд, панорама, облёт, кран, с рук). LTX-2.3 22B dev в GGUF Q4, 25 шагов без дистилляции — медленно: оценка до замера ~5 мин карты на 3 с при 512p.",
+  "kind": "video",
+  "task": "animate",
+  "choices": [
+    { "id": "ltx-2.3-dev", "label": "LTX-2.3 · 22B dev", "hint": "со звуком; 25 шагов без дистилляции — медленно" }
+  ],
+  "params": [
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Картинки",
+      "node": "Input image",
+      "input": "image",
+      "required": true,
+      "hint": "Одна картинка или zip: на каждую — свой ролик. Картинка станет первым кадром"
+    },
+    {
+      "name": "prompt",
+      "type": "text",
+      "label": "Что происходит",
+      "node": "Prompt",
+      "input": "string_a",
+      "default": "",
+      "hint": "По-английски, 1–3 фразы по порядку времени: кто что делает, что движется, какие звуки. Камеру не описывайте — её задаёт поле «Камера»"
+    },
+    {
+      "name": "camera",
+      "type": "select",
+      "label": "Камера",
+      "node": "Prompt",
+      "input": "string_b",
+      "default": "static",
+      "options": ["static", "push-in", "pull-out", "pan-left", "pan-right", "orbit", "crane-up", "handheld"],
+      "optionValues": {
+        "static": "Static shot: the camera is locked off on a tripod and does not move at all: no pan, no tilt, no zoom, no shake. Only the subject and the scene move.",
+        "push-in": "The camera slowly and smoothly dollies forward toward the subject in one continuous push-in, so the subject grows larger in the frame. This is the only camera movement.",
+        "pull-out": "The camera slowly and smoothly dollies backward away from the subject in one continuous pull-out, revealing more of the surroundings. This is the only camera movement.",
+        "pan-left": "The camera slowly pans to the left from a fixed position, sweeping horizontally across the scene. This is the only camera movement.",
+        "pan-right": "The camera slowly pans to the right from a fixed position, sweeping horizontally across the scene. This is the only camera movement.",
+        "orbit": "The camera slowly orbits around the subject in a smooth arc, keeping the subject in the center of the frame while the background shifts behind it. This is the only camera movement.",
+        "crane-up": "The camera slowly rises straight up on a crane, moving vertically and revealing the scene from a higher vantage point. This is the only camera movement.",
+        "handheld": "Handheld camera: slight natural shake and small drifting movements, as if filmed by a person standing in place. No deliberate pan or zoom."
+      },
+      "hint": "static — стоит; push-in — наезд; pull-out — отъезд; pan-left / pan-right — поворот влево / вправо; orbit — облёт; crane-up — кран вверх; handheld — с рук. Камера задаётся словами промпта, а не управляющей LoRA: модель может не послушаться"
+    },
+    {
+      "name": "seconds",
+      "type": "int",
+      "label": "Секунды",
+      "node": "Seconds",
+      "input": "value",
+      "default": 3,
+      "min": 2,
+      "max": 5,
+      "hint": "24 кадра в секунду. Время карты растёт с длиной"
+    },
+    {
+      "name": "resolution",
+      "type": "select",
+      "label": "Размер",
+      "node": "Work size",
+      "input": "megapixels",
+      "default": "512p",
+      "options": ["512p", "720p"],
+      "optionValues": { "512p": 0.375, "720p": 0.88 },
+      "hint": "512p ≈ 768×512, 720p ≈ 1280×720; стороны — как у картинки. 720p считается в 2–3 раза дольше"
+    },
+    {
+      "name": "seed",
+      "type": "seed",
+      "label": "Сид",
+      "node": "Noise",
+      "input": "noise_seed",
+      "default": 42
+    }
+  ],
+  "units": ["resolution", "seconds"],
+  "each": {
+    "param": "image",
+    "max": 20
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 16,
+  "estSeconds": 300,
+  "models": [
+    "unet/ltx-2.3-22b-dev-UD-Q4_K_M.gguf",
+    "text_encoders/gemma_3_12B_it_fp4_mixed.safetensors",
+    "text_encoders/ltx-2.3_text_projection_bf16.safetensors",
+    "vae/LTX23_video_vae_bf16.safetensors",
+    "vae/LTX23_audio_vae_bf16.safetensors"
+  ]
+}
