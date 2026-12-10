@@ -3,11 +3,12 @@
 import { createHash } from 'node:crypto'
 import { access, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { VoiceClip, VoiceLesson, VoiceLine, VoiceProvider, VoiceTrack } from '../contract.ts'
+import type { PauseSettings, VoiceClip, VoiceLesson, VoiceLine, VoiceProvider, VoiceTrack } from '../contract.ts'
 import { voiceLines } from './lines.ts'
 import { applyLexicon, loadLexicon, splitPhrases, type LexiconTerm } from './phrases.ts'
 import { spawnRun } from '../run.ts'
-import { concatWavs, wavSeconds } from './wav.ts'
+import { joinWithPauses } from './pauses.ts'
+import { concatWavs, encodeWav, readWav, wavSeconds } from './wav.ts'
 
 export interface VoiceOptions {
   /** Пауза между фразами одной реплики, секунды. Нет — своя у провайдера, нет и её — 0,3 (догадка, подбирается на слух). */
@@ -66,12 +67,32 @@ async function byPhrase(lines: VoiceLine[], provider: VoiceProvider, outDir: str
   const clips: VoiceClip[] = []
   for (const line of lines) {
     const file = `${line.id}.wav`
-    const parts = phrasesOf.get(line.id)!.map((phrase) => join(cacheDir, `${phrase.id}.wav`))
-    await concatWavs(parts, pause, join(outDir, file), spawnRun, provider.lineFilter)
+    const phrases = phrasesOf.get(line.id)!
+    const parts = phrases.map((phrase) => join(cacheDir, `${phrase.id}.wav`))
+    if (provider.pause) {
+      // Паузы как в lantern: края фраз режутся до речи, паузы ставятся заново. Тексты — без хвоста провайдера.
+      const joined = join(outDir, `.${line.id}.joined.wav`)
+      await writeFile(joined, await joinPaused(parts, phrases.map((p) => p.text), provider.pause))
+      try {
+        await concatWavs([joined], 0, join(outDir, file), spawnRun, provider.lineFilter)
+      } finally {
+        await rm(joined, { force: true })
+      }
+    } else {
+      await concatWavs(parts, pause, join(outDir, file), spawnRun, provider.lineFilter)
+    }
     // Длина — из готового файла: так в неё честно входят и фразы, и паузы между ними.
     clips.push({ id: line.id, file, seconds: await wavSeconds(join(outDir, file)) })
   }
   return clips
+}
+
+/** Фразы из кэша → одна реплика с паузами. Частота у фраз одного провайдера одна; разная — ошибка, а не тихий сдвиг. */
+async function joinPaused(files: string[], texts: string[], pause: PauseSettings): Promise<Buffer> {
+  const read = await Promise.all(files.map((f) => readWav(f)))
+  const rate = read[0]!.rate
+  if (read.some((r) => r.rate !== rate)) throw new Error(`фразы с разной частотой: ${[...new Set(read.map((r) => r.rate))].join(', ')} Гц`)
+  return encodeWav(joinWithPauses(read.map((r) => r.samples), texts, rate, pause), rate)
 }
 
 /** Провайдер обязан вернуть клип на каждую просьбу и в том же порядке: иначе звук ляжет не на ту сцену. */

@@ -8,7 +8,7 @@ import { VIDEO_DIR } from '../film/render.ts'
 import { makeVideo } from '../make.ts'
 import { lessonId, parseVideoBlock } from '../parse/block.ts'
 import { voiceLines } from '../voice/lines.ts'
-import { espeechProvider } from '../voice/espeech.ts'
+import { espeechOptions, espeechProvider } from '../voice/espeech.ts'
 import { qwenProvider } from '../voice/qwen.ts'
 import { lineTitle, recordingProvider, RECORDING_FORMATS } from '../voice/recording.ts'
 import { silenceProvider } from '../voice/silence.ts'
@@ -28,17 +28,10 @@ async function readProfile(id: string): Promise<PlatformProfile> {
   return JSON.parse(await readFile(join(dir, `${id}.json`), 'utf8'))
 }
 
-/**
- * Настройки ESpeech из файла в `data/` (в нём путь к образцу голоса — вне репозитория). Python можно не писать в файл,
- * а дать переменной SEPIA_ESPEECH_PYTHON: окружение с моделью живёт снаружи, у каждой машины своё.
- */
-const ESPEECH_DEFAULTS = { nfe: 64, cfg: 2.5, speed: 0.92, seed: 42, post: 'clarity' } as const
-
+/** Настройки ESpeech из файла в `data/` (в нём путь к образцу голоса — вне репозитория); разбор — `espeechOptions`. */
 async function readEspeech(file: string | undefined): Promise<EspeechOptions> {
   if (file === undefined) throw new Error('для --voice espeech нужен файл настроек: --espeech <настройки.json>')
-  const options = { ...ESPEECH_DEFAULTS, python: process.env.SEPIA_ESPEECH_PYTHON, ...JSON.parse(await readFile(resolve(base, file), 'utf8')) }
-  if (!options.python) throw new Error('espeech: нет Python — поле «python» в настройках или переменная SEPIA_ESPEECH_PYTHON')
-  return options
+  return espeechOptions(JSON.parse(await readFile(resolve(base, file), 'utf8')), process.env.SEPIA_ESPEECH_PYTHON)
 }
 
 /** Python проверки и выравнивания — только из переменной: это чужое окружение, путь у каждой машины свой. */

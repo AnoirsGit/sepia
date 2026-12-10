@@ -52,6 +52,56 @@ export async function wavSeconds(file: string): Promise<number> {
   throw new Error(`${file}: в WAV нет куска data`)
 }
 
+/** Несжатый WAV моно → отсчёты от −1 до 1 и частота. 16 бит — так пишут ESpeech и ffmpeg; float32 — часть библиотек. */
+export async function readWav(file: string): Promise<{ rate: number; samples: Float32Array }> {
+  const buf = await readFile(file)
+  if (buf.length < 12 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') {
+    throw new Error(`${file}: это не WAV`)
+  }
+  let fmt: { format: number; channels: number; rate: number; bits: number } | null = null
+  for (let at = 12; at + 8 <= buf.length; ) {
+    const id = buf.toString('latin1', at, at + 4)
+    const size = buf.readUInt32LE(at + 4)
+    const body = at + 8
+    if (id === 'fmt ') {
+      let format = buf.readUInt16LE(body)
+      // WAVE_FORMAT_EXTENSIBLE: настоящий формат — первые два байта подформата (GUID) в конце куска.
+      if (format === 0xfffe && size >= 26) format = buf.readUInt16LE(body + 24)
+      fmt = { format, channels: buf.readUInt16LE(body + 2), rate: buf.readUInt32LE(body + 4), bits: buf.readUInt16LE(body + 14) }
+    }
+    if (id === 'data') {
+      if (fmt === null) throw new Error(`${file}: кусок data раньше fmt`)
+      if (fmt.channels !== 1) throw new Error(`${file}: каналов ${fmt.channels}, нужен один`)
+      const end = Math.min(buf.length, body + size)
+      if (fmt.format === 1 && fmt.bits === 16) {
+        const samples = new Float32Array(Math.floor((end - body) / 2))
+        for (let i = 0; i < samples.length; i++) samples[i] = buf.readInt16LE(body + 2 * i) / 32768
+        return { rate: fmt.rate, samples }
+      }
+      if (fmt.format === 3 && fmt.bits === 32) {
+        const samples = new Float32Array(Math.floor((end - body) / 4))
+        for (let i = 0; i < samples.length; i++) samples[i] = buf.readFloatLE(body + 4 * i)
+        return { rate: fmt.rate, samples }
+      }
+      throw new Error(`${file}: формат ${fmt.format}, ${fmt.bits} бит — читаются только PCM 16 бит и float32`)
+    }
+    at += 8 + size + (size % 2)
+  }
+  throw new Error(`${file}: в WAV нет куска data`)
+}
+
+/** Отсчёты от −1 до 1 → WAV PCM 16 бит моно. Выше единицы обрезается: иначе число переполнилось бы в щелчок. */
+export function encodeWav(samples: Float32Array, rate: number): Buffer {
+  const head = silenceWav(0)
+  head.writeUInt32LE(rate, 24)
+  head.writeUInt32LE(rate * BYTES_PER_SAMPLE, 28)
+  const data = Buffer.alloc(samples.length * BYTES_PER_SAMPLE)
+  for (const [i, v] of samples.entries()) data.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), 2 * i)
+  head.writeUInt32LE(36 + data.length, 4)
+  head.writeUInt32LE(data.length, 40)
+  return Buffer.concat([head, data])
+}
+
 /**
  * Склеить WAV-файлы по порядку в один, с паузой `pauseSeconds` между ними (не в начале и не в конце).
  * Через ffmpeg, а не байтами: настоящая модель может отдать другой формат отсчётов, ffmpeg приведёт всё к нашему.

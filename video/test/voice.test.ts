@@ -7,7 +7,7 @@ import type { LessonManifest, VoiceClip, VoiceLine, VoiceProvider, VoiceTrack } 
 import { makeVoiceLesson, voiceLesson } from '../src/voice/lesson.ts'
 import { voiceLines } from '../src/voice/lines.ts'
 import { silenceProvider } from '../src/voice/silence.ts'
-import { silenceWav, wavSeconds } from '../src/voice/wav.ts'
+import { encodeWav, silenceWav, wavSeconds } from '../src/voice/wav.ts'
 import manifestJson from './fixtures/demo-lesson.manifest.json' with { type: 'json' }
 import voiceJson from './fixtures/demo-lesson.voice.json' with { type: 'json' }
 
@@ -175,4 +175,37 @@ test('пауза и фильтр провайдера: пауза между ф�
   const track = await makeVoiceLesson({ lexicon: [] })(one, filtered, dir)
   // Фразы по секунде на слово: 2 + 1, пауза 0,5 своя, а не 0,3 по умолчанию, и секунда фильтра.
   assert.equal(track.clips[0]!.seconds, 4.5)
+})
+
+test('паузы провайдера: края фраз срезаны, после предложения — sentence, в конце — scene; фильтр — после', async () => {
+  const lines: VoiceLine[] = [{ id: 'x', text: 'Раз два. Три.', language: 'ru' }]
+  const one: LessonManifest = { ...manifest, scenes: [{ ...manifest.scenes[0]!, lineId: 'x', narration: lines[0]!.text }], reels: [] }
+  const rate = 24000
+  // Фраза как у F5: 0,3 с тишины, по 0,5 с тона на слово, 0,2 с тишины в конце.
+  const provider: VoiceProvider = {
+    name: 'paused-voice',
+    settings: {},
+    byPhrase: true,
+    pauseSeconds: 5, // при паузах не используется
+    pause: { sentence: 0.65, comma: 0.2, scene: 0.3, pad: ' . . .' },
+    lineFilter: 'apad=pad_dur=1',
+    async synthesize(asked, outDir) {
+      const clips: VoiceClip[] = []
+      for (const line of asked) {
+        const words = line.text.split(/\s+/).length
+        const x = new Float32Array(Math.round((0.5 + 0.5 * words) * rate))
+        for (let i = 0.3 * rate; i < (0.3 + 0.5 * words) * rate; i++) x[i] = 0.3 * Math.sin((2 * Math.PI * 200 * i) / rate)
+        await writeFile(join(outDir, `${line.id}.wav`), encodeWav(x, rate))
+        clips.push({ id: line.id, file: `${line.id}.wav`, seconds: x.length / rate })
+      }
+      return clips
+    },
+  }
+  const dir = join(await tempDir(), 'voice', 'paused-voice')
+  const track = await makeVoiceLesson({ lexicon: [] })(one, provider, dir)
+  // 0,05 в начале + (1 + 0,12 запаса) + 0,65 + (0,5 + 0,12) + 0,3 в конце + секунда фильтра.
+  const want = 0.05 + 1.12 + 0.65 + 0.62 + 0.3 + 1
+  assert.ok(Math.abs(track.clips[0]!.seconds - want) < 0.05, `${track.clips[0]!.seconds} ≠ ${want}`)
+  // Во временных файлах склейки в папке озвучки ничего не осталось.
+  assert.deepEqual((await readdir(dir)).sort(), ['voice.json', 'x.wav'])
 })
