@@ -356,3 +356,36 @@ test('ШАГ 9в: память кончилась посреди прогона 
     await w.stop()
   }
 })
+
+test('ШАГ 9в: память карты неизвестна — прогон-команда не стартует вслепую, а ждёт с причиной; gate ожил и знает память — идёт', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const name = `9в-вслепую-${process.pid}`
+  // Gate когда-то писал строку — памяти вдоволь, — но пульс давно старый: gate молчит так же, как для графа
+  // (`GET /executor` — offline). Старым числам не верим: за это время владелец мог открыть игру.
+  await gateSays(name, 'sleeping', 1024)
+  await db.pool.query("UPDATE executors SET heartbeat = now() - interval '20 minutes' WHERE name = $1", [name])
+  const say = await speech(['Раз.'])
+  const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: '600' }), 'вслепую')
+  try {
+    const silent = 'память карты неизвестна — gate молчит'
+    assert.ok(await until(async () => (await seen(say.id)).run.reason === silent, 10_000), `${(await seen(say.id)).run.reason}\n${w.log()}`)
+    await sleep(1500)
+    let r = await seen(say.id)
+    assert.equal(r.run.status, 'queued')
+    assert.equal(r.run.attempt, 0, 'не брали ни разу')
+    assert.equal(r.run.spentCredits, 0)
+    assert.equal(existsSync(workOf(say.id)), false, 'программа не запускалась')
+    // Gate жив, но памяти не знает: nvidia-smi не ответил, ComfyUI спит — чисел нет. Тоже не идём, причина — своя.
+    await publish(db.pool, name, { state: 'sleeping', reason: '', since: Date.now(), owned: false, vramUsedMb: null, vramTotalMb: null, queue: [] })
+    assert.ok(await until(async () => (await seen(say.id)).run.reason === 'память карты неизвестна — nvidia-smi не ответил', 20_000), `${(await seen(say.id)).run.reason}`)
+    assert.equal((await seen(say.id)).run.attempt, 0)
+    // Gate знает память, её хватает — голос идёт.
+    await gateSays(name, 'sleeping', 1024)
+    assert.ok(await until(async () => (await seen(say.id)).run.status === 'succeeded', 30_000), w.log())
+    r = await seen(say.id)
+    assert.equal(r.run.reason, null)
+  } finally {
+    await w.stop()
+  }
+})
