@@ -12,7 +12,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { decide, newMemory, tick, type ComfyView, type Decision, type GateIO, type GateTimes, type Inputs, type Memory, type UnitInfo } from '../src/gate.ts'
 import { dbStore, gpuMemory } from '../src/gate-io.ts'
-import { publish, type Publish } from '../src/executor.ts'
+import { clockOf, commandReadiness, gateReadiness, publish, setHold, type Publish } from '../src/executor.ts'
+import { workerLoop } from '../src/worker.ts'
 import { claim, finish } from '../src/lease.ts'
 import { createRun } from '../src/runs.ts'
 import { loadPipelines, type Catalog } from '../src/pipelines.ts'
@@ -390,5 +391,41 @@ test('ШАГ 9в: память карты неизвестна — прогон-
     assert.equal(r.run.reason, null)
   } finally {
     await w.stop()
+  }
+})
+
+test('ШАГ 9в: пауза «Играю до …» — одно правило для графа и команды: gate молчит, ComfyUI отвечает — граф всё равно не берётся', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const name = `9в-пауза-${process.pid}`
+  const holdUntil = Date.now() + 3600_000
+  // Владелец нажал «Играю до …» (это пишет сервер), а gate после этого замолчал: пульс давно старый.
+  await gateSays(name, 'held', 1024)
+  await setHold(db.pool, name, new Date(holdUntil))
+  await db.pool.query("UPDATE executors SET heartbeat = now() - interval '20 minutes' WHERE name = $1", [name])
+  const pic = await image()
+  const claimed: string[] = []
+  let asked = 0 // прямых проверок ComfyUI: он «отвечает и готов»
+  const stop = new AbortController()
+  const loop = workerLoop(db.pool, {
+    owner: 'пауза', leaseSeconds: 30, idleMs: 20, exclusive: true, stop: stop.signal, log: () => {},
+    ready: () => gateReadiness(db!.pool, name, 15_000, async () => { asked++; return true }),
+    work: async (lease) => { claimed.push(lease.runId) },
+  })
+  try {
+    const why = `пауза до ${clockOf(holdUntil)}`
+    assert.ok(await until(async () => (await seen(pic.id)).run.reason === why, 5000), `${(await seen(pic.id)).run.reason}`)
+    await sleep(500)
+    assert.deepEqual(claimed, [], 'пауза владельца держит граф и без gate')
+    assert.equal(asked, 0, 'в паузу ComfyUI не спрашивают: его ответ ничего не решает')
+    // Команда — то же правило и та же фраза.
+    assert.deepEqual(await commandReadiness(db.pool, name, 15_000, 4), { ok: false, reason: why })
+    // Пауза снята — граф берётся: gate молчит, поэтому — прежняя прямая проверка ComfyUI.
+    await setHold(db.pool, name, null)
+    assert.ok(await until(async () => claimed.length === 1, 20_000))
+    assert.equal(claimed[0], pic.id)
+    assert.ok(asked > 0)
+  } finally {
+    stop.abort(); await loop
   }
 })
