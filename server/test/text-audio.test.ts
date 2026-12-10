@@ -40,11 +40,26 @@ const echo = {
   runner: { kind: 'command', argv: [process.execPath, FAKE, '--text', '{param:text}', '--txt', '{out}/answer.txt'], ext: 'txt' },
 }
 
+/**
+ * Обычные параметры-тексты, не строки шагов: `prompt` без предела (как промпты графов до шага 9б), `title` — с явным
+ * `max: 20`. Предел 10 000 знаков по умолчанию касается только строк `each`; поведение прежних пайплайнов не меняется.
+ */
+const note = {
+  id: 'fake-note', title: 'Подделка-заметка', description: 'Текст-параметр без деления на шаги', kind: 'tool',
+  params: [
+    { name: 'prompt', type: 'text', label: 'Промпт', node: 'job', input: 'prompt', default: '' },
+    { name: 'title', type: 'text', label: 'Заголовок', node: 'job', input: 'title', default: '', max: 20 },
+  ],
+  output: { node: 'job', input: 'out' },
+  runner: { kind: 'command', argv: [process.execPath, FAKE, '--text', '{param:prompt}', '--txt', '{out}/note.txt'], ext: 'txt' },
+  vramGb: 0, estSeconds: 1, models: [],
+}
+
 before(async () => {
   db = await testDb()
   const dataDir = await mkdtemp(join(tmpdir(), 'sepia-9b-'))
   const pipelinesDir = join(dataDir, 'pipelines')
-  for (const p of [voice, echo]) {
+  for (const p of [voice, echo, note]) {
     await mkdir(join(pipelinesDir, p.id), { recursive: true })
     await writeFile(join(pipelinesDir, p.id, 'pipeline.json'), JSON.stringify(p))
   }
@@ -121,4 +136,20 @@ test('пустая строка, строка длиннее предела, с�
   const ok = await app.inject({ method: 'POST', url: '/quote', payload: { pipelineId: 'fake-voice', params: {}, items: ['б'.repeat(40), 'fs:outputs/a.png'] } })
   assert.equal(ok.statusCode, 200, ok.body)
   assert.equal(ok.json().steps, 2)
+})
+
+test('обычный параметр-текст: без max не режется пределом строк, с явным max — режется ровно по нему', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  assert.ok(catalog.items.has('fake-note'), catalog.problems.join('\n'))
+  const quote = (params: object) => app.inject({ method: 'POST', url: '/quote', payload: { pipelineId: 'fake-note', params } })
+  // 10 001 знак: предел 10 000 по умолчанию — для строк `each`, а промпт без `max` остаётся каким был до шага 9б.
+  const long = await quote({ prompt: 'п'.repeat(10_001) })
+  assert.equal(long.statusCode, 200, long.body)
+  // У `title` явный `max: 20` из описания `note`: 21 знак — отказ, 20 — можно.
+  const over = await quote({ title: 'т'.repeat(21) })
+  assert.equal(over.statusCode, 400, over.body)
+  assert.equal(over.json().error, 'bad_params')
+  assert.match(over.json().message, /«title»: знаков 21, а можно не больше 20/)
+  const exact = await quote({ title: 'т'.repeat(20) })
+  assert.equal(exact.statusCode, 200, exact.body)
 })
