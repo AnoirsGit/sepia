@@ -18,9 +18,9 @@ const USAGE =
   '[--espeech <настройки.json>] [--asr] [--align] [--record <папка записей>] [--video-profile youtube-16x9] [--reel-profile reels-9x16] [--out data/video] [--art <раскадровка.json>] [--print] [--script]'
 
 // `npm run -w video` переходит в папку video/, а пути человек писал от той папки, где запустил npm.
-const base = process.env.INIT_CWD ?? process.cwd()
+export const base = process.env.INIT_CWD ?? process.cwd()
 
-async function readProfile(id: string): Promise<PlatformProfile> {
+export async function readProfile(id: string): Promise<PlatformProfile> {
   const dir = join(VIDEO_DIR, 'profiles')
   const known = (await readdir(dir)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -'.json'.length))
   // Сверка со списком, а не просто чтение файла: имя из командной строки не должно уводить путь за пределы папки.
@@ -42,7 +42,7 @@ async function readEspeech(file: string | undefined): Promise<EspeechOptions> {
 }
 
 /** Python проверки и выравнивания — только из переменной: это чужое окружение, путь у каждой машины свой. */
-function speechTools(): SpeechTools {
+export function speechTools(): SpeechTools {
   const python = process.env.SEPIA_SPEECH_PYTHON
   if (!python) throw new Error('для --asr и --align нужна переменная SEPIA_SPEECH_PYTHON: Python с faster-whisper и ctc-forced-aligner')
   return { python, device: process.env.SEPIA_SPEECH_DEVICE ?? 'cpu' }
@@ -54,7 +54,7 @@ function printAsr(lines: AsrLine[]) {
   console.log(`проверка распознаванием: с флагом ${bad} из ${lines.length}${bad ? ' — послушать; латиница и цифры часто ошибка Whisper' : ''}`)
 }
 
-async function readProvider(voice: string, qwenFile: string | undefined, espeechFile: string | undefined, recordDir: string): Promise<VoiceProvider> {
+export async function readProvider(voice: string, qwenFile: string | undefined, espeechFile: string | undefined, recordDir: string): Promise<VoiceProvider> {
   if (voice === 'silence') return silenceProvider()
   if (voice === 'recording') return recordingProvider(recordDir)
   if (voice === 'espeech') return espeechProvider(await readEspeech(espeechFile))
@@ -132,10 +132,14 @@ async function main() {
   if (!values.print) console.log(`ролик: ${result.videoFile}\nрилс: ${result.reelFile}`)
 }
 
-try {
-  await main()
-} catch (error) {
-  // Человеку — одна строка с причиной, без стека: все наши ошибки уже называют место и что чинить.
-  console.error(`✘ ${error instanceof Error ? error.message : String(error)}`)
-  process.exit(1)
+// import.meta.main: файл запущен командой, а не импортирован — сборка курса (cli/course.ts) берёт отсюда разбор
+// озвучки и профилей и не должна при этом запускать сборку одного урока.
+if (import.meta.main) {
+  try {
+    await main()
+  } catch (error) {
+    // Человеку — одна строка с причиной, без стека: все наши ошибки уже называют место и что чинить.
+    console.error(`✘ ${error instanceof Error ? error.message : String(error)}`)
+    process.exit(1)
+  }
 }

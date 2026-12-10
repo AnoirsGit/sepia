@@ -21,6 +21,7 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web && npm run typecheck -w video",
     "check:pipelines": "npm run check:pipelines -w server",
     "video": "npm run make -w video --",
+    "video:course": "npm run -s course -w video --",
     "video:check": "npm run -s check -w video --",
     "art": "npm run art -w video --",
     "skills:remotion": "npx --loglevel=error skills@1.7.0 add remotion-dev/skills --agent claude-code --yes",

@@ -53,7 +53,7 @@ export const makeVideo: MakeVideo = async (request, run) => {
 
   // Оба плана — до первого рендера: ошибка в номере рилса или в пределе длины не должна стоить минут рендера ролика.
   const videoProps = planFilm({ manifest, voice, profile: videoProfile, reel: null, art })
-  const reelProps = planFilm({ manifest, voice, profile: reelProfile, reel, art })
+  const reelProps = reel === null ? null : planFilm({ manifest, voice, profile: reelProfile, reel, art })
 
   // Remotion видит только одну public-папку — папку озвучки. Картинки кладём туда же, в art/, под своими именами.
   for (const beat of Object.values(art?.scenes ?? {}).flat()) {
@@ -66,9 +66,9 @@ export const makeVideo: MakeVideo = async (request, run) => {
   const videoName = videoProfile.id
   const reelName = `${reelProfile.id}-reel-${reel}`
   const videoFile = join(dir, 'out', `${videoName}.mp4`)
-  const reelFile = join(dir, 'out', `${reelName}.mp4`)
+  const reelFile = reelProps === null ? null : join(dir, 'out', `${reelName}.mp4`)
   await renderFilm({ props: videoProps, audioDir, propsFile: join(dir, 'film', `${videoName}.json`), outFile: videoFile }, run)
-  await renderFilm({ props: reelProps, audioDir, propsFile: join(dir, 'film', `${reelName}.json`), outFile: reelFile }, run)
+  if (reelProps !== null && reelFile !== null) await renderFilm({ props: reelProps, audioDir, propsFile: join(dir, 'film', `${reelName}.json`), outFile: reelFile }, run)
 
   return { dir, manifestFile, voiceFile: join(audioDir, 'voice.json'), videoFile, reelFile, asr }
 }

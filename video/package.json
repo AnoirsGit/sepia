@@ -12,6 +12,7 @@
     "parse": "node src/parse/cli.ts",
     "make": "node src/cli/make.ts",
     "check": "node src/cli/check.ts",
+    "course": "node src/cli/course.ts",
     "art": "node src/cli/art.ts",
     "studio": "remotion studio src/remotion/index.ts"
   },

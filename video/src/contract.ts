@@ -321,7 +321,7 @@ export interface MakeRequest {
   provider: VoiceProvider
   videoProfile: PlatformProfile
   reelProfile: PlatformProfile
-  reel: number // номер рилса из таблицы нарезки
+  reel: number | null // номер рилса из таблицы нарезки; null — без рилса: курсу нужен только ролик (src/course.ts)
   workRoot: string // корень результатов: `<репозиторий>/data/video`
   asr?: SpeechTools // проверить озвучку распознаванием: `asr.json` рядом с voice.json
   align?: SpeechTools // выровнять слова: метки слов в voice.json, субтитры встают на голос
@@ -334,7 +334,7 @@ export interface MakeResult {
   manifestFile: string
   voiceFile: string
   videoFile: string
-  reelFile: string
+  reelFile: string | null // null — рилс не просили (`reel: null`)
   asr: AsrLine[] | null // итог проверки распознаванием; null — её не просили
 }
 

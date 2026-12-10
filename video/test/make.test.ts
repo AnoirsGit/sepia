@@ -101,3 +101,12 @@ test('команда: без урока — код 1 и подсказка; не
   assert.match(badProfile.stderr, /nope.*reels-9x16.*youtube-16x9/)
   assert.ok(!badProfile.stderr.includes('    at '), 'без стека')
 })
+
+test('makeVideo: reel null — только ролик, один рендер (так зовёт сборка курса)', async () => {
+  const workRoot = await mkdtemp(join(tmpdir(), 'sepia-make-'))
+  const { run, calls } = fakeRender()
+  const result = await makeVideo({ ...request(workRoot), reel: null }, run)
+  assert.equal(result.reelFile, null)
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0]!.args.includes(result.videoFile))
+})
