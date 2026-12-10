@@ -200,6 +200,8 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
             flexDirection: wide ? 'row' : 'column',
             gap: u * 2,
             opacity: appear,
+            // Над картинкой-фоном у слов без карточки (чек-лист, подписи) — тень: картинка под ними неровная.
+            textShadow: scene.backdrop ? `0 ${u * 0.2}px ${u * 1.2}px rgba(0, 0, 0, 0.9)` : undefined,
           }}
         >
           {/* Кирпич занимает тело целиком; иначе — кадр от art и код. Отступ ниже не сдвинут нарочно: дифф меньше. */}

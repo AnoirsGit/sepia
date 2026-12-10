@@ -535,7 +535,7 @@ export function Backdrop({ file, depth, scene, frame, length, wide, palette }: {
       <div style={{ position: 'absolute', inset: 0, filter: 'saturate(0.85)' }}>
         <KenBurns file={file} depth={depth} seed={scene} frame={frame} length={length} />
       </div>
-      <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(${wide ? 90 : 180}deg, ${bg(0.86)} 0%, ${bg(0.66)} 50%, ${bg(0.48)} 100%)` }} />
+      <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(${wide ? 90 : 180}deg, ${bg(0.88)} 0%, ${bg(0.72)} 50%, ${bg(0.56)} 100%)` }} />
       <div style={{ position: 'absolute', inset: 0, background: `radial-gradient(ellipse at 50% 50%, ${bg(0)} 40%, ${bg(0.6)} 100%)` }} />
     </div>
   )
