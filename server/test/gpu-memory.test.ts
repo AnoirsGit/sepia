@@ -5,6 +5,7 @@
 // не трогают: память — подставной вывод nvidia-smi и строка `executors`, программа — подделка `fixtures/fake-command.ts`.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,11 +15,16 @@ import type { Publish } from '../src/executor.ts'
 import { claim, finish } from '../src/lease.ts'
 import { createRun } from '../src/runs.ts'
 import { loadPipelines, type Catalog } from '../src/pipelines.ts'
+import { buildApp } from '../src/app.ts'
+import { loadConfig } from '../src/config.ts'
+import type { RunDetail } from '../../shared/types.ts'
 import { PNG } from './fake-comfy.ts'
 import { repoPipelines } from './helpers.ts'
 import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
 
 const FAKE = new URL('./fixtures/fake-command.ts', import.meta.url).pathname
+const WORKER = new URL('../src/worker-main.ts', import.meta.url).pathname
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /**
  * Голос-подделка с памятью: строка → WAV тишины, считает `ms` миллисекунд. `vramGb: 4` — столько памяти карты ей нужно
@@ -51,7 +57,42 @@ before(async () => {
   // Встроенные пайплайны (картинки — графы ComfyUI) и свой голос из «чужой» папки — как у владельца.
   catalog = await loadPipelines(repoPipelines, mineDir)
 })
-after(async () => { await db?.drop() })
+// Воркеры-процессы теста: упади тест посреди — ни один не должен остаться ждать работы после него.
+const started = new Set<ChildProcess>()
+after(async () => {
+  for (const c of started) c.kill('SIGKILL')
+  await db?.drop()
+})
+
+/**
+ * Окружение воркера: настоящий `worker-main.ts` (готовность, причины, отпускание — как у владельца), своя база,
+ * ComfyUI — закрытый порт: он «не отвечает». Пайплайны — встроенные и свой голос из «чужой» папки.
+ */
+const env = (extra: Record<string, string> = {}) => ({
+  DATABASE_URL: db!.url, COMFY_URL: 'http://127.0.0.1:9', COMFY_POLL_MS: '10', DATA_DIR: dataDir,
+  PIPELINES_DIR: repoPipelines, MINE_PIPELINES_DIR: mineDir, SEPIA_ROOTS: join(dataDir, 'нет-roots.json'), SEPIA_ALLOWED_HOSTS: 'localhost:80', ...extra,
+})
+function startWorker(e: Record<string, string>, name: string) {
+  const child: ChildProcess = spawn(process.execPath, [WORKER], { env: { ...process.env, ...e, WORKER_NAME: name }, stdio: ['ignore', 'pipe', 'pipe'] })
+  started.add(child)
+  let out = ''
+  child.stdout!.on('data', (b: Buffer) => { out += b.toString() })
+  child.stderr!.on('data', (b: Buffer) => { out += b.toString() })
+  const exited = new Promise<void>((r) => child.once('exit', () => { started.delete(child); r() }))
+  return { log: () => out, stop: async () => { child.kill('SIGTERM'); await exited } }
+}
+/** Прогон так, как его видит клиент: `GET /runs/:id`. */
+async function seen(id: string): Promise<RunDetail> {
+  const app = buildApp({ config: loadConfig(env()), catalog, pool: db!.pool })
+  const res = await app.inject({ url: `/runs/${id}` })
+  assert.equal(res.statusCode, 200, res.body)
+  return res.json()
+}
+/** Ждать, пока условие станет правдой; не дождались за срок — false (тест скажет словами, а не повиснет). */
+async function until(ok: () => Promise<boolean>, ms: number): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await ok()) return true
+  return false
+}
 const clearLive = () => db!.pool.query("UPDATE runs SET status = 'failed', lease_owner = NULL, lease_until = NULL WHERE status IN ('queued', 'running', 'cancelling')")
 const image = () => createRun(db!.pool, catalog.items.get('upscale')!.pipeline, { pipelineId: 'upscale', params: {}, items: ['a.png'] }, 600)
 const speech = (lines: string[], ms = 50) => createRun(db!.pool, catalog.items.get(voice.id)!.pipeline, { pipelineId: voice.id, params: { ms }, items: lines }, 600)
@@ -195,4 +236,26 @@ test('ШАГ 9в: gate видит очередь по исполнителям �
   await db.pool.query("UPDATE steps SET status = 'submitted', provider_job_id = 'cmd:x:1' WHERE run_id = $1 AND seq = 1", [say.id])
   await image() // за голосом встала новая картинка: голос всё равно первый — его ведут
   assert.deepEqual(await store.load(), { demand: 2, busy: 1, inflight: 0, command: { demand: 1, head: true } })
+})
+
+test('ШАГ 9в: воркер берёт прогон-команду, когда ComfyUI не отвечает; прогон-граф за ней по-прежнему ждёт ComfyUI', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const say = await speech(['Раз.', 'Два слова.'])
+  const pic = await image()
+  // gate не запущен, ComfyUI на закрытом порту: до шага 9в воркер не брал ничего — «ComfyUI не отвечает».
+  const w = startWorker(env({ EXECUTOR_NAME: `9в-готовность-${process.pid}` }), 'готовность')
+  try {
+    assert.ok(await until(async () => (await seen(say.id)).run.status === 'succeeded', 20_000), `голос не готов:\n${w.log()}`)
+    const voiced = await seen(say.id)
+    assert.deepEqual(voiced.steps.map((s) => [s.status, s.result?.kind, s.result?.seconds]), [['succeeded', 'audio', 0.4], ['succeeded', 'audio', 1]])
+    // Картинке ComfyUI нужен: её не берут, у неё причина — та же, что до шага.
+    assert.ok(await until(async () => /^жду ComfyUI: не отвечает/.test((await seen(pic.id)).run.reason ?? ''), 10_000), w.log())
+    const waiting = await seen(pic.id)
+    assert.equal(waiting.run.status, 'queued')
+    assert.equal(waiting.run.attempt, 0, 'картинку не брали ни разу')
+    assert.deepEqual(waiting.steps.map((s) => s.status), ['pending'])
+  } finally {
+    await w.stop()
+  }
 })
