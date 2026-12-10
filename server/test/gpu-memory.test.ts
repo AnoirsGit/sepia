@@ -502,3 +502,20 @@ test('ШАГ 9в: перед следующей фразой память — п
     await w.stop()
   }
 })
+
+test('ШАГ 9в: памяти вдоволь и со своей программой — между фразами свежего снимка не ждём', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const name = `9в-вдоволь-${process.pid}`
+  // Один снимок, и gate после него не пишет: занят 1 ГБ из 16 — голосу хватит, даже если в этом снимке сидит его программа.
+  // Ждать следующего оборота gate перед каждой фразой — это до 3 с на фразу, минуты на сорок фраз: незачем.
+  await gateSays(name, 'sleeping', 1024)
+  const say = await speech(['Раз.', 'Два.', 'Три.'], 50, 'вдоволь')
+  const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: '600' }), 'вдоволь')
+  try {
+    assert.ok(await until(async () => (await seen(say.id)).run.status === 'succeeded', 15_000), `${JSON.stringify((await seen(say.id)).steps.map((s) => s.status))}\n${w.log()}`)
+    assert.equal((await seen(say.id)).run.attempt, 1)
+  } finally {
+    await w.stop()
+  }
+})
