@@ -114,3 +114,8 @@ test('ошибка: метка нарезки написана иначе — п
 test('ошибка: обёртка сломана — сказать про обёртку, а не «блока нет»', () => {
   failsWith(spoil('<details>\n<summary>', '<summary>'), 'блок', /<details>/)
 })
+
+test('блок в ограде ~~~ — тоже код', () => {
+  const manifest = parse(spoil('\n(сокращено)\n', '\n~~~text\n```\n~~~\n'))
+  assert.deepEqual(manifest.scenes[1]!.code.at(-1), { lang: 'text', text: '```' })
+})
