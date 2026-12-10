@@ -70,3 +70,17 @@ test('ШАГ 9в: чужой ComfyUI (запущен руками) держит 
   const rising = turns(() => ({ ...foreign(null), comfy: { ...foreign(null).comfy, up: false }, load: voiceFirst }), T0, 10 * MIN)
   assert.equal(count(rising.all, 'free') + count(rising.all, 'stop') + count(rising.all, 'start'), 0)
 })
+
+test('ШАГ 9в: голос в очереди не будит спящий ComfyUI; картинка за ним — будит', () => {
+  // ComfyUI нашей службы погашен лестницей простоя. Голосу он не нужен, а запущенный ComfyUI отнял бы у него память.
+  const asleep: { unit: UnitInfo; comfy: ComfyView } = {
+    unit: { installed: true, active: 'inactive', mainPid: null, detail: '' },
+    comfy: { up: false, vramUsedMb: null, vramTotalMb: null, running: [], pending: [], lastFinishedMs: null, listenerPid: null, foreignBusy: false },
+  }
+  const voiceOnly = turns(() => ({ ...asleep, load: { demand: 1, busy: 1, inflight: 0, command: { demand: 1, head: true } } }), T0, 10 * MIN)
+  assert.equal(count(voiceOnly.all, 'start'), 0, 'только голос — службу не запускаем')
+  assert.equal(voiceOnly.all.at(-1)!.state, 'sleeping')
+  // За голосом встала картинка: вот ей ComfyUI нужен — поднимаем заранее, пока голос считает.
+  const withImage = decide({ now: T0 + 10 * MIN, control: { desired: 'auto', desiredAtMs: null, holdUntilMs: null }, ...asleep, load: { demand: 2, busy: 1, inflight: 0, command: { demand: 1, head: true } } }, voiceOnly.mem, TIMES)
+  assert.deepEqual(withImage.actions, ['start'])
+})
