@@ -293,6 +293,9 @@ export type FilmProps = {
   overlay: string | null // «Подпись на экране» рилса — висит весь рилс; у длинного ролика null
   profile: PlatformProfile
   scenes: FilmScene[]
+  // Только для проверки раскладки (video:check): кадр сам меряет, что вылезло или обрезано, и пишет в консоль
+  // браузера (src/remotion/probe.ts). В ролик не попадает: рендер ролика это поле не ставит.
+  probe?: boolean
 }
 
 /** Что собрать: длинный ролик из всех сцен или один рилс из таблицы нарезки. */
@@ -434,6 +437,26 @@ export interface MarginProbe {
   scene: number
   second: number
   stray: { top: number; right: number; bottom: number; left: number }
+}
+
+/**
+ * Находка проверки раскладки в одном стоп-кадре (src/remotion/probe.ts): текст или рамка за безопасной зоной
+ * (`zone`), обрезаны коробкой (`clip`), подсвеченная строка терминала уехала из окна (`key`) или код не влез даже
+ * самым мелким шрифтом (`code` — обрезка задумана, с затуханием, но строк зритель не увидит).
+ */
+export interface LayoutIssue {
+  kind: 'zone' | 'clip' | 'key' | 'code'
+  what: string // начало текста элемента: «отправки не было», или «рамка» без текста
+  side: 'top' | 'right' | 'bottom' | 'left'
+  px: number // на сколько пикселей вылезло
+}
+
+/** Стоп-кадр для проверки раскладки и что в нём нашлось. */
+export interface LayoutProbe {
+  scene: number
+  frame: number // кадр ролика
+  second: number
+  issues: LayoutIssue[]
 }
 
 /** Строка истории публикаций `ledger.csv`. Лишние столбцы файла проверка не читает. */

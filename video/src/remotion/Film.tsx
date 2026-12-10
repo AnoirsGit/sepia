@@ -3,7 +3,7 @@
 // Движение — только от номера кадра: Remotion снимает кадры по одному, CSS-анимации и часы дали бы мусор.
 import { Audio } from '@remotion/media'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { AbsoluteFill, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
+import { AbsoluteFill, Series, continueRender, delayRender, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { CaptionCue, CodeBlock, FilmProps, FilmScene } from '../contract.ts'
 import { sceneBricks } from '../film/bricks.ts'
 import { glueWeakWords } from '../film/captions.ts'
@@ -11,6 +11,7 @@ import { spokenWords } from '../film/timing.ts'
 import { ArtView } from './Art.tsx'
 import { BrickBody } from './Bricks.tsx'
 import { highlightedLines } from './highlight.ts'
+import { PROBE_TAG, measureLayout } from './probe.ts'
 
 const colors = {
   background: '#17161b',
@@ -97,6 +98,7 @@ function CodeColumn({ scene, output, u, wide }: { scene: FilmScene; output: stri
   return (
     <div
       ref={box}
+      data-clip="code"
       style={{
         flex: wide ? '1 1 0' : '0 1 auto',
         minHeight: 0,
@@ -142,11 +144,15 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
   // последний субтитр кончается там, где кончается звук; без субтитров — вся сцена.
   const bricks = sceneBricks(scene.code)
   const voiceFrames = scene.captions.at(-1)?.to ?? scene.durationInFrames
+  const zone = useRef<HTMLDivElement>(null)
 
   return (
     <AbsoluteFill style={{ background: colors.background, color: colors.text, fontFamily: sans }}>
-      {scene.audio !== null ? <Audio src={staticFile(scene.audio)} /> : null}
+      {/* Проверке раскладки звук не нужен: стоп-кадр без него снимается быстрее. */}
+      {scene.audio !== null && !props.probe ? <Audio src={staticFile(scene.audio)} /> : null}
+      {props.probe ? <LayoutProbe zone={zone} scene={scene.number} /> : null}
       <div
+        ref={zone}
         style={{
           position: 'absolute',
           top: safe.top,
@@ -255,6 +261,28 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
       </div>
     </AbsoluteFill>
   )
+}
+
+/**
+ * Проверка раскладки (только при `probe`, из video:check): после того как кадр дорисован — со всеми подборами
+ * шрифта и масштаба, которые делаются повторной отрисовкой, — меряет его и пишет находки в консоль браузера.
+ * delayRender держит снимок кадра, пока замер не сделан.
+ */
+function LayoutProbe({ zone, scene }: { zone: React.RefObject<HTMLDivElement | null>; scene: number }) {
+  const frame = useCurrentFrame()
+  useLayoutEffect(() => {
+    const handle = delayRender('проверка раскладки')
+    // setTimeout: повторные отрисовки из useLayoutEffect (подбор шрифта, масштаб бита) к этому моменту закончены.
+    const timer = setTimeout(() => {
+      if (zone.current) console.log(`${PROBE_TAG} ${JSON.stringify({ scene, frame, issues: measureLayout(zone.current) })}`)
+      continueRender(handle)
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      continueRender(handle)
+    }
+  }, [frame, scene, zone])
+  return null
 }
 
 /** Текст показа; с метками слов (`--align`) звучащее слово — акцентом, остальные — как были. */
