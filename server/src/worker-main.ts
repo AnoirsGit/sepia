@@ -7,7 +7,7 @@ import { loadPipelines } from './pipelines.ts'
 import { executeRun } from './execute.ts'
 import { ComfyClient, ComfyUnreachable, comfyReady } from './providers/comfy.ts'
 import { workerLoop } from './worker.ts'
-import { RunPaused, commandReadiness, gateHold, gateReadiness } from './executor.ts'
+import { MemoryShort, RunPaused, commandReadiness, gateHold, gateReadiness, memoryShortage } from './executor.ts'
 import { startTelemetry } from './telemetry.ts'
 
 const config = loadConfig()
@@ -42,12 +42,12 @@ await workerLoop(pool, {
         ? commandReadiness(pool, config.executorName, config.gate.staleMs, p.vramGb) // команде — память карты, а не ComfyUI
         : gateReadiness(pool, config.executorName, config.gate.staleMs, () => comfyReady(config.comfyUrl))
     },
-    waiting: (e: unknown) => (e instanceof ComfyUnreachable || e instanceof RunPaused ? e.message : null),
+    waiting: (e: unknown) => (e instanceof ComfyUnreachable || e instanceof RunPaused || e instanceof MemoryShort ? e.message : null),
   } : {}),
   log,
   work:
     stubMs === null
-      ? (lease, alive, stopping) => executeRun({ pool, config, catalog, comfy: new ComfyClient(config.comfyUrl, config.comfyPollMs), log, pause: () => gateHold(pool, config.executorName, config.gate.staleMs), stop: stopping }, lease, alive)
+      ? (lease, alive, stopping) => executeRun({ pool, config, catalog, comfy: new ComfyClient(config.comfyUrl, config.comfyPollMs), log, pause: () => gateHold(pool, config.executorName, config.gate.staleMs), memory: (gb) => memoryShortage(pool, config.executorName, config.gate.staleMs, gb), stop: stopping }, lease, alive)
       : async () => { if (stubMs) await new Promise((r) => setTimeout(r, stubMs)) },
 })
 await telemetry?.shutdown() // дослать последние спаны: без этого трасса прогона, на котором остановили, оборвётся

@@ -44,7 +44,7 @@ import { imageSize } from './imagesize.ts'
 import { mediaOf, resultKind } from './media.ts'
 import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
-import { RunPaused } from './executor.ts'
+import { MemoryShort, RunPaused } from './executor.ts'
 import { inSpan, linkTo, markError, telemetryOn, under, type Verdict } from './telemetry.ts'
 import { recordStep } from './metrics.ts'
 import { argvFor, attemptDir, commandJobId, groupGone, launchWatcher, logTail, outputOf, prepareAttempt, readDone, readPid, readStop, stopGroup, type Done } from './command.ts'
@@ -57,6 +57,8 @@ export interface ExecDeps {
   log?: (m: string) => void
   /** Проверка на границе шагов: фраза — владелец играет, прогон надо отпустить; null — работаем дальше. */
   pause?: () => Promise<string | null>
+  /** Шаг 9в: хватит ли памяти карты шагу-команде, которому нужно `needGb`: фраза — не хватает, прогон отпустить; null — хватает. */
+  memory?: (needGb: number) => Promise<string | null>
   /** Который час (для {date} и {time} в именах). Свои часы нужны только тестам. */
   now?: () => Date
   /** Нажат ли «Стоп» (шаг 4): воркер читает флаг `cancel_requested` из базы и отдаёт его сюда. */
@@ -171,6 +173,7 @@ function verdictOf(e: unknown): Verdict {
   if (e instanceof NeedsApproval) return { event: 'sepia.run.waiting_approval', attributes: { 'sepia.reason': e.message } }
   if (e instanceof ComfyUnreachable) return { event: 'sepia.comfy.unreachable' }
   if (e instanceof RunPaused) return { event: 'sepia.run.paused' }
+  if (e instanceof MemoryShort) return { event: 'sepia.run.waiting_memory', attributes: { 'sepia.reason': e.message } }
   if (e instanceof LeaseLost) return { event: 'sepia.lease.lost' }
   if (e instanceof ComfyJobLost) return { event: 'sepia.comfy.job_lost' }
   if (e instanceof StepDeadline || e instanceof StepOverdue) return { event: 'sepia.step.deadline' }
@@ -191,6 +194,7 @@ function outcomeOf(e: unknown): string {
   if (e instanceof NeedsApproval) return 'waiting_approval'
   if (e instanceof ComfyUnreachable) return 'waiting_comfy'
   if (e instanceof RunPaused) return 'paused'
+  if (e instanceof MemoryShort) return 'waiting_memory'
   if (e instanceof LeaseLost) return 'lease_lost'
   return 'failed'
 }
@@ -319,6 +323,12 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
     // «Играю до …»: текущий шаг дошёл до конца, новый не начинаем. RunPaused воркер превращает в release с этой причиной.
     const why = await d.pause?.()
     if (why) throw new RunPaused(why)
+    // Шаг 9в: программе нужна свободная память карты — сверяем перед каждым шагом, до брони. Не хватает (владелец открыл
+    // игру, ComfyUI руками держит модели) — прогон отпускается с причиной; готовые шаги остаются готовыми.
+    if (lp.pipeline.runner) {
+      const short = await d.memory?.(lp.pipeline.vramGb)
+      if (short) throw new MemoryShort(short)
+    }
     const { item, variant } = itemOf(input, s.seq)
     const est = plan.est[s.seq - 1]!
     // Тело шага — в спане шага. `return` здесь — переход к следующему шагу, 'abandon' — аренды нет, выходим совсем.

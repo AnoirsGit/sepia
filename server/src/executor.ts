@@ -13,6 +13,12 @@ export const clockOf = (ms: number): string => new Date(ms).toLocaleTimeString('
 /** Прогон отпущен на границе шагов: владелец играет. Воркер превращает это в `release` с этой фразой. */
 export class RunPaused extends Error {}
 
+/**
+ * Прогон-команду отпускают на границе шагов: памяти карты не хватает (шаг 9в). Как `RunPaused`, это не сбой: воркер
+ * превращает его в `release` с фразой «жду память карты: …». Шаг не начат, бронь не взята, готовое остаётся готовым.
+ */
+export class MemoryShort extends Error {}
+
 interface Row {
   name: string
   state: ExecutorState
