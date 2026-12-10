@@ -58,6 +58,7 @@ export const pipelineSchema = z.object({
   runner: z.strictObject({ kind: z.literal('command'), argv: z.array(z.string()).min(1), ext: z.string().regex(/^[a-z0-9]{1,8}$/) }).optional(),
   vramGb: z.number(),
   estSeconds: z.number(),
+  estPerChar: z.number().positive().optional(),
   models: z.array(z.string()),
 })
 
@@ -111,6 +112,8 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
   // Шаг 9б: строки и звук — только у команды. В граф ComfyUI строка шага не подставляется, а звук его нодами sepia не собирает.
   if (eachIsText(p) && !p.runner) errors.push('each: строки текста подставляет в шаг только исполнитель «команда» (runner), граф ComfyUI их не получит')
   if (p.kind === 'audio' && !p.runner) errors.push('kind audio: звук делает только исполнитель «команда» (runner)')
+  // Шаг 9г: секунды на знак — только у строк; у картинки знаков нет, и число молча пропало бы.
+  if (p.estPerChar !== undefined && !eachIsText(p)) errors.push('estPerChar: секунды на знак — только у пайплайна со строками (each по параметру text)')
   errors.push(...checkChoices(p))
   return errors
 }

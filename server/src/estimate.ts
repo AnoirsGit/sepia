@@ -1,7 +1,8 @@
 // Оценка «сколько секунд карты» и отпечаток запуска (шаг 5; урок agent-execution/05, пункты 4–5).
 //
-// Оценка — по своей истории: сколько секунд карта тратила на мегапиксель у этого пайплайна с этой моделью.
-// Истории мало — берётся число из описания пайплайна (`estSeconds`). Отпечаток — то, на что человек говорит «да»:
+// Оценка — по своей истории: сколько секунд карта тратила на мегапиксель у этого пайплайна с этой моделью
+// (у строк текста, шаг 9г, — на знак). Истории мало — берётся число из описания пайплайна (`estSeconds`, у строк —
+// `estPerChar` × знаки). Отпечаток — то, на что человек говорит «да»:
 // пайплайн, его граф, параметры и файлы. Поменялось хоть что-то — отпечаток другой, прежнее согласие не подходит.
 import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
@@ -11,7 +12,7 @@ import type { Config } from './config.ts'
 import { isFsItem, openFsInput, type FsMeta } from './fsitems.ts'
 import { readablePath } from './guard.ts'
 import { imageSize } from './imagesize.ts'
-import type { LoadedPipeline, Workflow } from './pipelines.ts'
+import { eachIsText, type LoadedPipeline, type Workflow } from './pipelines.ts'
 import { probeVideo } from './probe.ts'
 import { canonical, makeQuote, type Price } from './quote.ts'
 import { itemOf, stepCount, type RunInput } from './runs.ts'
@@ -65,14 +66,18 @@ async function unitsOfFile(real: string, kind: 'image' | 'video'): Promise<numbe
   }
 }
 
-/** Что известно о шаге до запуска: размер входа и ключ истории (модель). */
+/** Что известно о шаге до запуска: размер входа (мегапиксели, у строки — знаки) и ключ истории (модель). */
 export interface StepShape { units: number | null; key: string }
+
+/** Знаки строки — кодовые точки, как у предела длины строки (шаг 9б): эмодзи — один знак. */
+const charsOf = (line: string): number => [...line].length
 
 /** Размер входа и ключ истории для каждого шага прогона. Файл не открылся — `units: null`, оценка возьмётся из описания. */
 export async function shapeSteps(config: Config, lp: LoadedPipeline, input: RunInput): Promise<StepShape[]> {
   const p = lp.pipeline
   const each = p.each ? p.params.find((x) => x.name === p.each!.param) : undefined
   const fileKind = each?.type === 'image' || each?.type === 'video' ? each.type : null
+  const lines = eachIsText(p) // шаг 9г: размер строки — её знаки, файла за ней нет
   const sizes = new Map<string, number | null>() // один файл — один раз, сколько бы вариантов у него ни было
   const out: StepShape[] = []
   for (let seq = 1; seq <= stepCount(input); seq++) {
@@ -80,7 +85,8 @@ export async function shapeSteps(config: Config, lp: LoadedPipeline, input: RunI
     // Модель сильно меняет скорость (быстрый ESRGAN и тяжёлый x4 отличаются в десятки раз) — история считается по каждой отдельно.
     const model = input.vary?.param === 'model' && variant !== null ? variant : input.params.model
     let units: number | null = null
-    if (fileKind && typeof item === 'string') {
+    if (lines && typeof item === 'string') units = charsOf(item)
+    else if (fileKind && typeof item === 'string') {
       if (!sizes.has(item)) {
         let real: string | null = null
         try {
@@ -95,6 +101,12 @@ export async function shapeSteps(config: Config, lp: LoadedPipeline, input: RunI
   return out
 }
 
+/**
+ * Секунды вверх до целых, не меньше одной. Допуск 1e-9 — от двоичных дробей: 0,1 × 30 в JavaScript — 3,0000000000000004,
+ * и без допуска 30 знаков по 0,1 с стоили бы 4 секунды, а не 3.
+ */
+const ceilSeconds = (x: number): number => Math.max(1, Math.ceil(x - 1e-9))
+
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b)
   const m = s.length >> 1
@@ -104,12 +116,14 @@ const median = (xs: number[]) => {
 export interface Estimate { perStep: number[]; basis: Quote['basis']; samples: number }
 
 /**
- * Оценка каждого шага в секундах карты. По истории: медиана «секунд на мегапиксель» последних шагов этого пайплайна
- * с той же моделью, умноженная на мегапиксели входа. Медиана, а не среднее: первый шаг после холодного старта грузит
- * модель и считается в разы дольше — среднее он бы утащил. Нет размера или истории — `estSeconds` из описания.
+ * Оценка каждого шага в секундах карты. По истории: медиана «секунд на мегапиксель» (у строк — «секунд на знак»)
+ * последних шагов этого пайплайна с той же моделью, умноженная на размер входа. Медиана, а не среднее: первый шаг после
+ * холодного старта грузит модель и считается в разы дольше — среднее он бы утащил. Истории нет — число из описания:
+ * у строки с `estPerChar` — знаки × секунды на знак, иначе `estSeconds` на шаг.
  */
 export async function estimateSteps(pool: pg.Pool | null, lp: LoadedPipeline, shapes: StepShape[]): Promise<Estimate> {
-  const manifest = lp.pipeline.estSeconds
+  const { estSeconds, estPerChar } = lp.pipeline
+  const manifest = (s: StepShape): number => (estPerChar !== undefined && s.units !== null ? ceilSeconds(estPerChar * s.units) : estSeconds)
   const rates = new Map<string, { perUnit: number | null; perStep: number | null; n: number }>()
   if (pool) {
     for (const key of new Set(shapes.map((s) => s.key))) {
@@ -131,7 +145,7 @@ export async function estimateSteps(pool: pg.Pool | null, lp: LoadedPipeline, sh
   const perStep = shapes.map((s) => {
     const r = rates.get(s.key)
     const secs = r && s.units !== null && r.perUnit !== null ? r.perUnit * s.units : r && s.units === null && r.perStep !== null ? r.perStep : null
-    if (secs === null) return manifest
+    if (secs === null) return manifest(s)
     fromHistory++
     return Math.max(1, Math.ceil(secs))
   })
