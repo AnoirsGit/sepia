@@ -217,6 +217,29 @@ test('постановка и «Стоп»: прогон в очереди с т
   assert.deepEqual([missing.isError, text(missing)], [true, 'Нет прогона «00000000-0000-0000-0000-000000000000».'])
 })
 
+test('шаг 13и: start_run с idempotencyKey — повтор после обрыва отдаёт тот же прогон, второй не встаёт; другой запрос с тем же ключом — причина', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const before = await runCount()
+  const first = await call('start_run', upscale({ idempotencyKey: 'agent-key-1' }))
+  assert.ok(!first.isError, text(first))
+  const run = first.structuredContent.runs[0]
+  assert.equal(run.replayed, false)
+
+  const again = await call('start_run', upscale({ idempotencyKey: 'agent-key-1' }))
+  assert.ok(!again.isError, text(again))
+  assert.deepEqual([again.structuredContent.runs[0].id, again.structuredContent.runs[0].replayed], [run.id, true], 'тот же прогон, и агент видит, что это повтор')
+  assert.match(text(again), /уже стоял/)
+  assert.equal(await runCount(), before + 1, 'второй прогон не встал')
+
+  const other = await call('start_run', upscale({ idempotencyKey: 'agent-key-1', files: ['fs:photos/лето/dog.png'] }))
+  assert.equal(other.isError, true)
+  assert.match(text(other), /с другим телом запроса/, 'старый ключ на новую просьбу — причина от сервера (422)')
+  assert.match(text(await call('start_run', upscale({ idempotencyKey: 'с пробелом' }))), /Input validation error/)
+  assert.equal(await runCount(), before + 1)
+  await call('cancel_run', { runId: run.id })
+})
+
 test('дорогой прогон ждёт согласия человека; дать согласие или поднять лимит через MCP нельзя', async (t) => {
   if (!db) return t.skip(SKIP_NO_DB)
   await clearLive()
