@@ -22,7 +22,7 @@ test('ролик: три сцены, длины в кадрах, названи�
   const props = video()
   assert.deepEqual(props.scenes.map((s) => s.number), [1, 2, 3])
   assert.deepEqual(props.scenes.map((s) => s.durationInFrames), [722, 885, 899])
-  assert.equal(filmFrames(props), 2506)
+  assert.equal(filmFrames(props), 2506 + 66) // + титул урока 2,2 с
   assert.equal(props.title, 'Почему 0.1 + 0.2 не равно 0.3')
   assert.equal(props.overlay, null)
   assert.deepEqual(props.scenes.map((s) => s.audio), ['scene-01.wav', 'scene-02.wav', 'scene-03.wav'])
@@ -99,8 +99,8 @@ test('ошибки плана называют причину', () => {
   )
   assert.throws(() => planFilm({ manifest, voice, profile: reels, reel: 9 }), /рилс 9/)
   assert.throws(() => planFilm({ manifest: { ...manifest, language: 'xx' }, voice, profile: youtube, reel: null }), /xx/)
-  // 2506 кадров при 30 к/с — 83,5 с: обе цифры в тексте, чтобы было видно, на сколько не влезли.
-  assert.throws(() => planFilm({ manifest, voice, profile: { ...youtube, maxSeconds: 10 }, reel: null }), /83[.,]5.*10|10.*83[.,]5/)
+  // 2506 кадров сцен + 66 титула при 30 к/с — 85,7 с: обе цифры в тексте, чтобы было видно, на сколько не влезли.
+  assert.throws(() => planFilm({ manifest, voice, profile: { ...youtube, maxSeconds: 10 }, reel: null }), /85[.,]7.*10|10.*85[.,]7/)
 })
 
 test('свойства переживают JSON: рендер получает их файлом', () => {

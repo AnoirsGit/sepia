@@ -59,7 +59,7 @@ test('makeVideo: манифест, озвучка, свойства ролика
 
   const videoProps: FilmProps = await readJson(join(dir, 'film', 'youtube-16x9.json'))
   const reelProps: FilmProps = await readJson(join(dir, 'film', 'reels-9x16-reel-1.json'))
-  assert.equal(filmFrames(videoProps), 2506)
+  assert.equal(filmFrames(videoProps), 2506 + 66) // + титул урока 2,2 с
   assert.equal(filmFrames(reelProps), 1355)
 
   assert.equal(result.videoFile, join(dir, 'out', 'youtube-16x9.mp4'))

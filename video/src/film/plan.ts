@@ -2,13 +2,21 @@
 // Чистый расчёт без файлов: его же зовёт calculateMetadata в браузере, поэтому импортов `node:` здесь нет.
 import { sceneArt } from '../art/check.ts'
 import { deriveArt } from '../art/derive.ts'
-import type { Art, FilmFrames, FilmScene, PlanFilm, Scene } from '../contract.ts'
+import type { Art, FilmFrames, FilmProps, FilmScene, PlanFilm, Scene } from '../contract.ts'
 import { sceneBricks } from './bricks.ts'
 import { splitCaptions } from './captions.ts'
 import { brickHoldSeconds } from './scenes.ts'
 import { LABELS } from './labels.ts'
+import { theme } from './theme.ts'
 
-export const filmFrames: FilmFrames = (props) => props.scenes.reduce((sum, scene) => sum + scene.durationInFrames, 0)
+/**
+ * Титул урока перед первой сценой — только у длинного ролика (у него нет подписи рилса). Рилс начинается сразу
+ * со сцены: в ленте первые секунды решают, досмотрят ли его, и титул там съел бы их без голоса.
+ */
+export const introFrames = (props: Pick<FilmProps, 'overlay' | 'profile'>): number =>
+  props.overlay === null ? Math.round(theme.motion.introSeconds * props.profile.fps) : 0
+
+export const filmFrames: FilmFrames = (props) => introFrames(props) + props.scenes.reduce((sum, scene) => sum + scene.durationInFrames, 0)
 
 /** Где лежит картинка в public-папке рендера: `make` копирует `art/<file>` из папки урока туда же. */
 export const ART_PUBLIC_DIR = 'art'
