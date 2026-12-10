@@ -14,7 +14,7 @@ import { decide, newMemory, tick, type ComfyView, type Decision, type GateIO, ty
 import { dbStore, gpuMemory } from '../src/gate-io.ts'
 import { clockOf, commandReadiness, gateReadiness, publish, setHold, type Publish } from '../src/executor.ts'
 import { workerLoop } from '../src/worker.ts'
-import { claim, finish } from '../src/lease.ts'
+import { claim, finish, peekNext } from '../src/lease.ts'
 import { createRun } from '../src/runs.ts'
 import { loadPipelines, type Catalog } from '../src/pipelines.ts'
 import { buildApp } from '../src/app.ts'
@@ -428,4 +428,26 @@ test('ШАГ 9в: пауза «Играю до …» — одно правило
   } finally {
     stop.abort(); await loop
   }
+})
+
+test('ШАГ 9в: голова очереди у gate — тот же прогон, что возьмёт claim: один отбор и один порядок, при равном времени — по id', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const store = dbStore(db.pool, 'pc', [voice.id])
+  // Два прогона с одним временем постановки (так бывает у двух, поставленных одной транзакцией: now() у них общий).
+  // Порядок очереди для людей (`position` в GET /runs) — created_at, затем id. Строку с большим id обновляем первой:
+  // в таблице и в индексе она теперь лежит раньше, и порядок «как легли» с порядком по id расходится.
+  const say = await speech(['Раз.'])
+  const pic = await image()
+  const [lo, hi] = [say.id, pic.id].sort()
+  for (const id of [hi, lo]) await db.pool.query("UPDATE runs SET created_at = '2026-12-11T12:00:00Z' WHERE id = $1", [id])
+  assert.equal((await seen(lo)).run.position, 1, 'для людей первый — меньший id')
+  const load = await store.load()
+  const next = await peekNext(db.pool)
+  const l = (await claim(db.pool, 'w', 30, { exclusive: true }))!
+  assert.equal(l.runId, lo, 'claim берёт того, кто первый в очереди для людей')
+  assert.equal(next?.runId, l.runId, 'peekNext смотрит на того же, кого возьмёт claim')
+  assert.equal(load.command.head, l.runId === say.id, 'gate решал /free по тому же прогону, который взяли')
+  // Взятый идёт — голова у gate он же, а не следующий по времени.
+  assert.equal((await store.load()).command.head, l.runId === say.id)
 })
