@@ -12,6 +12,8 @@
 
 Задание (его пишет video/src/voice/espeech.ts):
   {"refAudio": …, "refText": …, "nfe": 64, "cfg": 2.5, "speed": 0.92, "seed": 42, "lines": [{"text": …, "out": …}]}
+Текст фразы приходит уже с хвостом « . . .» (настройка pause.pad): на него F5 тратит обрыв конца фразы, а края
+и паузы срезает и ставит заново склейка (video/src/voice/pauses.ts).
 """
 
 import argparse
