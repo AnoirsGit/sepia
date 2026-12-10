@@ -227,3 +227,10 @@ test('после «до», «с», «от» число не в именител�
   assert.deepEqual(found.map((f) => [f.text, Boolean(f.fix)]), [['10:00', false], ['8,8', false], ['9,3', false]])
   assert.match(found[0].suggestion, /падеж/)
 })
+
+test('черновое чтение: без гласных — по буквам, «немая e» удлиняет гласную', async () => {
+  const { draftReading } = await import('../src/lint/lint.ts')
+  assert.equal(draftReading('ssh'), 'эс-эс-э́йч')
+  assert.equal(draftReading('timeout'), 'таймаут')
+  assert.equal(draftReading('max_retries').split('-')[0], 'макс')
+})

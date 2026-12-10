@@ -118,7 +118,8 @@ export function draftReading(token: string): string {
   return parts
     .map((part) => {
       if (/^\d+$/.test(part)) return cardinal(Number(part))
-      if (part === part.toUpperCase() && part.length <= 6) return spellLetters(part)
+      // Без гласных («ssh», «rm») слово не прочесть — только по буквам.
+      if ((part === part.toUpperCase() && part.length <= 6) || !/[aeiouy]/i.test(part)) return spellLetters(part)
       let word = part.toLowerCase()
       for (const [re, to] of DIGRAPHS) word = word.replace(re, to)
       return [...word].map((ch) => SINGLE[ch] ?? (/\d/.test(ch) ? ` ${cardinal(Number(ch))} ` : ch)).join('').trim()
@@ -221,7 +222,7 @@ function numbers(masked: Masked, out: Draft[]) {
   }))
   rule(/(?<![\p{N},])(\d+),(\d+)(\s?%)?(?![\p{N}])/gu, (m) => {
     const to = decimalWords(m[1], m[2]) + (m[3] ? ` ${percentWord(m[0])}` : '')
-    return { message: `${DIGITS}: дробь`, suggestion: `«${to}» или округли («почти девять»)${caseFree(masked.text, m.index!) ? '' : ` — ${CASE_HINT}`}`, ...safe(m, to) }
+    return { message: `${DIGITS}: дробь`, suggestion: `«${to}» или округли, если точность не важна${caseFree(masked.text, m.index!) ? '' : ` — ${CASE_HINT}`}`, ...safe(m, to) }
   })
   rule(/(?<![\p{N}.])(\d+)\.(\d+)(?![\p{N}])/gu, (m) => ({
     message: `${DIGITS}: версия или дробь`,
@@ -297,6 +298,8 @@ function latin(masked: Masked, out: Draft[]) {
 function cyrillic(masked: Masked, out: Draft[]) {
   for (const m of [...masked.text.matchAll(/(?<![\p{L}\p{M}])[А-ЯЁ]{2,6}(?![\p{L}\p{M}])/gu)]) {
     const abbr = m[0]
+    // «ДАННЫХ» заглавными — это выделенное слово, а не аббревиатура: у аббревиатур так много гласных не бывает.
+    if (abbr.length >= 5 && (abbr.match(/[АЕЁИОУЫЭЮЯ]/g) ?? []).length >= 2 && !SAID_AS_WORD.has(abbr)) continue
     const word = SAID_AS_WORD.has(abbr)
     out.push({
       kind: 'abbr', verdict: 'warn', text: abbr, at: m.index!,
@@ -347,7 +350,7 @@ function code(text: string, masked: Masked, out: Draft[]) {
     out.push({
       kind: 'code', verdict: 'fail', text: inner, at: innerAt,
       message: 'код в тексте диктора — ESpeech прочтёт его по знакам',
-      suggestion: 'скажи, что код делает («возобновить с ответом “да”»); сам код покажет кадр. Нужно имя — одно слово, и в словарь',
+      suggestion: 'скажи, что код делает («запусти тесты», а не «пайтест минус экс»); сам код покажет кадр. Нужно имя — одно слово, и в словарь',
     })
     masked.hide(innerAt, inner.length)
   }
