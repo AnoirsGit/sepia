@@ -54,7 +54,7 @@ export interface PipelineParam {
   required?: boolean
   default?: string | number
   min?: number
-  /** У `int` и `seed` — наибольшее значение; у `text` — предел длины в знаках (нет — 10 000, шаг 9б). */
+  /** У `int` и `seed` — наибольшее значение; у `text` — предел длины в знаках (шаг 9б): нет его — у строк `each` 10 000, у обычного текста предела нет. */
   max?: number
   options?: string[] // для select
   /** Для `model`: какой вид файла и (необязательно) какого семейства. Список — файлы на диске (`GET /models`), не `options`. */

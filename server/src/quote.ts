@@ -32,12 +32,8 @@ export function checkValue(spec: PipelineParam, value: unknown, label: string, m
     return null
   }
   if (typeof value !== 'string') return `${label} должно быть строкой`
-  if (spec.type === 'text') {
-    // Знаки, а не единицы UTF-16: эмодзи — один знак, как его видит человек (шаг 9б).
-    const n = [...value].length
-    const max = spec.max ?? MAX_TEXT
-    return n > max ? `${label}: знаков ${n}, а можно не больше ${max}` : null
-  }
+  // Предел — только явный `max` описания: промпты графов до шага 9б длины не знали, и без слова владельца это не меняется.
+  if (spec.type === 'text') return spec.max === undefined ? null : tooLong(value, spec.max, label)
   if (spec.type === 'model') return models ? models(spec, value, label) : null // файл на диске: проверка у слоя с диском
   if (spec.type === 'lora') return loras ? loras(spec, value, label) : null
   if (spec.type === 'select' && !spec.options?.includes(value)) return `${label}: значение «${value}» не из списка (${spec.options?.join(', ')})`
@@ -83,6 +79,12 @@ function validateVary(p: Pipeline, vary: Vary, models?: ModelCheck, loras?: Mode
   return errors
 }
 
+/** Длина в знаках, а не в единицах UTF-16: эмодзи — один знак, как его видит человек (шаг 9б). */
+function tooLong(value: string, max: number, label: string): string | null {
+  const n = [...value].length
+  return n > max ? `${label}: знаков ${n}, а можно не больше ${max}` : null
+}
+
 /**
  * Строки текста (шаг 9б): у `each` по параметру `text` элементы `items` — сами строки. Каждая — текст, не пустой и не
  * длиннее предела параметра; номер — с единицы, как его видит человек. Сколько строк можно — `each.max`, ниже.
@@ -94,7 +96,8 @@ function checkLines(spec: PipelineParam, items: unknown[]): string[] {
     if (typeof v !== 'string') errors.push(`${label} — не текст`)
     else if (v.trim() === '') errors.push(`${label} пустая`)
     else {
-      const err = checkValue(spec, v, label)
+      // Строка шага — новый вход, у неё предел есть всегда: без `max` — MAX_TEXT, как у правок нод.
+      const err = tooLong(v, spec.max ?? MAX_TEXT, label)
       if (err) errors.push(err)
     }
   })
