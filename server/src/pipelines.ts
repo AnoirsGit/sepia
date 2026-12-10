@@ -3,6 +3,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { ANCHORS, ASPECTS } from '../../shared/reframe.ts'
 import { TASKS, type Pipeline } from '../../shared/types.ts'
 import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
@@ -53,6 +54,7 @@ export const pipelineSchema = z.object({
   each: z.object({ param: z.string(), max: z.number().int().positive() }).optional(),
   presets: z.array(presetSchema).optional(),
   lora: z.object({ family: z.string().regex(/^[a-z0-9_-]{1,40}$/), after: z.string().min(1) }).optional(),
+  pad: z.strictObject({ image: z.string().min(1), aspect: z.string().min(1), anchor: z.string().min(1), node: z.string().min(1) }).optional(),
   output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
   vramGb: z.number(),
   estSeconds: z.number(),
@@ -86,6 +88,18 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
   if (!out) errors.push(`output: в графе нет ноды с заголовком «${p.output.node}»`)
   else if (!(p.output.input in out.inputs)) errors.push(`output: у ноды «${p.output.node}» нет входа «${p.output.input}»`)
   if (p.lora && !titles.has(p.lora.after)) errors.push(`lora: в графе нет ноды «${p.lora.after}», после которой встраивать`)
+  if (p.pad) {
+    const padNode = titles.get(p.pad.node)
+    for (const side of ['left', 'top', 'right', 'bottom']) if (padNode && !(side in padNode.inputs)) errors.push(`pad: у ноды «${p.pad.node}» нет входа «${side}»`)
+    if (!padNode) errors.push(`pad: в графе нет ноды «${p.pad.node}»`)
+    const byName = new Map(p.params.map((x) => [x.name, x]))
+    if (byName.get(p.pad.image)?.type !== 'image') errors.push(`pad: «${p.pad.image}» — не параметр-картинка`)
+    for (const [key, list] of [[p.pad.aspect, ASPECTS], [p.pad.anchor, ANCHORS]] as const) {
+      const spec = byName.get(key)
+      if (spec?.type !== 'select') errors.push(`pad: «${key}» — не параметр-список`)
+      else if (!(spec.options ?? []).every((o) => (list as readonly string[]).includes(o))) errors.push(`pad: у «${key}» есть значения, которых не знает padFor`)
+    }
+  }
   // Наборы: id не повторяются, ключи — настоящие параметры, значения годны для этих параметров.
   const seen = new Set<string>()
   for (const preset of p.presets ?? []) {

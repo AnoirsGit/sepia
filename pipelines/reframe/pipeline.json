@@ -1,0 +1,127 @@
+{
+  "id": "reframe",
+  "title": "Смена кадра",
+  "description": "Перевести картинку в другие пропорции без обрезки: 16:9 в 9:16 и обратно, 1:1, 4:5. Края дорисовывает Qwen-Image-Edit 2511 (4 шага), исходная область возвращается поверх пиксель в пиксель. Проверка результата — ops/reframe-check.py.",
+  "kind": "image",
+  "task": "reframe",
+  "choices": [
+    {
+      "id": "qwen-edit-2511",
+      "label": "Qwen Edit 2511",
+      "hint": "Apache-2.0, дорисовка краёв",
+      "value": "qwen-image-edit-2511-Q5_K_M.gguf"
+    }
+  ],
+  "params": [
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Картинки",
+      "node": "Input image",
+      "input": "image",
+      "required": true,
+      "hint": "Одна картинка или zip. Поля считаются по размеру каждой"
+    },
+    {
+      "name": "aspect",
+      "type": "select",
+      "label": "Во что сменить кадр",
+      "node": "Pad canvas",
+      "input": "left",
+      "default": "9:16",
+      "options": [
+        "9:16",
+        "1:1",
+        "4:5",
+        "16:9"
+      ],
+      "compare": true,
+      "hint": "Размеры холста кратны 16, пропорция точна до пары процентов"
+    },
+    {
+      "name": "anchor",
+      "type": "select",
+      "label": "Где остаётся оригинал",
+      "node": "Pad canvas",
+      "input": "top",
+      "default": "center",
+      "options": [
+        "center",
+        "top",
+        "bottom",
+        "left",
+        "right"
+      ],
+      "hint": "top — оригинал у верха, дорисовка снизу; якорь не по той оси, где идёт рост, даёт центр"
+    },
+    {
+      "name": "prompt",
+      "type": "text",
+      "label": "Подсказка для краёв (необязательно)",
+      "node": "Instruction",
+      "input": "prompt",
+      "default": "Continue the scene naturally into the gray area: same light, same perspective, same style and colors as the picture. Do not add new subjects, text or borders.",
+      "hint": "Обычно не нужна: по умолчанию «продолжи сцену, тот же свет и перспектива». По-английски"
+    },
+    {
+      "name": "seed",
+      "type": "seed",
+      "label": "Сид",
+      "node": "KSampler",
+      "input": "seed",
+      "default": 42
+    },
+    {
+      "name": "model",
+      "type": "model",
+      "label": "Модель",
+      "node": "Unet Qwen-Image-Edit-2511 (GGUF)",
+      "input": "unet_name",
+      "default": "qwen-image-edit-2511-Q5_K_M.gguf",
+      "compare": true,
+      "kind": "diffusion",
+      "family": "qwen",
+      "hint": "Файлы из models/diffusion_models и unet (в том числе GGUF)"
+    },
+    {
+      "name": "text_encoder",
+      "type": "model",
+      "label": "Текстовый кодировщик",
+      "node": "Text encoder Qwen2.5-VL",
+      "input": "clip_name",
+      "default": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+      "kind": "text_encoder"
+    },
+    {
+      "name": "vae",
+      "type": "model",
+      "label": "VAE",
+      "node": "VAE",
+      "input": "vae_name",
+      "default": "qwen_image_vae.safetensors",
+      "kind": "vae"
+    }
+  ],
+  "each": {
+    "param": "image",
+    "max": 200
+  },
+  "pad": {
+    "image": "image",
+    "aspect": "aspect",
+    "anchor": "anchor",
+    "node": "Pad canvas"
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 14,
+  "estSeconds": 60,
+  "models": [
+    "unet/qwen-image-edit-2511-Q5_K_M.gguf",
+    "loras/qwen/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+    "text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+    "vae/qwen_image_vae.safetensors"
+  ]
+}

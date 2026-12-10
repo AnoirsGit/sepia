@@ -70,7 +70,7 @@ export interface PipelineParam {
  * pipeline.json на сервере; подписи — `TASK_LABELS` в shared/tasks.ts. Новая задача — строка здесь и подпись там.
  * `other` — «Другое»: сюда попадает пайплайн без `task` (например, свой, импортированный), иначе его нельзя было бы выбрать.
  */
-export const TASKS = ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'other'] as const
+export const TASKS = ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'reframe', 'other'] as const
 export type TaskId = (typeof TASKS)[number]
 
 /** Строка списка «Модель» в pipeline.json: человеческое название и одна строка описания. */
@@ -163,6 +163,11 @@ export interface Pipeline {
    * встраивать цепочку загрузчиков. Нет поля — пайплайн LoRA не принимает.
    */
   lora?: { family: string; after: string }
+  /**
+   * Смена кадра (шаг 13j): поля холста считает сервер по размеру входной картинки (`shared/reframe.ts`) и кладёт в входы
+   * `left/top/right/bottom` ноды `node`. `image`, `aspect`, `anchor` — имена параметров этого пайплайна.
+   */
+  pad?: { image: string; aspect: string; anchor: string; node: string }
   /** В какую ноду провайдер подставляет префикс имени результата, чтобы потом найти файл шага. */
   output: { node: string; input: string }
   vramGb: number // сколько памяти карты нужно — по замеру владельца

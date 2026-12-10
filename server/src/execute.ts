@@ -19,11 +19,12 @@
 // отправка, ожидание, остановка, сбор, расчёт по факту. Итог шага (статус, секунды карты, вид сбоя) пишет в его спан и в
 // метрики `mustWrite` — то единственное место, где шаг записывается с итогом. Без телеметрии всё это — пустой API.
 import { openAsBlob } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { SpanKind, type Attributes, type Span } from '@opentelemetry/api'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type pg from 'pg'
-import type { Failure, Media, NewRun } from '../../shared/types.ts'
+import type { Failure, Media, NewRun, Pipeline } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
 import { journalPlan, NeedsApproval, parkForApproval, reserve, RunCancelled, SETTLED, useApproval, writeStep, type Lease } from './lease.ts'
@@ -40,6 +41,7 @@ import type { Root } from './roots.ts'
 import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
+import { padFor, type Anchor, type Aspect } from '../../shared/reframe.ts'
 import { probeVideo } from './probe.ts'
 import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
@@ -145,9 +147,16 @@ export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Recor
   for (const p of lp.pipeline.params) {
     const v = effective[p.name]
     if (v === undefined) continue
+    // Пропорция и якорь смены кадра в граф не пишутся: из них исполнитель считает поля (`pad.*`), а «left» ноды — число.
+    if (lp.pipeline.pad && (p.name === lp.pipeline.pad.aspect || p.name === lp.pipeline.pad.anchor)) continue
     const node = byTitle.get(p.node)! // узел есть: это проверено при загрузке пайплайна
     // Списки выбора отдают строки, а граф ждёт число там, где в нём стояло число (сила LoRA, мегапиксели).
     node.inputs[p.input] = typeof node.inputs[p.input] === 'number' && typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v
+  }
+  // Смена кадра: поля холста посчитал исполнитель по размеру входа (ключи `pad.*`), в параметры запроса они не входят.
+  if (lp.pipeline.pad) {
+    const padNode = byTitle.get(lp.pipeline.pad.node)!
+    for (const side of ['left', 'top', 'right', 'bottom']) if (typeof values[`pad.${side}`] === 'number') padNode.inputs[side] = values[`pad.${side}`]
   }
   byTitle.get(lp.pipeline.output.node)!.inputs[lp.pipeline.output.input] = outputPrefix
   // Свои LoRA — цепочкой после ноды из описания пайплайна (проверено при загрузке и в запросе).
@@ -603,6 +612,7 @@ async function doStep(
 
   // Файлы — и файл шага, и картинки-параметры (у «Товара в сцене») — сначала кладём в ComfyUI.
   const fileParams = p.params.filter((x) => x.type === 'image' || x.type === 'video')
+  let padSource: string | null = null // настоящий путь картинки, по размеру которой считаются поля (только у смены кадра)
   for (const fp of fileParams) {
     if (!alive()) throw new LeaseLost()
     const ours = fp.name === p.each?.param ? item : input.params[fp.name]
@@ -619,6 +629,7 @@ async function doStep(
       } catch (e) {
         throw new StepFailure('input_changed', `входной файл «${isFsItem(ours) ? fsBase(ours) : ours}»: ${e instanceof Error ? e.message : String(e)}`)
       }
+      if (p.pad?.image === fp.name) padSource = real
       // Имя во входе ComfyUI — из номера прогона и шага: повтор шага перезапишет тот же файл, а не наплодит новых.
       const name = `${lease.runId}-${seq}-${fp.name}${extname(ours)}`
       // ComfyUI на этом же компьютере — файл ложится в его input ссылкой (без предела размера и без сети); иначе — загрузка потоком.
@@ -629,6 +640,7 @@ async function doStep(
     }, { kind: local ? SpanKind.INTERNAL : SpanKind.CLIENT, judge: verdictOf })
   }
   if (p.each && typeof item === 'number') values[p.each.param] = item // сиды
+  if (p.pad && padSource) Object.assign(values, await padValues(p.pad, mergeValues(p, input.params, values), padSource))
 
   // Префикс файла результата — из номера прогона и шага: по нему находят файл шага, даже если ComfyUI забыл историю.
   const prefix = `sepia/${lease.runId}/${seq}`
@@ -713,4 +725,23 @@ async function mediaOf(kind: string, abs: string, bytes: Uint8Array): Promise<Me
   }
   const s = imageSize(bytes)
   return { kind: 'image', width: s?.width ?? null, height: s?.height ?? null, seconds: null, bytes: bytes.length }
+}
+
+/**
+ * Смена кадра: размер входа читается из заголовка файла, поля холста считает `padFor`. Ключи `pad.*` — не параметры
+ * запроса, а вычисленное: их читает `buildWorkflow`. Размер не прочитался — шаг не отправляем: холст «наугад» дал бы чужую картинку.
+ */
+async function padValues(pad: NonNullable<Pipeline['pad']>, effective: Record<string, string | number>, real: string): Promise<Record<string, number>> {
+  const f = await open(real, 'r')
+  let size
+  try {
+    const buf = Buffer.alloc(256 * 1024)
+    const { bytesRead } = await f.read(buf, 0, buf.length, 0)
+    size = imageSize(buf.subarray(0, bytesRead))
+  } finally {
+    await f.close()
+  }
+  if (!size) throw new StepFailure('input_changed', 'смена кадра: размер входной картинки не прочитался')
+  const g = padFor(size.width, size.height, String(effective[pad.aspect]) as Aspect, String(effective[pad.anchor]) as Anchor)
+  return { 'pad.left': g.left, 'pad.top': g.top, 'pad.right': g.right, 'pad.bottom': g.bottom }
 }
