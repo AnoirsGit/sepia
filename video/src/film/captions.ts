@@ -69,6 +69,8 @@ const WEAK = new Set(
 )
 
 const isWeak = (word: string) => WEAK.has(word.toLowerCase().replace(/[«"(]/g, ''))
+/** Наречия, которые обычно стоят перед своим глаголом: «сначала | спроси» читается хуже, чем «| сначала спроси». */
+const LEANS = new Set('сначала потом сразу тоже также уже ещё только даже почти очень всегда никогда'.split(' '))
 /** Слово кончается знаком, на котором фразу можно прервать: запятая, двоеточие, точка с запятой, тире. */
 const isPause = (word: string) => /[,:;)»"]$/.test(word) || word === '—' || word === '–'
 
@@ -88,6 +90,7 @@ export function splitSentence(words: string[], maxWords: number): string[][] {
     let c = (size - even) ** 2
     if (to < words.length) {
       if (isWeak(last)) c += 40
+      if (LEANS.has(last.toLowerCase())) c += 15
       if (isPause(last)) c -= 12
       if (words[to] === '—' || words[to] === '–') c += 25
       // Частица держится за слово перед ней: «тот | же» хуже, чем «тот же |».
