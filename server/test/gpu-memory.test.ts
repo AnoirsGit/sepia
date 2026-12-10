@@ -54,3 +54,19 @@ test('ШАГ 9в: /free ради команды — ровно один раз, 
   const again = turns(() => ({ ...ownIdle(t1 + 1000), load: voiceFirst }), t1 + 3000, 10 * MIN, first.mem)
   assert.equal(count(again.all, 'free'), 1)
 })
+
+test('ШАГ 9в: чужой ComfyUI (запущен руками) держит память — голос ждёт, а ComfyUI не получает ни /free, ни stop', () => {
+  // Порт слушает не главный процесс нашей службы: это ComfyUI владельца. В его памяти может быть его работа.
+  const foreign = (finishedMs: number | null): { unit: UnitInfo; comfy: ComfyView } => ({
+    unit: { installed: true, active: 'inactive', mainPid: null, detail: '' },
+    comfy: { ...ownIdle(finishedMs).comfy, listenerPid: 99_999 },
+  })
+  const voiceFirst = { demand: 1, busy: 0, inflight: 0, command: { demand: 1, head: true } }
+  const { all } = turns(() => ({ ...foreign(T0 - 5000), load: voiceFirst }), T0, 60 * MIN)
+  assert.equal(count(all, 'free'), 0, 'час ожидания — ни одного /free чужому')
+  assert.equal(count(all, 'stop'), 0, 'и ни одного stop')
+  assert.ok(all.every((d) => d.state === 'external' && !d.owned))
+  // Тот же чужой ComfyUI ещё поднимается (порт держит, HTTP молчит): тоже не трогаем и второй рядом не запускаем.
+  const rising = turns(() => ({ ...foreign(null), comfy: { ...foreign(null).comfy, up: false }, load: voiceFirst }), T0, 10 * MIN)
+  assert.equal(count(rising.all, 'free') + count(rising.all, 'stop') + count(rising.all, 'start'), 0)
+})
