@@ -4,6 +4,7 @@
 // Правило: пишет состояние только gate; сервер пишет лишь `desired` и `hold_until` (кнопки); воркер только читает.
 import type pg from 'pg'
 import type { ComfyJob, Executor, ExecutorState } from '../../shared/types.ts'
+import { HEAD_ID, LIVE } from './lease.ts'
 
 export type Desired = 'up' | 'auto' | 'hold'
 
@@ -190,18 +191,16 @@ export async function readControl(pool: pg.Pool, name: string): Promise<Control>
 
 /**
  * Сколько прогонов ждёт или идёт (спрос на карту) и сколько из них держат живую аренду (идут прямо сейчас).
- * Шаг 9в: сколько из них — прогоны-команды (`commands` — их пайплайны) и первая ли в очереди команда. «Первая» — та,
- * что идёт сейчас, а если никто не идёт — самая старая: её возьмёт `claim` (lease.ts, тот же порядок по created_at).
+ * Шаг 9в: сколько из них — прогоны-команды (`commands` — их пайплайны) и команда ли голова очереди. Голову определяет
+ * `HEAD_ID` из lease.ts — тот же отбор и порядок, что у `claim`: идущий прогон, а если никто не идёт — следующий для `claim`.
  */
 export async function readLoad(pool: pg.Pool, commands: string[] = []): Promise<{ demand: number; busy: number; command: { demand: number; head: boolean } }> {
   const { rows } = await pool.query<{ demand: number; busy: number; cmd: number; head: boolean }>(
     `SELECT count(*)::int AS demand,
-            count(*) FILTER (WHERE live)::int AS busy,
-            count(*) FILTER (WHERE cmd)::int AS cmd,
-            COALESCE((array_agg(cmd ORDER BY live DESC, created_at, id))[1], false) AS head
-     FROM (SELECT input->>'pipeline' = ANY($1::text[]) AS cmd,
-                  COALESCE(status IN ('running', 'cancelling') AND lease_until >= now(), false) AS live, created_at, id
-           FROM runs WHERE status IN ('queued', 'running', 'cancelling')) q`, [commands])
+            count(*) FILTER (WHERE ${LIVE})::int AS busy,
+            count(*) FILTER (WHERE input->>'pipeline' = ANY($1::text[]))::int AS cmd,
+            COALESCE((SELECT h.input->>'pipeline' = ANY($1::text[]) FROM runs h WHERE h.id = ${HEAD_ID}), false) AS head
+     FROM runs WHERE status IN ('queued', 'running', 'cancelling')`, [commands])
   const r = rows[0]!
   return { demand: r.demand, busy: r.busy, command: { demand: r.cmd, head: r.head } }
 }

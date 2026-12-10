@@ -21,9 +21,27 @@ export class RunCancelled extends Error {
   constructor() { super('прогон остановлен по «Стоп»') }
 }
 
-/** Какие прогоны может взять воркер: свободный или брошенный. Один отбор на двоих — у `claim` и у `peekNext`. */
-const CLAIMABLE = `(status = 'queued' OR (status = 'running' AND lease_until < now())
+/**
+ * Порядок очереди — один на всех: кто раньше поставлен, а при равном времени (двое из одной транзакции) — меньший id.
+ * По нему берёт `claim`, смотрит `peekNext`, gate находит голову очереди (`HEAD_ID`, executor.ts) и считается место в
+ * очереди для людей (`position`, runs.ts). Без id в конце порядок равных база выбирает сама — и у каждого запроса свой.
+ */
+export const QUEUE_ORDER = 'created_at, id'
+
+/** Прогон идёт: аренда жива. В exclusive-режиме такой один — он и занимает карту. */
+export const LIVE = `(status IN ('running', 'cancelling') AND lease_until >= now())`
+
+/** Какие прогоны может взять воркер: свободный или брошенный. Один отбор на всех — у `claim`, `peekNext` и `HEAD_ID`. */
+export const CLAIMABLE = `(status = 'queued' OR (status = 'running' AND lease_until < now())
                 OR (status = 'cancelling' AND (lease_until IS NULL OR lease_until < now())))`
+
+/**
+ * Голова очереди (шаг 9в): прогон, который идёт сейчас, а если никто не идёт — тот, кого `claim` возьмёт следующим. Выражение
+ * SQL, отдаёт id или NULL. По нему gate решает, кому карта нужна первой (`readLoad`): от этого зависит `/free`, и он должен
+ * смотреть на тот же прогон, который возьмёт воркер.
+ */
+export const HEAD_ID = `COALESCE((SELECT id FROM runs WHERE ${LIVE} ORDER BY ${QUEUE_ORDER} LIMIT 1),
+                         (SELECT id FROM runs WHERE ${CLAIMABLE} ORDER BY ${QUEUE_ORDER} LIMIT 1))`
 
 /**
  * Какой прогон `claim` взял бы сейчас — без захвата и без замка (шаг 9в). Воркеру нужно знать вид исполнителя прогона
@@ -32,7 +50,7 @@ const CLAIMABLE = `(status = 'queued' OR (status = 'running' AND lease_until < n
  */
 export async function peekNext(pool: pg.Pool): Promise<{ runId: string; pipelineId: string } | null> {
   const { rows } = await pool.query<{ id: string; pipeline: string }>(
-    `SELECT id, input->>'pipeline' AS pipeline FROM runs WHERE ${CLAIMABLE} ORDER BY created_at LIMIT 1`)
+    `SELECT id, input->>'pipeline' AS pipeline FROM runs WHERE ${CLAIMABLE} ORDER BY ${QUEUE_ORDER} LIMIT 1`)
   return rows[0] ? { runId: rows[0].id, pipelineId: rows[0].pipeline } : null
 }
 
@@ -61,9 +79,8 @@ export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number, 
       `WITH picked AS (
          SELECT id, status AS was, lease_owner IS NOT NULL AS owned FROM runs
          WHERE ${CLAIMABLE}
-           AND ($3::boolean IS NOT TRUE OR NOT EXISTS (
-             SELECT 1 FROM runs live WHERE live.status IN ('running', 'cancelling') AND live.lease_until >= now()))
-         ORDER BY created_at
+           AND ($3::boolean IS NOT TRUE OR NOT EXISTS (SELECT 1 FROM runs live WHERE ${LIVE}))
+         ORDER BY ${QUEUE_ORDER}
          FOR UPDATE SKIP LOCKED
          LIMIT 1)
        UPDATE runs r SET

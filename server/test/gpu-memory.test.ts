@@ -447,7 +447,7 @@ test('ШАГ 9в: голова очереди у gate — тот же прого
   const l = (await claim(db.pool, 'w', 30, { exclusive: true }))!
   assert.equal(l.runId, lo, 'claim берёт того, кто первый в очереди для людей')
   assert.equal(next?.runId, l.runId, 'peekNext смотрит на того же, кого возьмёт claim')
-  assert.equal(load.command.head, l.runId === say.id, 'gate решал /free по тому же прогону, который взяли')
+  assert.equal(load.command?.head, l.runId === say.id, 'gate решал /free по тому же прогону, который взяли')
   // Взятый идёт — голова у gate он же, а не следующий по времени.
-  assert.equal((await store.load()).command.head, l.runId === say.id)
+  assert.equal((await store.load()).command?.head, l.runId === say.id)
 })
