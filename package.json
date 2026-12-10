@@ -27,6 +27,7 @@
     "import:workflow": "node ops/import-workflow.mjs",
     "gate": "npm run gate -w server",
     "journal": "npm run journal -w server --",
+    "judge:probe": "npm run -s judge:probe -w server --",
     "mcp": "npm run -s mcp -w server",
     "mcp:check": "npm run mcp:check -w server --"
   }

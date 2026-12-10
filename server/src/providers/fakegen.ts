@@ -4,7 +4,9 @@
 // стоит кредитов, а ответ может потеряться. Сбои включаются по заказу: new FakeGen({ faults: { имя: сколько раз } }).
 // С path: "fakegen.db" состояние лежит в файле SQLite и переживает смерть твоего процесса — как настоящий
 // провайдер, которому всё равно, что у тебя упало. Длительность и цена задачи в файл не пишутся: все процессы,
-// открывшие один файл, должны создавать FakeGen с одними и теми же secondsPerJob и creditsPerJob.
+// открывшие один файл, должны создавать FakeGen с одними и теми же secondsPerJob и creditsPerJob (и text).
+// Шаг 13а sepia: с text: "…" провайдер текстовый — готовая задача отдаёт result_text вместо ссылки на файл,
+// как модель-судья, которая отвечает словами, а не картинкой.
 // Зависимостей нет. Node 24 запускает файл как есть: node твой-файл.ts
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -20,6 +22,7 @@ export type JobView = {
   status: "running" | "completed" | "failed" | "nsfw" | "cancelled";
   charged_credits: number;
   result_url?: string;
+  result_text?: string; // текстовый выход (opts.text): есть только у готовой задачи
 };
 
 type Row = { job_id: string; started: number; cancelled_after: number | null; bad: string | null };
@@ -27,11 +30,13 @@ type Row = { job_id: string; started: number; cancelled_after: number | null; ba
 export class FakeGen {
   secondsPerJob: number; // сколько «генерируется» одна задача
   creditsPerJob: number; // сколько стоит готовая задача
+  text: string | undefined; // что отвечает текстовый провайдер; undefined — провайдер отдаёт файл
   private db: DatabaseSync;
 
-  constructor(opts: { secondsPerJob?: number; creditsPerJob?: number; faults?: Record<string, number>; path?: string } = {}) {
+  constructor(opts: { secondsPerJob?: number; creditsPerJob?: number; faults?: Record<string, number>; path?: string; text?: string } = {}) {
     this.secondsPerJob = opts.secondsPerJob ?? 2;
     this.creditsPerJob = opts.creditsPerJob ?? 5;
+    this.text = opts.text;
     this.db = new DatabaseSync(opts.path ?? ":memory:"); // без path состояние живёт в памяти процесса
     this.db.exec("PRAGMA busy_timeout = 10000"); // пишет другой процесс — подождать, а не упасть
     this.tx(() => {
@@ -79,6 +84,7 @@ export class FakeGen {
     }
     if (Date.now() / 1000 - r.started < this.secondsPerJob) return { job_id: r.job_id, status: "running", charged_credits: 0 };
     if (r.bad) return { job_id: r.job_id, status: r.bad as "nsfw" | "failed", charged_credits: 0 }; // отклонено или упало: не списано
+    if (this.text !== undefined) return { job_id: r.job_id, status: "completed", charged_credits: this.creditsPerJob, result_text: this.text };
     return { job_id: r.job_id, status: "completed", charged_credits: this.creditsPerJob, result_url: `https://fakegen.example/${r.job_id}.mp4` };
   }
 

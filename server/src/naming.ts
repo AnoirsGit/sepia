@@ -114,6 +114,8 @@ export function planOutputs(inp: PlanInput): OutputPlan {
     items = [own ?? 'результат']
   }
   const values: Array<string | number | null> = vary ? vary.values : [null]
+  // Текстовый выход (шаг 13а) файла не пишет: занятое на диске имя ему не помеха и шаг не пропускает (save.onTaken).
+  const taken = 'text' in p.output ? () => false : inp.taken
   const date = `${inp.now.getFullYear()}-${pad(inp.now.getMonth() + 1)}-${pad(inp.now.getDate())}`
   const time = `${pad(inp.now.getHours())}-${pad(inp.now.getMinutes())}`
   const run = inp.runId ? inp.runId.slice(0, 8) : 'новый'
@@ -132,16 +134,16 @@ export function planOutputs(inp: PlanInput): OutputPlan {
       const join = (n: string) => (dir ? `${dir}/${n}.${ext}` : `${n}.${ext}`)
       let path = join(base)
       // skip: занятое на диске не обходим суффиксом, шаг пропускается; повтор внутри одного прогона всё равно получает -2.
-      const onDisk = !used.has(path) && inp.taken(path)
+      const onDisk = !used.has(path) && taken(path)
       if (onDisk && req.save?.onTaken === 'skip') {
         used.add(path)
         warnings.push(`Имя «${path.split('/').pop()}» уже есть на диске: шаг будет пропущен (save.onTaken = skip).`)
         files.push({ item, variant: value, path, skip: true })
         return
       }
-      if (used.has(path) || inp.taken(path)) {
+      if (used.has(path) || taken(path)) {
         let n = 2
-        while (used.has(join(`${base}-${n}`)) || inp.taken(join(`${base}-${n}`))) n++
+        while (used.has(join(`${base}-${n}`)) || taken(join(`${base}-${n}`))) n++
         const why = used.has(path) ? 'уже есть в этом прогоне' : 'уже есть на диске'
         warnings.push(`Имя «${path.split('/').pop()}» ${why}: файл будет «${join(`${base}-${n}`).split('/').pop()}», готовое не затирается.`)
         path = join(`${base}-${n}`)

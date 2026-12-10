@@ -1,0 +1,55 @@
+{
+  "id": "judge-image",
+  "title": "Судья: годна ли картинка",
+  "description": "Модель Qwen3-VL-4B смотрит на картинку и по одной рубрике решает, годна ли она: артефакты (лишние пальцы, мыло, швы), соответствие описанию, псевдотекст, пустой или плоский кадр. Ответ — строгий JSON {pass, score, reasons}: sepia проверяет его и кладёт вердикт в шаг; ответ не по схеме — шаг падает с видом «ответ не по схеме», а не считается годным. Дал архив — проверит каждую картинку.",
+  "kind": "image",
+  "params": [
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Картинки",
+      "node": "Input image",
+      "input": "image",
+      "required": true,
+      "hint": "Одна картинка или zip; судья смотрит на неё, уменьшенную до 1 Мп"
+    },
+    {
+      "name": "rubric",
+      "type": "select",
+      "label": "Рубрика",
+      "node": "Rubric",
+      "input": "value",
+      "default": "artifacts",
+      "options": [
+        "artifacts",
+        "prompt-match",
+        "text-garbage",
+        "blank"
+      ],
+      "compare": true,
+      "hint": "artifacts — лишние пальцы, мыло, швы; prompt-match — то ли, что в описании; text-garbage — псевдотекст; blank — пусто или плоско. Одна рубрика — один судья; все сразу — сравнением по рубрике"
+    },
+    {
+      "name": "text",
+      "type": "text",
+      "label": "Описание",
+      "node": "Description",
+      "input": "value",
+      "default": "",
+      "hint": "Только для prompt-match: что должно быть на картинке, по-английски или по-русски"
+    }
+  ],
+  "each": {
+    "param": "image",
+    "max": 500
+  },
+  "output": {
+    "node": "Verdict",
+    "text": "verdict"
+  },
+  "vramGb": 7,
+  "estSeconds": 20,
+  "models": [
+    "text_encoders/qwen3vl_4b_fp8_scaled.safetensors"
+  ]
+}

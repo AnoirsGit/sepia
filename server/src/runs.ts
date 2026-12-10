@@ -5,7 +5,7 @@ import { SpanKind, type Span } from '@opentelemetry/api'
 import { EVENTS_CHANNEL } from './eventstream.ts'
 import { inSpan, traceCarrier } from './telemetry.ts'
 import type { FsMeta } from './fsitems.ts'
-import type { NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
+import type { NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepAnswer, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
 
 /** Учётных записей нет (docs/contract.md): все прогоны — владельца. Колонки tenant/user есть в схеме курса. */
 export const OWNER = '00000000-0000-0000-0000-000000000001'
@@ -202,13 +202,22 @@ export async function listRuns(pool: pg.Pool): Promise<Run[]> {
 
 interface StepRow {
   run_id: string; seq: number; kind: StepKind; status: StepStatus; idempotency_key: string
-  provider_job_id: string | null; result: Step['result']; error: string | null; failure: Step['failure']; starred: boolean; updated_at: Date
+  provider_job_id: string | null; result: Step['result'] | StepAnswer; error: string | null; failure: Step['failure']; starred: boolean; updated_at: Date
 }
 
+/** Что дал шаг лежит в одной колонке `steps.result`; текст (шаг 13а) от файла отличает поле `text` — у файла его нет. */
+const isAnswer = (r: StepRow['result']): r is StepAnswer => r !== null && typeof (r as { text?: unknown }).text === 'string'
+
+/**
+ * Строка базы → шаг API. Текстовый результат уходит в `answer`, а `result` остаётся файлом: zip, сравнение, `/results`
+ * и MCP `get_results` читают `result.path` и `result.url` и о тексте не знают — для них у такого шага файла нет.
+ */
 function toStep(runId: string, input: RunInput, s: StepRow): Step {
+  const answer = isAnswer(s.result) ? s.result : null
   return {
     runId, seq: s.seq, kind: s.kind, status: s.status, idempotencyKey: s.idempotency_key,
-    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, failure: s.failure, starred: s.starred, updatedAt: s.updated_at.toISOString(),
+    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: answer ? null : (s.result as Step['result']), ...(answer ? { answer } : {}),
+    error: s.error, failure: s.failure, starred: s.starred, updatedAt: s.updated_at.toISOString(),
   }
 }
 

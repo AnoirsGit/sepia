@@ -31,7 +31,8 @@ export const FAILURES = [
   'execution_error', // нода упала при расчёте — всё остальное, что сказал ComfyUI
   'interrupted', // задачу прервали в ComfyUI не мы
   'deadline', // срок шага вышел: считалась намного дольше оценки (шаг 5)
-  'no_result', // ComfyUI сказал «готово», а файла результата нет
+  'no_result', // ComfyUI сказал «готово», а файла результата нет (у текстового выхода — нет текста)
+  'bad_answer', // текст есть, но не тот, что обещает пайплайн: судья ответил не строгим JSON вердикта (шаг 13а)
   'provider_error', // служебный вызов ComfyUI ответил не так, как обещает его API
   'outcome_unknown', // исход неизвестен: проверить нечем, решает человек (правило 2)
   'internal', // ошибка внутри sepia: код, диск. Непредусмотренный сбой попадает сюда — это повод его прочитать
@@ -163,8 +164,12 @@ export interface Pipeline {
    * встраивать цепочку загрузчиков. Нет поля — пайплайн LoRA не принимает.
    */
   lora?: { family: string; after: string }
-  /** В какую ноду провайдер подставляет префикс имени результата, чтобы потом найти файл шага. */
-  output: { node: string; input: string }
+  /**
+   * Где результат шага. Файл — `{ node, input }`: в какую ноду провайдер подставляет префикс имени результата, чтобы
+   * потом найти файл шага. Текст (шаг 13а) — `{ node, text }`: нода, чей текст берётся из истории ComfyUI
+   * (`PreviewAny`); префикса и файла нет, `text` говорит, какой это текст и как его проверить.
+   */
+  output: { node: string; input: string } | { node: string; text: TextAnswer }
   vramGb: number // сколько памяти карты нужно — по замеру владельца
   estSeconds: number // оценка одной генерации, пока нет своей истории
   models: string[] // файлы моделей, без которых граф не запустится
@@ -211,6 +216,31 @@ export interface Run {
   updatedAt: string
 }
 
+/** Какой текст отдаёт текстовый выход (шаг 13а): `plain` — любой, `verdict` — ответ судьи, строгий JSON `Verdict`. */
+export type TextAnswer = 'plain' | 'verdict'
+
+/**
+ * Вердикт судьи (шаг 13а) — строгий JSON, который обязана вернуть модель-судья: `pass` — годна ли картинка по рубрике,
+ * `score` — от 0 до 10, `reasons` — за что, хотя бы одна короткая фраза. Не прошёл проверку — шаг `failed` с видом
+ * `bad_answer`: кривой ответ не становится ни «годна», ни «брак».
+ */
+export interface Verdict {
+  pass: boolean
+  score: number
+  reasons: string[]
+}
+
+/**
+ * Что дал шаг текстового пайплайна (шаг 13а). Лежит в строке шага той же записью, что и статус `succeeded`; файла на
+ * диске нет. `text` — ответ модели как есть (длинный обрезан), `verdict` — разобранный и проверенный вердикт у
+ * пайплайна с `output.text = 'verdict'`.
+ */
+export interface StepAnswer {
+  text: string
+  verdict?: Verdict
+  gpuSeconds: number
+}
+
 export interface Step {
   runId: string
   seq: number
@@ -223,6 +253,8 @@ export interface Step {
   /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика. */
   /** `path` — где файл лежит, от корня `root` (нет поля — корень `outputs`). */
   result: ({ url: string; path: string; root?: string; gpuSeconds: number } & Media) | null
+  /** Текстовый результат (шаг 13а): есть только у готовых шагов пайплайна с текстовым выходом, `result` у них null. */
+  answer?: StepAnswer
   /** Почему шаг упал; у `skipped` — почему пропущен («имя занято, save.onTaken = skip»). */
   error: string | null
   /** Вид сбоя из закрытого списка: есть у `failed` и `unknown`, у остальных null (шаг 6). */

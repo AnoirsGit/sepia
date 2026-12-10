@@ -23,8 +23,10 @@ const ids = (t: Task | undefined) => t?.models.map((m) => m.id)
 test('каталог из пайплайнов репозитория: задачи и модели — как в рекомендации 05.12', async () => {
   const { tasks, problems } = buildTasks(await repo(), { upscale: UPSCALERS })
   assert.deepEqual(problems, [])
-  assert.deepEqual(tasks.map((t) => t.id), ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner'])
+  assert.deepEqual(tasks.map((t) => t.id), ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'other'])
   const by = (id: string) => tasks.find((t) => t.id === id)
+  // Судья (шаг 13а) — не задача формы, а проверка для агента и прогонов-эвалов: без `task`, одной строкой в «Другое».
+  assert.deepEqual(by('other')!.models.map((m) => m.target.pipelineId), ['judge-image'])
   // Апскейл: файлы с диска (по умолчанию — первым) и рядом SeedVR2 3B и 7B sharp.
   assert.deepEqual(ids(by('upscale')), ['rtx-vsr', '4x-UltraSharp.pth', 'mystery.pth', 'RealESRGAN_x2plus.pth', 'seedvr2-3b', 'seedvr2-7b-sharp'])
   assert.deepEqual(ids(by('upscale-video')), ['rtx-vsr', 'RealESRGAN_x2plus.pth', '4x-UltraSharp.pth', 'mystery.pth', 'seedvr2-3b', 'seedvr2-7b-sharp'])

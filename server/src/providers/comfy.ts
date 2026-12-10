@@ -15,8 +15,15 @@ export interface ComfyFile {
   type: string // output | temp | input
 }
 
+/** Текст, который нода показала в истории ComfyUI (`outputs[номер].text`, шаг 13а): так отдаёт результат `PreviewAny`. */
+export interface ComfyText {
+  node: string // номер ноды в графе: по нему исполнитель берёт текст именно выходной ноды пайплайна
+  text: string
+}
+
 export interface ComfyOutcome {
   files: ComfyFile[]
+  texts: ComfyText[] // текстовые выходы: файла у них нет, текст живёт только в истории задачи
   gpuSeconds: number // по отметкам самого ComfyUI: от начала до конца исполнения, без ожидания в очереди
 }
 
@@ -314,11 +321,15 @@ function parse(entry: HistoryEntry): ComfyOutcome {
   }
   const ms = at('execution_success') - at('execution_start')
   const files: ComfyFile[] = []
-  for (const out of Object.values(entry.outputs ?? {})) {
+  const texts: ComfyText[] = []
+  for (const [node, out] of Object.entries(entry.outputs ?? {})) {
     // Картинки лежат в images, видео у SaveVideo — тоже в images (с animated); gifs — у старых нод видео.
     for (const key of ['images', 'gifs', 'videos']) {
       for (const f of (out[key] as ComfyFile[] | undefined) ?? []) if (f.type === 'output') files.push(f)
     }
+    // Текст — список строк под ключом text (ui.PreviewText в ComfyUI v0.46: `{"text": (value,)}`). Не строка — не текст.
+    const said = out.text
+    if (Array.isArray(said)) for (const t of said) if (typeof t === 'string') texts.push({ node, text: t })
   }
-  return { files, gpuSeconds: Number.isFinite(ms) ? Math.max(0, ms / 1000) : 0 }
+  return { files, texts, gpuSeconds: Number.isFinite(ms) ? Math.max(0, ms / 1000) : 0 }
 }

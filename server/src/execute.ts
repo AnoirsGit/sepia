@@ -23,7 +23,7 @@ import { SpanKind, type Attributes, type Span } from '@opentelemetry/api'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type pg from 'pg'
-import type { Failure, Media, NewRun } from '../../shared/types.ts'
+import type { Failure, Media, NewRun, StepAnswer, TextAnswer } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
 import { journalPlan, NeedsApproval, parkForApproval, reserve, RunCancelled, SETTLED, useApproval, writeStep, type Lease } from './lease.ts'
@@ -43,6 +43,7 @@ import { imageSize } from './imagesize.ts'
 import { probeVideo } from './probe.ts'
 import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
+import { parseVerdict } from './judge.ts'
 import { RunPaused } from './executor.ts'
 import { inSpan, linkTo, markError, telemetryOn, under, type Verdict } from './telemetry.ts'
 import { recordStep } from './metrics.ts'
@@ -149,7 +150,10 @@ export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Recor
     // Списки выбора отдают строки, а граф ждёт число там, где в нём стояло число (сила LoRA, мегапиксели).
     node.inputs[p.input] = typeof node.inputs[p.input] === 'number' && typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v
   }
-  byTitle.get(lp.pipeline.output.node)!.inputs[lp.pipeline.output.input] = outputPrefix
+  // Префикс имени — только у выхода-файла. Текстовому выходу (шаг 13а) подставлять некуда: его вход — связь с нодой,
+  // текст которой надо показать, и затереть её строкой значило бы сломать граф.
+  const out = lp.pipeline.output
+  if ('input' in out) byTitle.get(out.node)!.inputs[out.input] = outputPrefix
   // Свои LoRA — цепочкой после ноды из описания пайплайна (проверено при загрузке и в запросе).
   if (lp.pipeline.lora && input.loras?.length) insertLoras(wf, lp.pipeline.lora.after, input.loras)
   // Правки литералов — последними: они перекрывают всё, кроме входов, которые уже задают параметры (их запрос не пропускает).
@@ -511,6 +515,7 @@ const MAX_SUBMISSIONS = 3
  * в импортированных графах их бывает несколько, и тогда ждали бы не тот файл). null — класс не знаем, и «файла нет» доказать нечем.
  */
 export function outputExts(lp: LoadedPipeline, wf: Workflow): string[] | null {
+  if ('text' in lp.pipeline.output) return null // текстовый выход (шаг 13а) файла не пишет: искать нечего
   const out = Object.values(wf).find((n) => n._meta?.title === lp.pipeline.output.node)
   if (!out) return null
   switch (out.class_type) {
@@ -565,6 +570,9 @@ async function startOrReconcile(
       }
       // ComfyUI о задаче ничего не знает: не принял, перезапускался и забыл историю, или история обрезана. Различить нельзя —
       // поэтому смотрим на единственное, что переживает перезапуск: файл результата.
+      // У текстового выхода (шаг 13а) файла нет: досчитанный ответ пропал вместе с историей, а «не досчитан» не доказать.
+      // Слать заново — возможная вторая генерация (правило 1), поэтому решает человек.
+      if ('text' in lp.pipeline.output) throw new StepUnknown(`ComfyUI не помнит задачу ${jobId}, а текст ответа живёт только в истории ComfyUI — проверить, считалась ли она, нечем`)
       const exts = outputExts(lp, wf)
       if (!exts) throw new StepUnknown(`ComfyUI не помнит задачу ${jobId}, а проверить, лежит ли результат, нечем: нода сохранения графа незнакома`)
       const found = await d.comfy.findOutput(prefix, exts, row.submissions + 1)
@@ -672,6 +680,12 @@ async function collect(
   tracked: Tracked | { recovered: ComfyFile }, alive: () => boolean, shape: StepShape | null = null,
 ) {
   const p = lp.pipeline
+  const out = p.output
+  if ('text' in out) {
+    // Подобранного файла у текстового выхода не бывает (сверка отдаёт `unknown` раньше), но тип этого не знает.
+    if ('recovered' in tracked) throw new StepUnknown('текстовый шаг подобран по файлу — так быть не должно, проверьте вручную')
+    return collectText(d, lp, out, lease, seq, tracked.outcome, shape)
+  }
   let file: ComfyFile | undefined
   let gpuSeconds = 0
   let recovered = false
@@ -704,6 +718,38 @@ async function collect(
     : `/api/fs/file?root=${encodeURIComponent(root.id)}&path=${encodeURIComponent(outPath)}`
   const result = { url, path: outPath, ...(root.id === 'outputs' ? {} : { root: root.id }), gpuSeconds: Math.round(done.gpuSeconds * 10) / 10, ...media, ...(shape ? { est: shape } : {}) }
   await mustWrite(d, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~'), ...(recovered ? { recovered: true } : {}) } }, done.gpuSeconds)
+}
+
+/** Сколько знаков ответа хранить в строке шага. Вердикт — сотни знаков; длиннее — значит, модель понесло. */
+const ANSWER_MAX = 8000
+
+/**
+ * Шаг 13а: результат — текст выходной ноды из истории ComfyUI. Файла нет, поэтому нет и щели «файл лёг, шаг не
+ * записан», которую у файлов закрывает `placeOnce`: текст ложится в строку шага той же транзакцией, что и `succeeded`.
+ * Воркер умер раньше — следующий сверится, найдёт задачу в истории и возьмёт тот же текст.
+ *
+ * У пайплайна с `output.text = 'verdict'` текст проверяется (`parseVerdict`). Не вердикт — шаг `failed` с видом
+ * `bad_answer`, а не исключение воркера и не «годна»: секунды карты списываются (она считала), остальные шаги идут.
+ */
+async function collectText(d: RunDeps, lp: LoadedPipeline, out: { node: string; text: TextAnswer }, lease: Lease, seq: number, outcome: ComfyOutcome, shape: StepShape | null) {
+  // Текст берём у той ноды, которую пайплайн назвал выходной: в графе может быть ещё PreviewAny для отладки.
+  const nodeId = Object.entries(lp.workflow).find(([, n]) => n._meta?.title === out.node)?.[0]
+  const said = outcome.texts.filter((t) => t.node === nodeId).map((t) => t.text)
+  const gpuSeconds = outcome.gpuSeconds
+  if (!said.length) throw new StepFailure('no_result', `ComfyUI закончил, но текста от ноды «${out.node}» нет`, gpuSeconds)
+  const text = said.join('\n')
+  const answer: StepAnswer = { text: text.length > ANSWER_MAX ? `${text.slice(0, ANSWER_MAX)}…` : text, gpuSeconds: Math.round(gpuSeconds * 10) / 10 }
+  if (out.text === 'verdict') {
+    const v = parseVerdict(text)
+    if ('error' in v) {
+      const head = text.trim().slice(0, 160).replace(/\s+/g, ' ')
+      throw new StepFailure('bad_answer', `судья ответил не по схеме: ${v.error}; начало ответа: «${head}${text.trim().length > 160 ? '…' : ''}»`, gpuSeconds)
+    }
+    answer.verdict = v.verdict
+  }
+  // `est` — для оценки следующих прогонов по своей истории (шаг 5), как у файлов.
+  const row = { ...answer, ...(shape ? { est: shape } : {}) }
+  await mustWrite(d, lease, seq, { status: 'succeeded', result: row }, { type: 'step.succeeded', payload: { gpuSeconds: answer.gpuSeconds, ...(answer.verdict ? { verdict: { pass: answer.verdict.pass, score: answer.verdict.score } } : {}) } }, gpuSeconds)
 }
 
 async function mediaOf(kind: string, abs: string, bytes: Uint8Array): Promise<Media> {

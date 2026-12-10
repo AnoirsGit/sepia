@@ -45,7 +45,7 @@ export function listNodeInputs(lp: LoadedPipeline, info: ObjectInfo, all: boolea
     const title = titleOf(id, node)
     for (const [input, value] of Object.entries(node.inputs)) {
       if (isLink(value) || !isLiteral(value)) continue
-      if (title === out.node && input === out.input) continue // префикс имени результата ставит sepia
+      if ('input' in out && title === out.node && input === out.input) continue // префикс имени результата ставит sepia (у текстового выхода его нет)
       const inf = classify(node.class_type, input)
       if (!inf && !all) continue
       const spec = info.lookup(node.class_type, input)
@@ -109,7 +109,7 @@ export function validateNodes(lp: LoadedPipeline, nodes: unknown, info: ObjectIn
       if (orig === undefined) { errors.push(`${label}: такого входа нет`); continue }
       if (isLink(orig)) { errors.push(`${label}: это связь с другой нодой, её менять нельзя`); continue }
       if (!isLiteral(orig)) { errors.push(`${label}: не литерал`); continue }
-      if (title === out.node && input === out.input) { errors.push(`${label}: имя результата задаёт sepia`); continue }
+      if ('input' in out && title === out.node && input === out.input) { errors.push(`${label}: имя результата задаёт sepia`); continue }
       const by = curated.get(`${title}\0${input}`)
       if (by) { errors.push(`${label}: его уже задаёт параметр «${by}», меняйте параметр`); continue }
       if (!isLiteral(value)) { errors.push(`${label}: значение — число, текст или да/нет`); continue }

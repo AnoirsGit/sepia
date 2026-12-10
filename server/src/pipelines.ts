@@ -53,7 +53,12 @@ export const pipelineSchema = z.object({
   each: z.object({ param: z.string(), max: z.number().int().positive() }).optional(),
   presets: z.array(presetSchema).optional(),
   lora: z.object({ family: z.string().regex(/^[a-z0-9_-]{1,40}$/), after: z.string().min(1) }).optional(),
-  output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
+  // Выход — файл (`input` — куда подставить префикс имени) или текст (шаг 13а, `text` — какой). Объекты строгие: «и то,
+  // и другое» или опечатка в ключе — ошибка описания, а не тихо выбранный вид.
+  output: z.union([
+    z.strictObject({ node: z.string().min(1), input: z.string().min(1) }),
+    z.strictObject({ node: z.string().min(1), text: z.enum(['plain', 'verdict']) }),
+  ]),
   vramGb: z.number(),
   estSeconds: z.number(),
   models: z.array(z.string()),
@@ -84,7 +89,7 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
   }
   const out = titles.get(p.output.node)
   if (!out) errors.push(`output: в графе нет ноды с заголовком «${p.output.node}»`)
-  else if (!(p.output.input in out.inputs)) errors.push(`output: у ноды «${p.output.node}» нет входа «${p.output.input}»`)
+  else if ('input' in p.output && !(p.output.input in out.inputs)) errors.push(`output: у ноды «${p.output.node}» нет входа «${p.output.input}»`)
   if (p.lora && !titles.has(p.lora.after)) errors.push(`lora: в графе нет ноды «${p.lora.after}», после которой встраивать`)
   // Наборы: id не повторяются, ключи — настоящие параметры, значения годны для этих параметров.
   const seen = new Set<string>()

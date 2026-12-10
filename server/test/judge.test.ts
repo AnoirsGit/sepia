@@ -11,10 +11,11 @@ import { executeRun, buildWorkflow, outputExts } from '../src/execute.ts'
 import { loadPipelines, type Catalog } from '../src/pipelines.ts'
 import { loadConfig } from '../src/config.ts'
 import { ComfyClient } from '../src/providers/comfy.ts'
-import { parseVerdict } from '../src/judge.ts'
+import { judgeCheck, parseVerdict } from '../src/judge.ts'
 import { repoPipelines } from './helpers.ts'
 import { fakeComfyRun, PNG } from './fake-comfy.ts'
 import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
+import type { RunDetail, Step } from '../../shared/types.ts'
 
 const GOOD = '{"pass": true, "score": 8, "reasons": ["лишних пальцев и швов нет"]}'
 const BAD = '{"pass": false, "score": 2, "reasons": ["шестой палец на левой руке"]}'
@@ -59,6 +60,7 @@ test('разбор вердикта: мусор вокруг JSON — верди
     'Вот моя оценка: ' + BAD + ' Надеюсь, это поможет.',
     '<think>\n</think>\n\n' + BAD,
     '  \n' + BAD + '\n',
+    '[' + BAD + ']', // список вокруг объекта — тоже обёртка: судят объект, а не то, во что его завернули
   ]) assert.deepEqual(parseVerdict(text), want, text)
 })
 
@@ -75,7 +77,6 @@ test('разбор вердикта: битый ответ — понятная 
     ['{"pass": true, "score": 8, "reasons": []}', /reasons/],
     ['{"pass": true, "score": 8, "reasons": [""]}', /reasons/],
     ['{"pass": true, "score": 8, "reasons": ["ок"], "rubric": "artifacts"}', /лишн.*rubric/],
-    ['[' + GOOD + ']', /JSON нет|не объект/],
     [GOOD + '\n' + BAD, /несколько/],
   ]
   for (const [text, why] of cases) {
@@ -85,6 +86,29 @@ test('разбор вердикта: битый ответ — понятная 
   }
   // Один и тот же вердикт, повторённый моделью дважды, — не противоречие.
   assert.deepEqual(parseVerdict(GOOD + '\n' + GOOD), { verdict: { pass: true, score: 8, reasons: ['лишних пальцев и швов нет'] } })
+})
+
+// ── Сверка судьи с разметкой человека (проба на карте) ─────────────────────────────────────────────────────────
+
+test('сверка судьи: числа урока — «ленивый» судья 95% согласия и ноль пойманных провалов, строгий — TPR 0,8', () => {
+  // Пример урока roadmap-ai-native/09-evals, «Ещё случай: проверка судьи»: человек — 5 провалов из 100.
+  const human = [...Array(5).fill(false), ...Array(95).fill(true)] as boolean[]
+  const lazy = Array(100).fill(true) as boolean[]
+  const strict = [...Array(4).fill(false), true, ...Array(3).fill(false), ...Array(92).fill(true)] as boolean[]
+  const pairs = (judge: Array<boolean | null>) => human.map((h, i) => ({ human: h, judge: judge[i]! }))
+  assert.deepEqual(judgeCheck(pairs(lazy)), { n: 100, tpr: 0, tnr: 1, agreement: 0.95, kappa: 0, noVerdict: 0 })
+  const s = judgeCheck(pairs(strict))
+  assert.deepEqual([s.tpr, Math.round(s.tnr! * 1000) / 1000, s.agreement, s.kappa], [0.8, 0.968, 0.96, 0.65])
+})
+
+test('сверка судьи: нет вердикта (кривой ответ) — не «годна» и не «брак», а ошибка судьи в обе стороны; без провалов в разметке TPR не считается', () => {
+  const r = judgeCheck([{ human: false, judge: null }, { human: false, judge: false }, { human: true, judge: null }, { human: true, judge: true }])
+  assert.deepEqual(r, { n: 4, tpr: 0.5, tnr: 0.5, agreement: 0.5, kappa: 0.33, noVerdict: 2 })
+  const onlyGood = judgeCheck([{ human: true, judge: true }, { human: true, judge: false }])
+  assert.equal(onlyGood.tpr, null, 'провалов в разметке нет — ловить нечего, число не выдумываем')
+  assert.equal(onlyGood.tnr, 0.5)
+  const same = judgeCheck([{ human: true, judge: true }, { human: true, judge: true }])
+  assert.equal(same.kappa, null, 'оба всегда говорят одно и то же: случайное совпадение = 1, каппа делила бы на ноль')
 })
 
 // ── Пайплайн judge-image ─────────────────────────────────────────────────────────────────────────────────────────
@@ -265,4 +289,64 @@ test('ComfyUI перезапустили посреди судьи: текста
   } finally {
     await comfy.close()
   }
+})
+
+test('миграция 007 дописывает bad_answer к тому списку, что стоит в базе, и второй раз ничего не делает', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const { readFile } = await import('node:fs/promises')
+  const sql = await readFile(new URL('../../db/migrations/007_bad_answer.sql', import.meta.url), 'utf8')
+  const list = async () => {
+    const d = (await db!.pool.query<{ d: string }>("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = 'steps_failure_check'")).rows[0]!.d
+    return [...d.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]).sort()
+  }
+  const before = await list()
+  assert.ok(before.includes('bad_answer'), 'после всех миграций вид на месте')
+  // Другая ветка добавила свой вид своей миграцией, а нашего ещё нет: наш дописывается, чужой остаётся.
+  const other = [...before.filter((x) => x !== 'bad_answer'), 'other_branch_kind']
+  await db.pool.query('ALTER TABLE steps DROP CONSTRAINT steps_failure_check')
+  // NOT VALID: строки других тестов этого файла уже несут bad_answer, а проверить надо только, что допишет миграция.
+  await db.pool.query(`ALTER TABLE steps ADD CONSTRAINT steps_failure_check CHECK (failure IN (${other.map((x) => `'${x}'`).join(', ')})) NOT VALID`)
+  await db.pool.query(sql)
+  assert.deepEqual(await list(), [...other, 'bad_answer'].sort())
+  await db.pool.query(sql) // повтор при следующем старте
+  assert.deepEqual(await list(), [...other, 'bad_answer'].sort(), 'второй запуск ничего не меняет')
+  // Вернуть как было: остальным тестам файла нужен список ровно как FAILURES.
+  await db.pool.query('ALTER TABLE steps DROP CONSTRAINT steps_failure_check')
+  await db.pool.query(`ALTER TABLE steps ADD CONSTRAINT steps_failure_check CHECK (failure IN (${before.map((x) => `'${x}'`).join(', ')}))`)
+})
+
+// Проба на карте (npm run judge:probe) — разметка и отчёт без сети: проверяется то, что посчитает скрипт.
+test('проба судьи: разметка — строка на картинку, кривая строка и дубль — ошибка с номером строки', async () => {
+  const { parseLabels } = await import('../src/cli/judge-probe.ts')
+  assert.deepEqual(parseLabels('# мои метки\nfs:outputs/a.png\tpass\n\nfs:outputs/b.png\tfail\n'), [
+    { item: 'fs:outputs/a.png', human: true },
+    { item: 'fs:outputs/b.png', human: false },
+  ])
+  assert.throws(() => parseLabels('fs:outputs/a.png\tгодна'), /строка 1/)
+  assert.throws(() => parseLabels('fs:outputs/a.png pass'), /строка 1/)
+  assert.throws(() => parseLabels('fs:outputs/a.png\tpass\nfs:outputs/a.png\tfail'), /строка 2.*дважды/)
+  assert.throws(() => parseLabels('# только комментарий\n'), /пустая/)
+})
+
+test('проба судьи: отчёт сводит вердикты с разметкой, кривой ответ — «без вердикта», секунды — по ответам', async () => {
+  const { report } = await import('../src/cli/judge-probe.ts')
+  const step = (item: string, s: Partial<Step>): Step => ({ runId: 'r', seq: 1, kind: 'generate', status: 'succeeded', idempotencyKey: 'r:1', providerJobId: null, item, variant: null, result: null, error: null, failure: null, updatedAt: '', starred: false, ...s }) as Step
+  const d = {
+    run: { status: 'failed' },
+    steps: [
+      step('fs:outputs/good.png', { answer: { text: GOOD, verdict: JSON.parse(GOOD), gpuSeconds: 3 } }),
+      step('fs:outputs/hand.png', { answer: { text: BAD, verdict: JSON.parse(BAD), gpuSeconds: 5 } }),
+      step('fs:outputs/blur.png', { status: 'failed', failure: 'bad_answer', error: 'судья ответил не по схеме: JSON нет' }),
+    ],
+    events: [],
+  } as unknown as RunDetail
+  const lines = report(d, [
+    { item: 'fs:outputs/good.png', human: true },
+    { item: 'fs:outputs/hand.png', human: false },
+    { item: 'fs:outputs/blur.png', human: false },
+  ])
+  assert.match(lines.find((l) => l.includes('hand.png'))!, /\| fail \| fail \| 2 \| 5 \| шестой палец/)
+  assert.match(lines.find((l) => l.includes('blur.png'))!, /\| fail \| — \| — \| — \| failed \(bad_answer\)/)
+  assert.match(lines.join('\n'), /Картинок 3, без вердикта 1\. Карта: 4 с на картинку/)
+  assert.match(lines.join('\n'), /TPR \(поймал брак\) 50% · TNR \(пропустил годное\) 100% · согласие 67%/)
 })

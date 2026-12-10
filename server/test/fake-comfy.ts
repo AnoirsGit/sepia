@@ -19,13 +19,16 @@ export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA
  * Шаг 6: `uploadLimit` — файл больше стольких байт загрузка отвергает ответом 413, как настоящий с `--max-upload-size`;
  * `uploads` — имена принятых файлов. `failWith` — с чем падает задача (`exception_type`, `exception_message`); в истории
  * упавшей задачи, как у настоящего, есть отметки начала и ошибки — по ним видно, сколько карта отработала.
+ * Шаг 13а: граф с `PreviewAny` — текстовая задача. Как у настоящего (v0.46, `ui.PreviewText`), текст лежит только в
+ * истории: `outputs[номер].text = [строка]`, файла нет, после `restart()` его нет нигде. Что ответить — `answers`
+ * (очередь ответов по порядку задач; `null` — нода текста не показала), а когда очередь пуста — `text`.
  */
 export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
   const prompts: Array<{ id: string; prompt: any }> = []
   const queued = new Map<string, { startAt: number; at: number; tick: number; prompt: any; fail: boolean }>() // в очереди (до startAt) или считается
   const history = new Map<string, any>() // закончено; стирается restart()
   const disk = new Set<string>() // «subfolder/filename» в output; перезапуск не стирает
-  const flags = { dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop', gpuMs: 2500, uploadLimit: 0, rejectEarly: false, failWith: { exception_message: 'нет памяти карты' } as Record<string, string> } // gpuMs — сколько «карта считала» по отметкам в истории // failNext — сколько следующих задач упадут с ошибкой исполнения
+  const flags = { text: '{"pass": true, "score": 8, "reasons": ["артефактов не видно"]}', answers: [] as Array<string | null>, dropResponse: 0, ms: opts.ms ?? 30, needTicks: 0, failNext: 0, cancelMode: 'ok' as 'ok' | 'ignore' | 'drop', gpuMs: 2500, uploadLimit: 0, rejectEarly: false, failWith: { exception_message: 'нет памяти карты' } as Record<string, string> } // gpuMs — сколько «карта считала» по отметкам в истории // failNext — сколько следующих задач упадут с ошибкой исполнения
   const cancels: string[] = [] // номера задач, которые просили остановить
   const uploads: string[] = [] // имена файлов, которые загрузка приняла
   const forbidden: string[] = [] // вызовы, которые задевают чужое: /interrupt, /free, правка очереди
@@ -38,6 +41,17 @@ export async function fakeComfyRun(opts: { ms?: number; fail?: boolean } = {}) {
       if (Date.now() < q.at || ticks - q.tick < flags.needTicks) continue
       queued.delete(id)
       const found = Object.entries<any>(q.prompt).find(([, x]) => x.class_type === 'SaveImage') // у пайплайнов номер ноды «Save» разный
+      const preview = Object.entries<any>(q.prompt).find(([, x]) => x.class_type === 'PreviewAny')
+      if (!found && preview) {
+        // Текстовая задача: результат — строка в истории, на «диск» ничего не ложится.
+        const failed = opts.fail || q.fail
+        const said = flags.answers.length ? flags.answers.shift()! : flags.text
+        const status = failed
+          ? { status_str: 'error', completed: false, messages: [['execution_start', { timestamp: q.at - flags.gpuMs }], ['execution_error', { ...flags.failWith, timestamp: q.at }]] }
+          : { status_str: 'success', completed: true, messages: [['execution_start', { timestamp: q.at - flags.gpuMs }], ['execution_success', { timestamp: q.at }]] }
+        history.set(id, { status, outputs: !failed && said !== null ? { [preview[0]]: { text: [said] } } : {} })
+        continue
+      }
       if (!found) { history.set(id, { status: { status_str: 'success', completed: true, messages: [] }, outputs: {} }); continue } // чужая задача: файлов sepia не даёт
       const [saveId, save] = found
       const prefix: string = save.inputs.filename_prefix

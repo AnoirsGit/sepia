@@ -123,7 +123,7 @@ test('проверка правок: нет ноды/входа, связь, ч�
   assert.match(errs({ 8: { strength_model: 1 } })[0]!, /уже задаёт параметр/)
   assert.deepEqual(errs({ 2: { strength_model: 0, lora_name: 'qwen/b.safetensors' } }), [], 'LoRA из графа: выключить силой 0 и выбрать другой файл')
   assert.match(errs({ 2: { lora_name: 'qwen/нет.safetensors' } })[0]!, /не из списка/)
-  const out = lp.pipeline.output
+  const out = lp.pipeline.output as { node: string; input: string } // у этого пайплайна выход — файл
   const outId = Object.entries(lp.workflow).find(([, n]) => n._meta?.title === out.node)![0]
   assert.match(errs({ [outId]: { [out.input]: '../../x' } })[0]!, /имя результата задаёт sepia/)
   assert.match(errs({ 21: [] })[0]!, /должен быть объектом/)

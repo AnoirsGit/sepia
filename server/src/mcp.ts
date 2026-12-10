@@ -184,7 +184,9 @@ function choiceView(tasks: Task[], run: Run) {
 }
 
 function stepView(run: Run, s: Step) {
-  return { seq: s.seq, status: s.status, item: itemName(run, s.item), variant: s.variant, failure: s.failure, error: cut(s.error), gpuSeconds: s.result?.gpuSeconds ?? null }
+  // Шаг 13а: у текстового шага файла нет, секунды и ответ — в `answer`. Текст модели — данные, обрезан как текст ошибки.
+  const answer = s.answer ? { answer: { ...(s.answer.verdict ? { verdict: s.answer.verdict } : {}), text: cut(s.answer.text) } } : {}
+  return { seq: s.seq, status: s.status, item: itemName(run, s.item), variant: s.variant, failure: s.failure, error: cut(s.error), gpuSeconds: s.result?.gpuSeconds ?? s.answer?.gpuSeconds ?? null, ...answer }
 }
 
 function runView(d: RunDetail, tasks: Task[], ui: string) {

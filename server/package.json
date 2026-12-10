@@ -15,6 +15,7 @@
     "worker": "node src/worker-main.ts",
     "gate": "node src/gate-main.ts",
     "journal": "node src/cli/journal.ts",
+    "judge:probe": "node src/cli/judge-probe.ts",
     "mcp": "node src/mcp-main.ts",
     "mcp:check": "node src/cli/mcp-check.ts"
   },
