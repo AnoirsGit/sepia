@@ -161,19 +161,20 @@ export function memoryWait(needGb: number, v: ExecutorView | null): string | nul
  * То же по базе, перед шагом прогона-команды. База моргнула — как будто gate молчит.
  *
  * `after` — когда кончился прошлый шаг этого прогона (часы этого ПК, как у gate). Снимок, снятый раньше, видел память и
- * его программы: своя память показалась бы чужой, и прогон отпустили бы зря. Такому снимку не верим — ждём следующий
- * оборот gate (раз в 3 с); не дождались за `staleMs` — gate, считай, молчит.
+ * его программы: своя память показалась бы чужой, и прогон отпустили бы зря. Если такой снимок говорит «не хватает», ему
+ * не верим — ждём следующий оборот gate (раз в 3 с); не дождались за `staleMs` — gate, считай, молчит. Говорит «хватает» —
+ * верим сразу: без своей программы свободно только больше, а ждать оборот перед каждой фразой — минуты на сорок фраз.
  */
 export async function memoryShortage(
   pool: pg.Pool, name: string, staleMs: number, needGb: number, after: number | null = null, pollMs = 200,
 ): Promise<string | null> {
-  if (needGb <= 0) return null
   const deadline = Date.now() + staleMs
   for (;;) {
     let v: ExecutorView | null = null
     try { v = await executorView(pool, name, Date.now(), staleMs) } catch { /* v = null: как без gate */ }
+    const short = memoryWait(needGb, v)
     const before = after != null && v?.gate === 'alive' && !(Date.parse(v.queueAt ?? '') > after)
-    if (!before) return memoryWait(needGb, v)
+    if (!short || !before) return short
     if (Date.now() >= deadline) return MEMORY_SILENT
     await new Promise((r) => setTimeout(r, pollMs))
   }
