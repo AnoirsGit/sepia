@@ -36,9 +36,12 @@ await workerLoop(pool, {
   // Готовность и «Играю» — из строки executors, пока gate жив; молчит — прежняя прямая проверка. ComfyUI воркер не трогает.
   // Шаг 9в: готовность — по виду исполнителя прогона, который возьмём следующим: прогону-команде ComfyUI не нужен.
   ...(stubMs === null ? {
-    ready: (next: { pipelineId: string } | null) => catalog.items.get(next?.pipelineId ?? '')?.pipeline.runner
-      ? commandReadiness(pool, config.executorName, config.gate.staleMs)
-      : gateReadiness(pool, config.executorName, config.gate.staleMs, () => comfyReady(config.comfyUrl)),
+    ready: (next: { pipelineId: string } | null) => {
+      const p = catalog.items.get(next?.pipelineId ?? '')?.pipeline
+      return p?.runner
+        ? commandReadiness(pool, config.executorName, config.gate.staleMs, p.vramGb) // команде — память карты, а не ComfyUI
+        : gateReadiness(pool, config.executorName, config.gate.staleMs, () => comfyReady(config.comfyUrl))
+    },
     waiting: (e: unknown) => (e instanceof ComfyUnreachable || e instanceof RunPaused ? e.message : null),
   } : {}),
   log,

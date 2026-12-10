@@ -116,13 +116,36 @@ export async function gateReadiness(
   return { ok: false, reason: `жду ComfyUI: ${v.reason}` }
 }
 
+const gbOf = (mb: number): string => (mb / 1024).toLocaleString('ru', { maximumFractionDigits: 1 })
+
 /**
- * Готовность для прогона-команды (шаг 9в): ComfyUI ей не нужен — ни запущенный, ни готовый. Не берём её только в паузе
- * «Играю до …»: карта нужна владельцу целиком.
+ * Хватит ли памяти карты прогону-команде (шаг 9в). `needGb` — `vramGb` пайплайна; память — та, что gate записал в строку
+ * (nvidia-smi, вся карта). Не хватает — фраза для человека: сколько нужно, сколько свободно и, если память держит
+ * ComfyUI, запущенный руками, — что его не трогаем. Хватает или память неизвестна (gate молчит, nvidia-smi нет) — null:
+ * «не знаю» не держит прогон, как до шага.
  */
-export async function commandReadiness(pool: pg.Pool, name: string, staleMs: number, now = Date.now()): Promise<{ ok: boolean; reason: string }> {
-  const hold = await gateHold(pool, name, staleMs, now)
-  return hold ? { ok: false, reason: hold } : { ok: true, reason: '' }
+export function memoryWait(needGb: number, v: ExecutorView): string | null {
+  if (needGb <= 0 || v.gate !== 'alive' || v.vramUsedMb == null || v.vramTotalMb == null) return null
+  const freeMb = Math.max(0, v.vramTotalMb - v.vramUsedMb)
+  if (freeMb >= needGb * 1024) return null
+  const who = v.state === 'external' ? ' · ComfyUI запущен не нами — его не трогаю' : ''
+  return `жду память карты: нужно ${gbOf(needGb * 1024)} ГБ, свободно ${gbOf(freeMb)} из ${gbOf(v.vramTotalMb)} ГБ${who}`
+}
+
+/** То же по базе: строка executors сейчас. База моргнула — как будто gate молчит. */
+export async function memoryShortage(pool: pg.Pool, name: string, staleMs: number, needGb: number, now = Date.now()): Promise<string | null> {
+  let v: ExecutorView
+  try { v = await executorView(pool, name, now, staleMs) } catch { return null }
+  return memoryWait(needGb, v)
+}
+
+/**
+ * Готовность для прогона-команды (шаг 9в): ComfyUI ей не нужен — ни запущенный, ни готовый. Нужна свободная память карты
+ * (`needGb` — `vramGb` пайплайна). И не берём её в паузе «Играю до …»: карта нужна владельцу целиком.
+ */
+export async function commandReadiness(pool: pg.Pool, name: string, staleMs: number, needGb: number, now = Date.now()): Promise<{ ok: boolean; reason: string }> {
+  const why = (await gateHold(pool, name, staleMs, now)) ?? (await memoryShortage(pool, name, staleMs, needGb, now))
+  return why ? { ok: false, reason: why } : { ok: true, reason: '' }
 }
 
 /**
