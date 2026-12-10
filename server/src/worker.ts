@@ -112,7 +112,7 @@ export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void>
       }
       pause = o.idleMs
       if (downSince) {
-        log('ComfyUI снова отвечает')
+        log(downReason === 'не отвечает' ? 'ComfyUI снова отвечает' : `дождался (${downReason}) — беру прогоны`) // причина бывает и не про ComfyUI: память карты, шаг 9в
         downSince = null
         downReason = ''
         try { await markComfyBack(pool) } catch (e) { log(`не смог снять причину ожидания: ${e instanceof Error ? e.message : e}`) }
