@@ -7,7 +7,7 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { BrickItem, CodeBrick, CompareBrick, DiagramBrick, FrameLabels, QuizBrick, StepsBrick, SummaryBrick } from '../contract.ts'
-import { EDGE_FONT, layoutDiagram } from '../film/diagram.ts'
+import { EDGE_FONT, edgeRoute, layoutDiagram } from '../film/diagram.ts'
 import { countLines, currentStep, defaultWindow, fitText, stepFrames, type SpokenWord, type StepWindow } from '../film/timing.ts'
 import { highlightedLines } from './highlight.ts'
 
@@ -398,6 +398,8 @@ export function DiagramView({ brick, p }: { brick: DiagramBrick; p: SceneBrickPr
         const stroke = u * 0.45
         return (
           <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ overflow: 'visible' }}>
+            {/* Не влезла — уменьшена целиком (L.scale), а не обрезана: узлы растут под подпись (diagram.ts). */}
+            <g transform={`scale(${L.scale})`}>
             <defs>
               {(['dim', 'hot'] as const).map((kind) => (
                 <marker key={kind} id={`${id}-${kind}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
@@ -406,35 +408,21 @@ export function DiagramView({ brick, p }: { brick: DiagramBrick; p: SceneBrickPr
               ))}
             </defs>
             {brick.edges.map((edge, i) => {
-              const a = L.pos.get(edge.from)!
-              const b = L.pos.get(edge.to)!
-              const dx = b.x - a.x
-              const dy = b.y - a.y
-              const len = Math.hypot(dx, dy) || 1
-              const ux = dx / len
-              const uy = dy / len
-              // Стрелки туда и обратно между одними узлами разводятся в стороны, иначе легли бы одна на другую.
-              const twin = brick.edges.some((e) => e.from === edge.to && e.to === edge.from)
-              const off = twin ? u * 1.4 : 0
-              const ox = -uy * off
-              const oy = ux * off
-              // Стрелка начинается и кончается на краю прямоугольника узла, а не в его центре.
-              const clip = Math.min(ux === 0 ? Infinity : L.nodeW / 2 / Math.abs(ux), uy === 0 ? Infinity : L.nodeH / 2 / Math.abs(uy)) + u * 0.8
-              const x1 = a.x + ux * clip + ox
-              const y1 = a.y + uy * clip + oy
-              const x2 = b.x - ux * (clip + u * 0.4) + ox
-              const y2 = b.y - uy * (clip + u * 0.4) + oy
+              // Путь — src/film/diagram.ts: прямая от края до края узла, а через чужой узел — дуга в обход.
+              const r = edgeRoute(L, brick, edge.from, edge.to, u)
               const from = Math.max(revealAt.get(edge.from)!, revealAt.get(edge.to)!)
               const draw = interpolate(frame, [from + 6, from + 20], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
               const g = edgeGlow(edge.from, edge.to)
               const labelW = edge.label === null ? 0 : edge.label.length * edgeFont * 0.58 + u * 2
-              const mx = (x1 + x2) / 2
-              const my = (y1 + y2) / 2
+              const { x: mx, y: my } = r.label
+              const d = r.control === null ? `M ${r.x1} ${r.y1} L ${r.x2} ${r.y2}` : `M ${r.x1} ${r.y1} Q ${r.control.x} ${r.control.y} ${r.x2} ${r.y2}`
+              // Вертикальная стрелка или дуга: подпись на ней закрыла бы линию, поэтому подпись — сбоку.
+              const aside = r.control !== null || Math.abs(r.y2 - r.y1) > Math.abs(r.x2 - r.x1)
               return (
                 <g key={i} opacity={draw > 0 ? 1 : 0}>
-                  <line x1={x1} y1={y1} x2={x1 + (x2 - x1) * draw} y2={y1 + (y2 - y1) * draw} stroke={g > 0 ? colors.accent : colors.dim} strokeWidth={stroke * (1 + g * 0.8)} strokeLinecap="round" markerEnd={draw > 0.95 ? `url(#${id}-${g > 0 ? 'hot' : 'dim'})` : undefined} />
-                  {edge.label !== null && Math.abs(uy) > Math.abs(ux) ? (
-                    // Стрелка сверху вниз короткая: подпись на ней закрыла бы её целиком, поэтому подпись — справа.
+                  {/* Линия «рисуется» от начала к концу: пунктир длиной во весь путь, сдвинутый на недорисованную часть. */}
+                  <path d={d} fill="none" pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} stroke={g > 0 ? colors.accent : colors.dim} strokeWidth={stroke * (1 + g * 0.8)} strokeLinecap="round" markerEnd={draw > 0.95 ? `url(#${id}-${g > 0 ? 'hot' : 'dim'})` : undefined} />
+                  {edge.label !== null && aside ? (
                     <text x={mx + u * 1.4} y={my + edgeFont * 0.35} opacity={draw} textAnchor="start" fontSize={edgeFont} fill={colors.text} fontFamily={sans}>
                       {edge.label}
                     </text>
@@ -467,6 +455,7 @@ export function DiagramView({ brick, p }: { brick: DiagramBrick; p: SceneBrickPr
                 </g>
               )
             })}
+            </g>
           </svg>
         )
       }}

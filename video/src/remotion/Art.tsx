@@ -6,6 +6,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Img, interpolate, staticFile } from 'remotion'
 import type { Art, ArtItem, ArtPanel, ArtTone } from '../contract.ts'
+import { fitScale } from '../film/fit.ts'
 
 /** Цвета кадра приходят из Film.tsx — один набор на весь ролик. */
 export interface ArtPalette {
@@ -480,15 +481,18 @@ function Beat({ art, c }: { art: Art; c: Ctx }): ReactNode {
  * Уменьшить содержимое, чтобы влезло в коробку. Меряем естественный размер (transform на раскладку не влияет) и
  * берём масштаб до отрисовки кадра: useLayoutEffect успевает до снимка, как подбор шрифта у кода в Film.tsx.
  */
-function Fit({ children, deps }: { children: ReactNode; deps: unknown }) {
+// Меряем на каждом кадре и сравниваем точно. Раньше мерили только при смене бита и терпели разницу в 1 %: вкладка
+// рендера, начавшая с прошлого бита, оставляла его масштаб, и ряд узлов на 1700 px вылезал за коробку на 10–17 px
+// (ролик о sepia, сцена 10, «отправки не было» срезано справа). Поле `u * 1.5` — чтобы рамка не легла на край.
+function Fit({ children, u }: { children: ReactNode; u: number }) {
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
   useLayoutEffect(() => {
     if (!box.current || !inner.current) return
-    const k = Math.min(MAX_UP, box.current.clientWidth / inner.current.offsetWidth, box.current.clientHeight / inner.current.offsetHeight)
-    if (Math.abs(k - scale) > 0.01) setScale(k)
-  }, [deps, scale])
+    const k = fitScale(box.current.clientWidth, box.current.clientHeight, inner.current.offsetWidth, inner.current.offsetHeight, u * 1.5, MAX_UP)
+    if (k !== scale) setScale(k)
+  })
   return (
     <div ref={box} style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
       <div ref={inner} style={{ flexShrink: 0, transform: `scale(${scale})`, transformOrigin: 'center' }}>
@@ -512,7 +516,7 @@ export function ArtView({ beats, frame, duration, u, palette }: { beats: Art[]; 
       {art.kind === 'image' ? (
         <Beat art={art} c={c} />
       ) : (
-        <Fit deps={index}>
+        <Fit u={u}>
           <Beat art={art} c={c} />
         </Fit>
       )}

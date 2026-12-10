@@ -96,3 +96,12 @@ test('makeVideo: art.json рядом с результатами подхват�
   // Явный файл обязан быть.
   await assert.rejects(makeVideo({ ...request, artFile: join(workRoot, 'нет.json') }, run), /ENOENT/)
 })
+
+test('масштаб бита: с полем от краёв коробки, округление вниз, не больше предела', async () => {
+  const { fitScale } = await import('../src/film/fit.ts')
+  // Ролик о sepia, сцена 10: ряд «намерение записано → убит → отправки не было» шире коробки 1728 px.
+  const k = fitScale(1728, 560, 1203, 250, 20, 1.5)
+  assert.ok(1203 * k <= 1728 - 40, `ряд не доходит до краёв: ${1203 * k}`)
+  assert.equal(fitScale(1000, 1000, 100, 100, 0, 1.5), 1.5)
+  assert.equal(fitScale(1000, 300, 2000, 100, 0, 1.5), 0.5)
+})

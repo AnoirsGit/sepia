@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import type { CodeBrick, CompareBrick, DiagramBrick, QuizBrick, StepsBrick, SummaryBrick, VoiceTrack } from '../src/contract.ts'
 import { parseBrick, sceneBricks } from '../src/film/bricks.ts'
-import { layoutDiagram } from '../src/film/diagram.ts'
+import { edgeRoute, layoutDiagram } from '../src/film/diagram.ts'
 import { planFilm } from '../src/film/plan.ts'
 import { brickHoldSeconds } from '../src/film/scenes.ts'
 import { countLines, defaultWindow, fitText, normalizeWord, spokenWords, stepFrames } from '../src/film/timing.ts'
@@ -219,4 +219,39 @@ test('схема: узлы внутри коробки и не налезают;
     }
     assert.ok(L.font >= 3 * u, 'подпись узла не мельче 3 u')
   }
+})
+
+test('схема: узел растёт под подпись в три-четыре строки, а схема уменьшается целиком и остаётся в коробке', () => {
+  const long = 'Воркер берёт задачу из очереди и отправляет её в ComfyUI с номером'
+  const d = brick('схема', `узел: a "Очередь"\nузел: b "${long}"\nузел: c "Видеокарта и её кэш в памяти"\nстрелка: a -> b\nстрелка: b -> c`) as DiagramBrick
+  const u = 10.8
+  for (const [w, h, wide] of [[1700, 640, true], [840, 700, false], [840, 420, false], [1700, 300, true]] as const) {
+    const L = layoutDiagram(d, w, h, u, wide)
+    const label = d.nodes.find((n) => n.id === 'b')!.label
+    const lines = countLines(label, L.nodeW - u * 3, L.font, 0.74)
+    assert.ok(lines * L.font * 1.12 + u * 2 <= L.nodeH + 0.5, `подпись в ${lines} строк влезает в узел (${w}×${h})`)
+    for (const p of L.pos.values()) {
+      const [x0, x1] = [(p.x - L.nodeW / 2) * L.scale, (p.x + L.nodeW / 2) * L.scale]
+      const [y0, y1] = [(p.y - L.nodeH / 2) * L.scale, (p.y + L.nodeH / 2) * L.scale]
+      assert.ok(x0 >= -0.5 && x1 <= w + 0.5 && y0 >= -0.5 && y1 <= h + 0.5, `узел в коробке после масштаба (${w}×${h})`)
+    }
+  }
+})
+
+test('схема: стрелка через узел огибает его дугой, а не идёт под ним', () => {
+  // Столбец a, b, c и возврат c → a: прямая прошла бы под b (lantern, «Известные шероховатости»).
+  const d = brick('схема', 'узел: a "Очередь" 0 0\nузел: b "Воркер" 0 1\nузел: c "Карта" 0 2\nстрелка: a -> b\nстрелка: b -> c\nстрелка: c -> a "снова"') as DiagramBrick
+  const u = 10.8
+  const L = layoutDiagram(d, 840, 1000, u, false)
+  const b = L.pos.get('b')!
+  const inside = (x: number, y: number) => Math.abs(x - b.x) < L.nodeW / 2 && Math.abs(y - b.y) < L.nodeH / 2
+  const back = edgeRoute(L, d, 'c', 'a', u)
+  assert.ok(back.control !== null, 'возврат — дугой')
+  for (let t = 0; t <= 1; t += 0.02) {
+    const q = (a: number, c: number, e: number) => (1 - t) ** 2 * a + 2 * (1 - t) * t * c + t ** 2 * e
+    const [x, y] = [q(back.x1, back.control!.x, back.x2), q(back.y1, back.control!.y, back.y2)]
+    assert.ok(!inside(x, y), `дуга не заходит в узел b (t=${t.toFixed(2)})`)
+  }
+  // Соседние узлы — прямой стрелкой.
+  assert.equal(edgeRoute(L, d, 'a', 'b', u).control, null)
 })
