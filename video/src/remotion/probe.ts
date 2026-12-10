@@ -66,21 +66,29 @@ export function measureLayout(root: HTMLElement): LayoutIssue[] {
   }
   const check = (el: Element, r: Rect, what: string) => {
     if (r.right - r.left < 1 || r.bottom - r.top < 1) return
-    const out = overflow(r, zone)
-    if (out) add({ kind: 'zone', what, ...out })
     const key = el.closest('[data-probe-key]') !== null
+    // Видимая часть: то, что осталось после всех коробок с overflow. За безопасной зоной считаем только её —
+    // обрезанное коробкой зритель и так не видит, это отдельная находка «обрезано».
+    let seen: Rect = r
+    let reported = false
     for (let a = el.parentElement; a && a !== root; a = a.parentElement) {
       const style = getComputedStyle(a)
       if (style.overflowX === 'visible' && style.overflowY === 'visible') continue
-      const cut = overflow(r, a.getBoundingClientRect())
-      if (!cut) continue
-      const clip = a.getAttribute('data-clip')
-      // Окно терминала режет задуманно; дальше вверх не смотрим — внешняя коробка режет то же самое.
-      if (clip === 'scroll' && !key) break
-      add({ kind: key ? 'key' : clip === 'code' ? 'code' : 'clip', what, ...cut })
-      break
+      const box = a.getBoundingClientRect()
+      const cut = overflow(r, box)
+      if (cut && !reported) {
+        const clip = a.getAttribute('data-clip')
+        // Окно терминала режет задуманно (строки уезжают вверх), кроме подсвеченной строки.
+        if (clip !== 'scroll' || key) add({ kind: key ? 'key' : clip === 'code' ? 'code' : 'clip', what, ...cut })
+        reported = true
+      }
+      seen = { left: Math.max(seen.left, box.left), top: Math.max(seen.top, box.top), right: Math.min(seen.right, box.right), bottom: Math.min(seen.bottom, box.bottom) }
     }
+    if (seen.right - seen.left < 1 || seen.bottom - seen.top < 1) return
+    const out = overflow(seen, zone)
+    if (out) add({ kind: 'zone', what, ...out })
   }
+
   // Текст — по самим буквам (Range), а не по коробке элемента: коробка бывает шире текста.
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {

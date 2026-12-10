@@ -9,12 +9,14 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { AudioFacts, FilmProps, LessonManifest, MediaFacts, PlatformProfile, VoiceTrack } from '../src/contract.ts'
 import { checkLesson, parseLedger } from '../src/check/check.ts'
+import { probeFrames } from '../src/check/layout.ts'
 import { findPersonal } from '../src/check/personal.ts'
 import {
   checkAiLabel,
   checkAudio,
   checkCaptions,
   checkFormat,
+  checkLayout,
   checkPlaceholder,
   checkSafeZone,
   checkSchedule,
@@ -109,6 +111,36 @@ test('безопасная зона: пятно больше порога в п�
   const bad = checkSafeZone([clean, { scene: 2, second: 30.5, stray: { top: 0, right: 900, bottom: 0, left: 0 } }])
   assert.equal(bad[0]!.verdict, 'fail')
   assert.match(bad[0]!.detail, /сцена 2 \(30\.5 с\): справа/)
+})
+
+test('раскладка: обрезанное коробкой и вылезшее за зону — стоп с местом; код, не влезший мелким шрифтом, — посмотреть', () => {
+  const clean = { scene: 1, frame: 40, second: 1.3, issues: [] }
+  assert.deepEqual(verdicts(checkLayout([clean])), ['раскладка:ok'])
+  const bad = checkLayout([
+    clean,
+    // Ролик о sepia, сцена 10: рамка узла «отправки не было» срезана справа.
+    { scene: 10, frame: 11000, second: 366.7, issues: [{ kind: 'clip', what: 'отправки не было', side: 'right', px: 17 }] },
+    { scene: 2, frame: 1230, second: 41, issues: [{ kind: 'key', what: '$ kill -9 89644', side: 'top', px: 49 }] },
+  ])
+  assert.equal(bad[0]!.verdict, 'fail')
+  assert.match(bad[0]!.detail, /сцена 10 \(кадр 11000, 366\.7 с\): «отправки не было» обрезано справа на 17 px/)
+  assert.match(bad[0]!.detail, /сцена 2 .*подсвеченная строка «\$ kill -9 89644» ушла из окна сверху/)
+  const code = checkLayout([{ scene: 3, frame: 90, second: 3, issues: [{ kind: 'code', what: 'print(1)', side: 'bottom', px: 120 }] }])
+  assert.equal(code[0]!.verdict, 'warn')
+  assert.deepEqual(verdicts(checkLayout(null)), ['раскладка:warn'])
+})
+
+test('раскладка: кадры для замера — конец каждого бита, конец голоса, середина самого длинного субтитра', () => {
+  const scene = props.scenes[0]!
+  const two = { ...props, scenes: [{ ...scene, durationInFrames: 300, art: [scene.art[0]!, scene.art[0]!], captions: [{ text: 'коротко', from: 0, to: 100 }, { text: 'самый длинный показ', from: 100, to: 240 }] }, { ...scene, number: 2, durationInFrames: 100, art: [], captions: [{ text: 'раз', from: 0, to: 80 }] }] }
+  assert.deepEqual(probeFrames(two), [
+    { scene: 1, frame: 147 },
+    { scene: 1, frame: 170 },
+    { scene: 1, frame: 238 },
+    { scene: 1, frame: 297 },
+    { scene: 2, frame: 340 },
+    { scene: 2, frame: 378 },
+  ])
 })
 
 test('личное: почта, домашняя папка, ключ и слово из списка — стоп; example.com и кусок слова — нет', () => {
@@ -212,7 +244,8 @@ test('папка урока: прямоугольник в поле справа
 test('команда: ✘ — код 1 и строка «СТОП»; урок без рендера — находка «не отрендерен»', async () => {
   const dir = await lessonFolder(INSIDE)
   await writeFile(join(dir, 'film/tiny-16x9-reel-1.json'), JSON.stringify(props))
-  const run = spawnSync(process.execPath, [cliFile, dir, '--date', '2026-12-19', '--out', dir], { encoding: 'utf8' })
+  // --no-layout: тесты браузер не запускают; сама проверка раскладки — на числах выше.
+  const run = spawnSync(process.execPath, [cliFile, dir, '--date', '2026-12-19', '--out', dir, '--no-layout'], { encoding: 'utf8' })
   assert.equal(run.status, 1, run.stderr)
   assert.match(run.stdout, /tiny-16x9-reel-1\.mp4 \(рилс\)\n {2}✘ файл: не отрендерен/)
   assert.match(run.stdout, /! заглушка/)

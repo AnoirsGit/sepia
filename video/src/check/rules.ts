@@ -1,7 +1,7 @@
 // Правила перед публикацией: чистые функции «измеренное → вердикт». Файлов и программ здесь нет — их собирает
 // check.ts, — поэтому каждое правило проверяется тестом на числах, без ролика.
 // Пороги — в одном месте, у каждого — откуда он. Поправить порог после первых публикаций — правка здесь.
-import type { AudioFacts, FilmProps, Finding, LedgerEntry, MarginProbe, MediaFacts } from '../contract.ts'
+import type { AudioFacts, FilmProps, Finding, LayoutProbe, LedgerEntry, MarginProbe, MediaFacts } from '../contract.ts'
 import { isBrick } from '../film/bricks.ts'
 
 export const RULES = {
@@ -135,6 +135,42 @@ export function checkSafeZone(probes: MarginProbe[]): Finding[] {
     return `сцена ${p.scene} (${p.second.toFixed(1)} с): ${s.join(', ')}`
   })
   return [fail('безопасная зона', `в полях под кнопками площадки есть изображение — ${where.join('; ')}`)]
+}
+
+/**
+ * Раскладка по замеру в кадре (src/check/layout.ts, src/remotion/probe.ts): текст или рамка за безопасной зоной,
+ * обрезаны своей коробкой, подсвеченная строка терминала ушла из окна — стоп: зритель не увидит то, ради чего
+ * кадр. Код, не влезший даже мелким шрифтом, режется задуманно, с затуханием, — посмотреть глазами.
+ * `null` — замер не делали (`--no-layout`).
+ */
+export function checkLayout(probes: LayoutProbe[] | null, why = '--no-layout'): Finding[] {
+  if (probes === null) return [warn('раскладка', `не проверялась (${why}): обрезку и выход за зону смотреть глазами`)]
+  const sides = { top: 'сверху', right: 'справа', bottom: 'снизу', left: 'слева' } as const
+  const say = (p: LayoutProbe, kinds: string[]) =>
+    p.issues
+      .filter((i) => kinds.includes(i.kind))
+      .map((i) => {
+        const where = `сцена ${p.scene} (кадр ${p.frame}, ${p.second.toFixed(1)} с)`
+        if (i.kind === 'zone') return `${where}: «${i.what}» за безопасной зоной ${sides[i.side]} на ${i.px} px`
+        if (i.kind === 'key') return `${where}: подсвеченная строка «${i.what}» ушла из окна ${sides[i.side]}`
+        if (i.kind === 'code') return `${where}: код «${i.what}» не влез даже мелким шрифтом, обрезан ${sides[i.side]}`
+        return `${where}: «${i.what}» обрезано ${sides[i.side]} на ${i.px} px`
+      })
+  const fails = probes.flatMap((p) => say(p, ['zone', 'clip', 'key']))
+  const warns = probes.flatMap((p) => say(p, ['code']))
+  // Одна и та же находка держится несколько кадров подряд: в отчёт — по разу, с первым кадром.
+  const uniq = (lines: string[]) => {
+    const first = new Map<string, string>()
+    for (const l of lines) {
+      const what = l.replace(/^сцена \d+ \([^)]*\): /, '')
+      if (!first.has(what)) first.set(what, l)
+    }
+    return [...first.values()]
+  }
+  const out: Finding[] = []
+  if (fails.length) out.push(fail('раскладка', uniq(fails).join('; ')))
+  if (warns.length) out.push(warn('раскладка', uniq(warns).join('; ')))
+  return out.length ? out : [ok('раскладка', `ничего не обрезано и не за зоной на ${probes.length} стоп-кадрах`)]
 }
 
 /**

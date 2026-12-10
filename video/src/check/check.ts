@@ -2,7 +2,7 @@
 // Собирает факты (ffprobe, ffmpeg, файлы) и отдаёт их чистым правилам из rules.ts. Ничего не пишет и не публикует.
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { FileReport, FilmProps, Finding, LedgerEntry, LessonManifest, MarginProbe } from '../contract.ts'
+import type { FileReport, FilmProps, Finding, LayoutProbe, LedgerEntry, LessonManifest, MarginProbe } from '../contract.ts'
 import { voiceLines } from '../voice/lines.ts'
 import { findPersonal, type Text } from './personal.ts'
 import { probeAudio, probeMargins, probeMedia } from './probe.ts'
@@ -11,6 +11,7 @@ import {
   checkAudio,
   checkCaptions,
   checkFormat,
+  checkLayout,
   checkPlaceholder,
   checkSafeZone,
   checkSchedule,
@@ -25,6 +26,9 @@ export interface CheckRequest {
   ledger: LedgerEntry[] | null // история публикаций; null — файла нет
   personalWords: string[] // имя, логин, машина — то, чего не должно быть в публичном
   voice: string | null // провайдер озвучки; null — понять по папке voice/
+  // Замер раскладки по стоп-кадрам (src/check/layout.ts: браузер Remotion). Не задан — раскладку не смотрим вовсе
+  // (тесты без браузера); null — смотреть глазами, в отчёте «!» (`--no-layout`).
+  layout?: ((props: FilmProps, publicDir: string, name: string) => Promise<LayoutProbe[]>) | null
 }
 
 /**
@@ -164,6 +168,12 @@ export async function checkLesson(request: CheckRequest): Promise<FileReport[]> 
       probes.push(await probeMargins(file, props.profile, span.scene, Math.min((span.start + span.end) / 2, media.seconds - 0.1)))
     }
     findings.push(...checkSafeZone(probes))
+    // Поля кадра мерит mp4, а обрезку внутри кадра — только раскладка: обрезанная коробкой подпись в пикселях
+    // выглядит ровным краем. Стоп-кадры снимаются с того же плана и той же папкой озвучки, что у рендера.
+    // Без озвучки нет и папки public для рендера (неизвестно, какую взять) — раскладку смотреть глазами.
+    if (request.layout === null) findings.push(...checkLayout(null))
+    else if (request.layout !== undefined && voice === null) findings.push(...checkLayout(null, 'не понять, чем озвучено: укажите --voice'))
+    else if (request.layout !== undefined && voice !== null) findings.push(...checkLayout(await request.layout(props, join(dir, 'voice', voice), name)))
     findings.push(...checkPlaceholder(props))
     findings.push(...findPersonal(publicTexts(manifest, props, media.tags), request.personalWords))
     findings.push(...checkAiLabel(voice))

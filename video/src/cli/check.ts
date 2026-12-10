@@ -6,13 +6,14 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { FileReport, LedgerEntry, Verdict } from '../contract.ts'
 import { checkLesson, parseLedger } from '../check/check.ts'
+import { probeLayout } from '../check/layout.ts'
 import { machineWords, ownerWords } from '../check/personal.ts'
 import { VIDEO_DIR } from '../film/render.ts'
 import { lessonId } from '../parse/block.ts'
 
 const USAGE =
   'npm run video:check -- <урок.md | папка урока> [--date ГГГГ-ММ-ДД] [--ledger data/video/ledger.csv] ' +
-  '[--personal data/video/personal.txt] [--voice recording] [--out data/video]'
+  '[--personal data/video/personal.txt] [--voice recording] [--out data/video] [--no-layout] [--stills <папка>]'
 
 const base = process.env.INIT_CWD ?? process.cwd()
 const MARK: Record<Verdict, string> = { ok: '✔', warn: '!', fail: '✘' }
@@ -65,6 +66,8 @@ async function main() {
       personal: { type: 'string' },
       voice: { type: 'string' },
       out: { type: 'string', default: join(VIDEO_DIR, '..', 'data', 'video') },
+      'no-layout': { type: 'boolean', default: false },
+      stills: { type: 'string' },
     },
   })
   if (positionals.length !== 1) throw new Error(`нужен ровно один урок: ${USAGE}`)
@@ -81,6 +84,10 @@ async function main() {
     ledger,
     personalWords: [...machineWords(VIDEO_DIR), ...personal],
     voice: values.voice ?? null,
+    // Раскладка — стоп-кадры в браузере Remotion, около минуты на ролик; --stills кладёт их PNG рядом — смотреть глазами.
+    layout: values['no-layout']
+      ? null
+      : (props, publicDir, name) => probeLayout(props, publicDir, values.stills ? join(resolve(base, values.stills), name) : null),
   })
   if (print(reports) > 0) process.exitCode = 1
 }
