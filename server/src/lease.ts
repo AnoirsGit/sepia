@@ -21,18 +21,6 @@ export class RunCancelled extends Error {
   constructor() { super('прогон остановлен по «Стоп»') }
 }
 
-/**
- * Взять один прогон: свободный (queued) или брошенный (running/cancelling с истёкшей арендой).
- * `cancelling` без аренды тоже берётся: так бывает, когда «Стоп» нажали у прогона в очереди, у которого задача
- * осталась на карте, — гасить её может только воркер (сервер ComfyUI не зовёт).
- *
- * - `FOR UPDATE` блокирует выбранную строку до конца транзакции — второй воркер её не возьмёт.
- * - `SKIP LOCKED` — второй воркер не ждёт, а берёт следующую свободную строку.
- * - `LIMIT 1` — иначе один воркер заберёт себе всю очередь.
- * - `attempt + 1` — новый ограждающий номер: всё, что напишет прежний владелец, теперь не совпадёт.
- *
- * Возвращает null, если брать нечего.
- */
 /** Какие прогоны может взять воркер: свободный или брошенный. Один отбор на двоих — у `claim` и у `peekNext`. */
 const CLAIMABLE = `(status = 'queued' OR (status = 'running' AND lease_until < now())
                 OR (status = 'cancelling' AND (lease_until IS NULL OR lease_until < now())))`
@@ -48,6 +36,18 @@ export async function peekNext(pool: pg.Pool): Promise<{ runId: string; pipeline
   return rows[0] ? { runId: rows[0].id, pipelineId: rows[0].pipeline } : null
 }
 
+/**
+ * Взять один прогон: свободный (queued) или брошенный (running/cancelling с истёкшей арендой).
+ * `cancelling` без аренды тоже берётся: так бывает, когда «Стоп» нажали у прогона в очереди, у которого задача
+ * осталась на карте, — гасить её может только воркер (сервер ComfyUI не зовёт).
+ *
+ * - `FOR UPDATE` блокирует выбранную строку до конца транзакции — второй воркер её не возьмёт.
+ * - `SKIP LOCKED` — второй воркер не ждёт, а берёт следующую свободную строку.
+ * - `LIMIT 1` — иначе один воркер заберёт себе всю очередь.
+ * - `attempt + 1` — новый ограждающий номер: всё, что напишет прежний владелец, теперь не совпадёт.
+ *
+ * Возвращает null, если брать нечего.
+ */
 export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number, opts: { exclusive?: boolean } = {}): Promise<Lease | null> {
   const c = await pool.connect()
   try {

@@ -206,7 +206,7 @@ function startWorker(e: Record<string, string>, name: string) {
 
 test('ШАГ 9а: восемь шагов-команд, воркер убит kill -9 сорок раз — после каждого убийства сирот нет, в конце 8 результатов без дублей', { timeout: 240_000 }, async (t) => {
   if (!db) return t.skip(SKIP_NO_DB)
-  // Подставной ComfyUI нужен только воркеру для «карта готова»: готовность по виду прогона — шаг 9в.
+  // Подставной ComfyUI здесь с шага 9а («карта готова»); с шага 9в команде он не нужен — оставлен, чтобы тест держал то же, что тогда.
   const comfy = await fakeComfyRun({ ms: 5 })
   try {
     await clearLive()
