@@ -221,6 +221,26 @@ test('ШАГ 9в: память карты — по nvidia-smi; gate видит �
   assert.deepEqual([published[2]!.vramUsedMb, published[2]!.vramTotalMb], [9000, 16000])
 })
 
+test('ШАГ 9в: оборот gate зовёт /free своего ComfyUI ради команды и пишет в журнал, зачем, — не «простой»', async () => {
+  const logs: string[] = []
+  let frees = 0
+  const own = ownIdle(T0 - 30_000)
+  const io: GateIO = {
+    now: () => T0, log: (m) => { logs.push(m) },
+    store: {
+      control: async () => ({ desired: 'auto', desiredAtMs: null, holdUntilMs: null }),
+      load: async () => ({ demand: 2, busy: 0, inflight: 0, command: { demand: 1, head: true } }),
+      ourJobs: async () => new Map(), publish: async () => {}, clearUp: async () => {}, clearHold: async () => {},
+    },
+    comfy: { probe: async () => ({ ...own.comfy, starterPids: [] }), free: async () => { frees++ } },
+    unit: { show: async () => own.unit, start: async () => {}, stop: async () => {}, resetFailed: async () => {} },
+  }
+  await tick(io, newMemory(T0 - 60_000), TIMES)
+  assert.equal(frees, 1)
+  const line = logs.find((m) => m.includes('/free'))
+  assert.match(line ?? '', /следующей идёт команда/, logs.join(' | '))
+})
+
 test('ШАГ 9в: gate видит очередь по исполнителям — сколько прогонов-команд и первая ли команда; шаг команды — не задача ComfyUI', async (t) => {
   if (!db) return t.skip(SKIP_NO_DB)
   await clearLive()
