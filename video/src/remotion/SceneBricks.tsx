@@ -9,6 +9,7 @@ import { Easing, interpolate, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { BrickItem, CodeBrick, CompareBrick, DiagramBrick, FrameLabels, QuizBrick, StepsBrick, SummaryBrick } from '../contract.ts'
 import { EDGE_FONT, layoutDiagram } from '../film/diagram.ts'
 import { countLines, currentStep, defaultWindow, fitText, stepFrames, type SpokenWord, type StepWindow } from '../film/timing.ts'
+import { CHAR, CODE_GUTTER_PAD, LINE, LINE_OPACITY, fitCode, panAt } from '../film/codefit.ts'
 import { highlightedLines } from './highlight.ts'
 
 // Цвета ролика (Film.tsx) и смысловые: зелёный «так», красный «не так», синий — «другой вариант» в нейтральном
@@ -19,6 +20,7 @@ const colors = {
   dim: '#a8a296',
   accent: '#e3b65f',
   accentSoft: 'rgba(227, 182, 95, 0.16)',
+  codeStep: 'rgba(227, 182, 95, 0.26)', // полоса шага в коде: заметна и на тёмном экране телефона
   card: '#232129',
   line: '#3a3742',
   code: '#0f0e12',
@@ -280,62 +282,76 @@ export function CodeView({ brick, p }: { brick: CodeBrick; p: SceneBrickProps })
   const cur = si >= 0 ? brick.steps[si] : null
   // Без шагов — подсветка по старому правилу кода: кусок в `…` описания иллюстрации.
   const lit = brick.steps.length === 0 ? highlightedLines(brick.lines.join('\n'), p.illustration).map((i) => i + 1) : []
-  // Яркость строки — по месту в рассказе: текущий шаг — во всю силу, пройденное выше — приглушено, ещё не дошедшее
-  // ниже — тише всего. Строка без шага живёт по тому же правилу: светлее соседей она перетянула бы взгляд.
+  // Яркость строки — по месту в рассказе: текущий шаг — во всю силу, пройденное выше — спокойнее, ещё не дошедшее
+  // ниже — тише всего, но читается (уровни и их контраст — LINE_OPACITY в codefit.ts, проверены тестом).
   const seenUpTo = si >= 0 ? Math.max(...brick.steps.slice(0, si + 1).map((s) => s.to)) : 0
   const lineOpacity = (n: number) => {
-    if (brick.steps.length === 0) return lit.length === 0 || lit.includes(n) ? 1 : 0.6
-    if (cur !== null && n >= cur.from && n <= cur.to) return 1
-    return n <= seenUpTo ? 0.6 : 0.36
+    if (brick.steps.length === 0) return lit.length === 0 || lit.includes(n) ? LINE_OPACITY.current : LINE_OPACITY.seen
+    if (cur !== null && n >= cur.from && n <= cur.to) return LINE_OPACITY.current
+    return n <= seenUpTo ? LINE_OPACITY.seen : LINE_OPACITY.ahead
   }
   const hasNotes = brick.steps.some((s) => s.note !== null)
   return (
     <Box>
       {(w, h) => {
         const n = brick.lines.length
-        const maxLen = Math.max(10, ...brick.lines.map((l) => l.replaceAll('\t', '    ').length))
-        // Пределы кегля: 2,6 u в вертикали (28 px при 1080 — как у терминала), 3 u в 16:9; сверху — чтобы короткий
-        // код не стал плакатом. Ширина буквы моноширинного шрифта — 0,6 кегля, берём 0,62 с запасом.
-        const MIN = u * (wide ? 3 : 2.6)
-        const MAX = u * (wide ? 5 : 4.4)
+        // Кегль, перенос и таблица — codefit.ts: по самой длинной строке, не мельче порога телефона; ниже порога —
+        // перенос по смыслу, таблица — ужимается и едет вбок. Номер строки — на первом ряду, на продолжении — ↪.
         const noteH = hasNotes ? u * (wide ? 9 : 13) : 0
         const pad = u * 2
-        const gutterFor = (size: number) => String(n).length * size * 0.62 + u * 3.2
-        const boxH = h - noteH - pad * 2 - u * 1.5
-        const sizeFor = (gutter: number) => Math.max(MIN, Math.min(MAX, (w - pad * 2 - gutter) / (maxLen * 0.62), boxH / (n * 1.45)))
-        const size = sizeFor(gutterFor(sizeFor(gutterFor(MIN))))
-        const gutter = gutterFor(size)
-        const lh = size * 1.45
-        const visible = Math.max(3, Math.min(n, Math.floor(boxH / lh)))
-        const clipsRight = maxLen * size * 0.62 > w - pad * 2 - gutter + 1
+        // Над кодом — полоса под подпись языка: иначе подпись ложится на длинную первую строку.
+        const langH = brick.lang !== null ? u * 2.2 : 0
+        const boxH = h - noteH - pad * 2 - langH - u * 1.5
+        const fit = fitCode(brick.lines, { width: w - pad * 2 - u * 0.4, height: boxH, u, wide, digits: String(n).length + 1, pad: CODE_GUTTER_PAD * u })
+        const { size, rows } = fit
+        const gutter = (String(n).length + 1) * size * CHAR + CODE_GUTTER_PAD * u
+        const lh = size * LINE
+        // Ряды каждой строки исходника: шаг держит в окне и подсвечивает все ряды своих строк.
+        const firstRow = (line: number) => rows.findIndex((r) => r.line === line - 1)
+        const lastRow = (line: number) => rows.findLastIndex((r) => r.line === line - 1)
+        const total = rows.length
+        const visible = Math.max(3, Math.min(total, Math.floor(boxH / lh)))
         const topFor = (step: CodeBrick['steps'][number] | null) => {
-          if (step === null || n <= visible) return 0
-          // Строка над шагом остаётся видна: глаз понимает, откуда код продолжается.
-          return Math.max(0, Math.min(n - visible, Math.max(step.to - visible + 1, step.from - 2)))
+          if (step === null || total <= visible) return 0
+          const from = firstRow(step.from)
+          const to = lastRow(step.to)
+          // Ряд над шагом остаётся виден: глаз понимает, откуда код продолжается.
+          return Math.max(0, Math.min(total - visible, Math.max(to - visible + 1, from - 2)))
         }
         const scroll = si >= 0 ? interpolate(frame, [starts[si], starts[si] + 14], [topFor(si > 0 ? brick.steps[si - 1] : null), topFor(cur)], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.inOut(Easing.cubic) }) : 0
-        const scrolled = n > visible
+        const pan = panAt(frame, p.frames, fit.overflowX)
+        const scrolled = total > visible
         const fadeTop = scrolled && scroll > 0.05 ? lh * 0.8 : 0
-        const fadeBottom = scrolled && scroll < n - visible - 0.05 ? lh * 0.8 : 0
+        const fadeBottom = scrolled && scroll < total - visible - 0.05 ? lh * 0.8 : 0
+        // Таблица, что шире окна, едет вбок; затухает тот край, за которым ещё есть столбцы.
+        const fadeLeft = pan > 1 ? u * 6 : 0
+        const fadeRight = pan < fit.overflowX - 1 ? u * 6 : 0
         const masks = [
           scrolled ? `linear-gradient(180deg, transparent 0, #000 ${fadeTop}px, #000 calc(100% - ${fadeBottom}px), transparent 100%)` : null,
-          clipsRight ? `linear-gradient(90deg, #000 calc(100% - ${u * 8}px), transparent 100%)` : null,
+          // Слева затухание начинается за номерами строк: они не едут и гаснуть не должны.
+          fit.overflowX > 0 ? `linear-gradient(90deg, #000 0, #000 ${gutter}px, ${fadeLeft > 0 ? 'transparent' : '#000'} ${gutter}px, #000 ${gutter + fadeLeft}px, #000 calc(100% - ${fadeRight}px), transparent 100%)` : null,
         ].filter((m): m is string => m !== null)
         const mask = masks.join(', ')
         const noteSize = cur?.note ? fitText(cur.note, w - u * 2, noteH - u * 2, u * (wide ? 5 : 5.6), u * 3.2, 1.15) : 0
         return (
           <>
-            <div style={{ borderRadius: u * 2, background: colors.code, border: `${u * 0.2}px solid ${colors.line}`, padding: pad, position: 'relative', flexShrink: 0 }}>
+            <div style={{ borderRadius: u * 2, background: colors.code, border: `${u * 0.2}px solid ${colors.line}`, padding: `${pad + langH}px ${pad}px ${pad}px`, position: 'relative', flexShrink: 0 }}>
               {brick.lang !== null ? <div style={{ position: 'absolute', top: u * 0.6, right: u * 2, fontFamily: mono, fontSize: u * 2, color: colors.dim }}>{brick.lang}</div> : null}
               <div style={{ height: visible * lh, overflow: 'hidden', WebkitMaskImage: mask || undefined, maskImage: mask || undefined, WebkitMaskComposite: masks.length > 1 ? 'source-in' : undefined, maskComposite: masks.length > 1 ? 'intersect' : undefined }}>
                 <div style={{ position: 'relative', transform: `translateY(${-scroll * lh}px)`, fontFamily: mono, fontSize: size, lineHeight: `${lh}px`, fontVariantLigatures: 'none' }}>
-                  {cur !== null ? <div style={{ position: 'absolute', left: -pad / 2, right: -pad / 2, top: (cur.from - 1) * lh, height: (cur.to - cur.from + 1) * lh, background: colors.accentSoft, borderLeft: `${u * 0.6}px solid ${colors.accent}`, borderRadius: u * 0.6 }} /> : null}
-                  {brick.lines.map((line, i) => (
-                    <div key={i} style={{ position: 'relative', display: 'flex', whiteSpace: 'pre', height: lh, opacity: lineOpacity(i + 1) }}>
-                      <span style={{ width: gutter, flexShrink: 0, textAlign: 'right', paddingRight: u * 2, boxSizing: 'border-box', color: colors.dim, opacity: 0.7 }}>{i + 1}</span>
-                      <span style={{ color: lit.includes(i + 1) ? colors.accent : colors.text }}>{line.replaceAll('\t', '    ') || ' '}</span>
-                    </div>
-                  ))}
+                  {cur !== null ? <div style={{ position: 'absolute', left: -pad / 2, right: -pad / 2, top: firstRow(cur.from) * lh, height: (lastRow(cur.to) - firstRow(cur.from) + 1) * lh, background: colors.codeStep, borderLeft: `${u * 0.6}px solid ${colors.accent}`, borderRadius: u * 0.6 }} /> : null}
+                  {rows.map((row, i) => {
+                    const hot = lit.includes(row.line + 1) || (cur !== null && row.line + 1 >= cur.from && row.line + 1 <= cur.to)
+                    return (
+                      <div key={i} style={{ position: 'relative', display: 'flex', whiteSpace: 'pre', height: lh, opacity: lineOpacity(row.line + 1) }}>
+                        <span style={{ width: gutter, flexShrink: 0, textAlign: 'right', paddingRight: size * CHAR, boxSizing: 'border-box', color: hot ? colors.accent : colors.dim }}>{row.first ? row.line + 1 : '↪'}</span>
+                        {/* Сдвиг таблицы — внутри своей полосы: номера строк стоят на месте. */}
+                        <div style={{ flex: 1, minWidth: 0, overflow: fit.overflowX > 0 ? 'hidden' : 'visible' }}>
+                          <span style={{ display: 'inline-block', color: lit.includes(row.line + 1) ? colors.accent : colors.text, fontWeight: hot ? 600 : 400, transform: `translateX(${-pan}px)` }}>{row.text || ' '}</span>
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
             </div>

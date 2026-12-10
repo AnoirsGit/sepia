@@ -2,7 +2,7 @@
 // собирает на лету: фон как у кадра, «текст» прямоугольником, голос тоном, немая сцена — приглушённым куском.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -220,4 +220,24 @@ test('команда: ✘ — код 1 и строка «СТОП»; урок б
   const bad = spawnSync(process.execPath, [cliFile, dir, '--date', '19.12.2026'], { encoding: 'utf8' })
   assert.equal(bad.status, 1)
   assert.match(bad.stderr, /^✘ --date/)
+})
+
+test('кегль кода: таблица шире рилса — предупреждение с пунктами на телефоне; перенос и короткий код — можно', async () => {
+  const { checkCodeSize } = await import('../src/check/rules.ts')
+  const reels: PlatformProfile = JSON.parse(await readFile(new URL('../profiles/reels-9x16.json', import.meta.url), 'utf8'))
+  const youtube: PlatformProfile = JSON.parse(await readFile(new URL('../profiles/youtube-16x9.json', import.meta.url), 'utf8'))
+  const scene = { ...props.scenes[0]!, art: [] }
+  const table = { lang: null, text: 'ключ шага      <run_id>:<seq>\nномер задачи   UUID v5 от ключа шага, пишется в базу до POST /prompt\nпосле падения  GET /api/jobs/{номер} → есть: не шлём, ждём' }
+  const long = { lang: 'python', text: 'row = conn.execute("SELECT kind, result FROM steps WHERE run_id = %s AND seq = %s", (run_id, seq)).fetchone()' }
+  const at = (profile: PlatformProfile, code: { lang: string | null; text: string }[]) => checkCodeSize({ ...props, profile, scenes: [{ ...scene, code }] })
+  const small = at(reels, [table])
+  assert.equal(small[0]!.verdict, 'warn')
+  assert.match(small[0]!.detail, /сцена 1: \d+ px ≈ \d+(,\d)? pt/)
+  assert.equal(at(youtube, [table])[0]!.verdict, 'ok')
+  const wrapped = at(reels, [long])
+  assert.equal(wrapped[0]!.verdict, 'ok')
+  assert.match(wrapped[0]!.detail, /перенос: сцена 1/)
+  // Кирпич «код» с той же таблицей — то же правило
+  assert.equal(at(reels, [{ lang: 'кирпич код text', text: table.text }])[0]!.verdict, 'warn')
+  assert.deepEqual(checkCodeSize({ ...props, scenes: [{ ...scene, code: [] }] }).map((f) => f.verdict), ['ok'])
 })

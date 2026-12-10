@@ -9,6 +9,7 @@ import { sceneBricks } from '../film/bricks.ts'
 import { spokenWords } from '../film/timing.ts'
 import { ArtView } from './Art.tsx'
 import { BrickBody } from './Bricks.tsx'
+import { FILM_CODE, LINE, LINE_OPACITY, filmCodeColumn, fitCode, filmCodeBox, panAt } from '../film/codefit.ts'
 import { highlightedLines } from './highlight.ts'
 
 const colors = {
@@ -39,65 +40,95 @@ function Marked({ text }: { text: string }) {
   )
 }
 
-function Code({ block, illustration, output, u, size }: { block: CodeBlock; illustration: string; output: string; u: number; size: number }) {
+/**
+ * Один блок кода. Кегль, перенос и таблица — `fitCode` (src/film/codefit.ts): по самой длинной строке, не мельче
+ * порога телефона; длинная строка переносится по смыслу с отступом продолжения и значком ↪ слева, таблица не
+ * переносится (столбцы держатся пробелами) — ужимается, а шире окна — медленно едет вбок.
+ */
+function Code({ block, illustration, output, u, wide, width, height, frames }: { block: CodeBlock; illustration: string; output: string; u: number; wide: boolean; width: number; height: number; frames: number }) {
+  const frame = useCurrentFrame()
   const lit = highlightedLines(block.text, illustration)
+  const fit = fitCode(block.text.split('\n'), filmCodeBox(width, height, u, wide))
+  const pan = panAt(frame, frames, fit.overflowX)
+  const fade = u * 6
+  // Таблица шире окна: затухает тот край, за которым ещё есть столбцы.
+  // Не влезло по высоте — окно стоит так, чтобы подсвеченная строка была видна (с рядом над ней), а края затухают.
+  const lh = fit.size * LINE
+  const total = fit.rows.length
+  const visible = Number.isFinite(height) ? Math.max(3, Math.min(total, Math.floor(height / lh))) : total
+  const litRow = fit.rows.findIndex((r) => lit.includes(r.line))
+  const top = total > visible && litRow > 0 ? Math.min(total - visible, Math.max(0, litRow - 1)) : 0
+  const masks = [
+    fit.overflowX > 0 ? `linear-gradient(90deg, ${pan > 1 ? 'transparent' : '#000'} 0, #000 ${fade}px, #000 calc(100% - ${fade}px), ${pan < fit.overflowX - 1 ? 'transparent' : '#000'} 100%)` : null,
+    total > visible ? `linear-gradient(180deg, ${top > 0 ? 'transparent' : '#000'} 0, #000 ${lh * 0.8}px, #000 calc(100% - ${lh * 0.8}px), ${top + visible < total ? 'transparent' : '#000'} 100%)` : null,
+  ].filter((m): m is string => m !== null)
+  const mask = masks.length ? masks.join(', ') : undefined
   return (
-    <div style={{ background: colors.code, borderRadius: u * 1.2, padding: `${u * 1.4}px ${u * 1.8}px`, flexShrink: 0 }}>
+    <div style={{ background: colors.code, borderRadius: u * 1.2, padding: `${u * 1.4}px ${u * FILM_CODE.padX}px`, flexShrink: 0 }}>
       <div style={{ fontFamily: mono, fontSize: u * 1.9, color: colors.dim, marginBottom: u * 0.6 }}>
         {block.lang ?? output}
       </div>
-      {block.text.split('\n').map((line, i) => (
-        <div
-          key={i}
-          style={{
-            fontFamily: mono,
-            fontSize: u * size,
-            lineHeight: 1.35,
-            // Пробелы в коде значимы (отступы Python); длинную строку переносим, а не уводим за край кадра.
-            whiteSpace: 'pre-wrap',
-            overflowWrap: 'anywhere',
-            background: lit.includes(i) ? 'rgba(227, 182, 95, 0.22)' : 'transparent',
-            borderLeft: `${u * 0.5}px solid ${lit.includes(i) ? colors.accent : 'transparent'}`,
-            paddingLeft: u * 1,
-          }}
-        >
-          {line === '' ? ' ' : line}
+      <div style={{ overflow: 'hidden', height: visible * lh, WebkitMaskImage: mask, maskImage: mask, WebkitMaskComposite: masks.length > 1 ? 'source-in' : undefined, maskComposite: masks.length > 1 ? 'intersect' : undefined }}>
+        <div style={{ transform: `translateY(${-top * lh}px)` }}>
+        {fit.rows.map((row, i) => {
+          const hot = lit.includes(row.line)
+          return (
+            <div
+              key={i}
+              style={{
+                fontFamily: mono,
+                fontSize: fit.size,
+                lineHeight: `${lh}px`,
+                height: lh,
+                // Пробелы в коде значимы (отступы, столбцы таблицы): ряды уже разложены fitCode, браузер их не переносит.
+                whiteSpace: 'pre',
+                fontVariantLigatures: 'none',
+                // Подсвеченная строка — полоса и жирнее; остальные, когда подсветка есть, тише: глаз идёт к нужной.
+                background: hot ? 'rgba(227, 182, 95, 0.26)' : 'transparent',
+                borderLeft: `${u * 0.5}px solid ${hot ? colors.accent : 'transparent'}`,
+                paddingLeft: u * (FILM_CODE.rowPad - 0.5),
+                fontWeight: hot ? 600 : 400,
+                opacity: lit.length === 0 || hot ? LINE_OPACITY.current : LINE_OPACITY.seen,
+                position: 'relative',
+              }}
+            >
+              {row.first ? null : <span style={{ position: 'absolute', left: -u * 0.2, color: colors.dim, fontSize: fit.size * 0.7, lineHeight: `${fit.size * LINE}px` }}>↪</span>}
+              <span style={{ display: 'inline-block', transform: `translateX(${-pan}px)` }}>{row.text === '' ? ' ' : row.text}</span>
+            </div>
+          )
+        })}
         </div>
-      ))}
+      </div>
     </div>
   )
 }
 
-// Размер шрифта кода в долях `u`: крупный, пока код влезает, но не мельче предела. Вертикаль смотрят с телефона,
-// там предел выше: мелкий код на экране в ладонь не прочесть, лучше обрезать хвост, чем показать нечитаемое.
-const CODE_MAX = 2.7
-const CODE_MIN_WIDE = 1.7
-const CODE_MIN_TALL = 2.4
-const CODE_STEP = 0.1
-
 /**
- * Блоки кода сцены. Сколько кода влезет, заранее не посчитать: строки переносятся, а ширина буквы зависит от
- * шрифта машины. Поэтому меряем: после отрисовки, если содержимое выше коробки, уменьшаем шрифт на шаг и рисуем
- * снова. useLayoutEffect успевает до снимка кадра, так что в ролик попадает уже подобранный размер. Не влез и на
- * самом мелком — низ обрезается с затуханием, как у карточки, а не рубится посреди строки.
+ * Блоки кода сцены. Ширину и высоту колонки меряем после отрисовки (useLayoutEffect успевает до снимка кадра) и
+ * раскладываем код под них. Высоты не хватило и на пороге читаемости — низ обрезается с затуханием, а не мельчит
+ * шрифт: мелкий код на телефоне всё равно не прочесть.
  */
-function CodeColumn({ scene, output, u, wide }: { scene: FilmScene; output: string; u: number; wide: boolean }) {
+function CodeColumn({ scene, output, u, wide, flex, reserve }: { scene: FilmScene; output: string; u: number; wide: boolean; flex: string; reserve: number }) {
   const box = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState(CODE_MAX)
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   const [clipped, setClipped] = useState(false)
-  const min = wide ? CODE_MIN_WIDE : CODE_MIN_TALL
   useLayoutEffect(() => {
     const el = box.current
-    if (el === null || el.scrollHeight <= el.clientHeight) return
-    if (size > min) setSize(Math.max(min, Math.round((size - CODE_STEP) * 10) / 10))
-    else setClipped(true)
-  }, [size, min])
+    if (el === null) return
+    // Под схемой колонка высотой по содержимому: её предел — тело кадра без места, оставленного схеме (`reserve`).
+    const h = flex === '1 1 0' ? el.clientHeight : (el.parentElement?.clientHeight ?? 0) - reserve
+    if (size === null || size.w !== el.clientWidth || size.h !== h) setSize({ w: el.clientWidth, h })
+    else if (!clipped && el.scrollHeight > el.clientHeight + 1) setClipped(true)
+  })
+  const n = scene.code.length
+  // Высота на блок: вся колонка поровну, минус подпись языка и поля карточки.
+  const blockHeight = size === null ? Infinity : (size.h - (n - 1) * u * 1.4) / n - u * 5.5
 
   return (
     <div
       ref={box}
       style={{
-        flex: wide ? '1 1 0' : '0 1 auto',
+        flex,
         minHeight: 0,
         minWidth: 0,
         overflow: 'hidden',
@@ -107,9 +138,11 @@ function CodeColumn({ scene, output, u, wide }: { scene: FilmScene; output: stri
         gap: u * 1.4,
       }}
     >
-      {scene.code.map((block, i) => (
-        <Code key={i} block={block} illustration={scene.illustration} output={output} u={u} size={size} />
-      ))}
+      {size !== null
+        ? scene.code.map((block, i) => (
+            <Code key={i} block={block} illustration={scene.illustration} output={output} u={u} wide={wide} width={size.w} height={blockHeight} frames={scene.captions.at(-1)?.to ?? scene.durationInFrames} />
+          ))
+        : null}
       {clipped ? (
         <div
           style={{
@@ -141,6 +174,9 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
   // последний субтитр кончается там, где кончается звук; без субтитров — вся сцена.
   const bricks = sceneBricks(scene.code)
   const voiceFrames = scene.captions.at(-1)?.to ?? scene.durationInFrames
+  // Код с длинной строкой или таблицей в 16:9 встаёт под схему на всю ширину: полкадра его не вмещают (codefit.ts).
+  const column = filmCodeColumn(scene.code.map((b) => b.text.split('\n')), width - safe.left - safe.right, u, wide, scene.art.length > 0)
+  const row = wide && !column.stacked
 
   return (
     <AbsoluteFill style={{ background: colors.background, color: colors.text, fontFamily: sans }}>
@@ -196,7 +232,7 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
             minHeight: 0,
             overflow: 'hidden',
             display: 'flex',
-            flexDirection: wide ? 'row' : 'column',
+            flexDirection: row || bricks.length > 0 && wide ? 'row' : 'column',
             gap: u * 2,
             opacity: appear,
           }}
@@ -209,7 +245,7 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
             <div
               style={{
                 flex: '1 1 0',
-                minHeight: wide ? 0 : u * 30,
+                minHeight: row ? 0 : u * (wide ? 20 : 30),
                 minWidth: 0,
                 position: 'relative',
               }}
@@ -217,7 +253,7 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
               <ArtView beats={scene.art} frame={frame} duration={scene.durationInFrames} u={u} palette={colors} />
             </div>
           ) : null}
-          {hasCode ? <CodeColumn scene={scene} output={props.labels.output} u={u} wide={wide} /> : null}
+          {hasCode ? <CodeColumn scene={scene} output={props.labels.output} u={u} wide={wide} flex={row ? '1 1 0' : '0 1 auto'} reserve={scene.art.length > 0 ? u * ((wide ? 20 : 30) + 2) : 0} /> : null}
           </>}
         </div>
 

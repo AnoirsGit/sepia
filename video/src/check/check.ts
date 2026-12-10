@@ -10,6 +10,7 @@ import {
   checkAiLabel,
   checkAudio,
   checkCaptions,
+  checkCodeSize,
   checkFormat,
   checkPlaceholder,
   checkSafeZone,
@@ -165,6 +166,7 @@ export async function checkLesson(request: CheckRequest): Promise<FileReport[]> 
     }
     findings.push(...checkSafeZone(probes))
     findings.push(...checkPlaceholder(props))
+    findings.push(...checkCodeSize(props))
     findings.push(...findPersonal(publicTexts(manifest, props, media.tags), request.personalWords))
     findings.push(...checkAiLabel(voice))
     findings.push(...checkSchedule(kind, props.title, request.date, request.ledger))

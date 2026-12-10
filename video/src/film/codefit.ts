@@ -9,6 +9,11 @@
 
 /** Ширина буквы моноширинного шрифта в долях кегля: у DejaVu/Liberation/Noto Mono 0,6; берём с запасом. */
 export const CHAR = 0.61
+/**
+ * Колонка номеров строк в кирпиче «код»: цифры и ещё одна буква зазора до кода (зазор растёт с кеглем — на крупном
+ * коде номер не липнет к строке), плюс постоянный отступ слева в долях `u`. Отсюда `digits: цифр + 1` в `fitCode`.
+ */
+export const CODE_GUTTER_PAD = 1.2
 /** Высота строки кода в долях кегля. */
 export const LINE = 1.45
 
@@ -76,13 +81,25 @@ const OPERATORS = [' = ', ' == ', ' != ', ' += ', ' + ', ' - ', ' * ', ' / ', ' 
  */
 function breakAt(text: string, room: number, from: number): number {
   const lo = Math.max(from, Math.floor(room * 0.4))
+  // Где мы внутри строкового литерала: скобка или запятая там — текст, а не синтаксис, и резать по ним хуже.
+  const quoted: boolean[] = []
+  let quote: string | null = null
+  for (let i = 0; i < text.length; i++) {
+    quoted.push(quote !== null)
+    const c = text[i]!
+    if (quote === null && (c === '"' || c === "'" || c === '`')) quote = c
+    else if (quote !== null && c === quote && text[i - 1] !== '\\') quote = null
+  }
   const kinds: number[][] = [[], [], [], []]
   for (let p = lo; p <= room && p < text.length; p++) {
     const before = text.slice(0, p)
-    if (/\S {2,}$/.test(before) && text[p] !== ' ') kinds[0]!.push(p)
-    if (/[,([{]$/.test(before) || /[,;] $/.test(before)) kinds[1]!.push(p)
-    if (OPERATORS.some((op) => text.startsWith(op, p - 1) && text[p - 1] === ' ')) kinds[2]!.push(p)
-    if (text[p] === ' ' || text[p - 1] === ' ') kinds[3]!.push(p)
+    // Комментарий за выравнивающими пробелами: режем перед пробелами (код остаётся целым) или перед `#`.
+    if ((/\S$/.test(before) && /^ {2,}\S/.test(text.slice(p))) || (/\S {2,}$/.test(before) && text[p] !== ' ')) kinds[0]!.push(p)
+    else if (quoted[p - 1]) {
+      if (text[p] === ' ' || text[p - 1] === ' ') kinds[3]!.push(p)
+    } else if (/[,([{]$/.test(before) || /[,;] $/.test(before)) kinds[1]!.push(p)
+    else if (OPERATORS.some((op) => text.startsWith(op, p - 1) && text[p - 1] === ' ')) kinds[2]!.push(p)
+    else if (text[p] === ' ' || text[p - 1] === ' ') kinds[3]!.push(p)
   }
   for (const kind of kinds) if (kind.length) return kind.at(-1)!
   return room
@@ -211,4 +228,38 @@ export function contrastRatio(fg: string, bg: string, opacity = 1): number {
   }
   const [a, z] = [lum(mixed), lum(b)]
   return (Math.max(a, z) + 0.05) / (Math.min(a, z) + 0.05)
+}
+
+/**
+ * Окно обычного кода сцены в Film.tsx: поля карточки по бокам (1,8 `u`) и полоса подсветки с отступом слева
+ * (0,5 + 1 `u`). Номеров строк у обычного кода нет.
+ */
+export const FILM_CODE = { padX: 1.8, rowPad: 1.5 } as const
+/** Окно кирпича «код»: поля 2 `u` и рамка 0,2 `u` с каждой стороны. */
+export const BRICK_CODE = { pad: 2, border: 0.2 } as const
+/** Зазор между частями тела кадра (кадр art и код, два кирпича), в долях `u` — как `gap` тела в Film.tsx. */
+export const BODY_GAP = 2
+
+/** Окно обычного кода в колонке шириной `column`. */
+export function filmCodeBox(column: number, height: number, u: number, wide: boolean): CodeBox {
+  return { width: column - 2 * FILM_CODE.padX * u, height, u, wide, digits: 0, pad: FILM_CODE.rowPad * u }
+}
+
+/**
+ * Где стоит обычный код в 16:9 со схемой art: рядом (полкадра) или под ней на всю ширину. Рядом — только если каждый
+ * блок влезает в полкадра без переноса и ужатия: выровненную таблицу или длинную строку полкадра не вмещают, а
+ * под схемой места по ширине вдвое больше. В 9:16 код всегда под схемой.
+ */
+export function filmCodeColumn(blocks: string[][], body: number, u: number, wide: boolean, hasArt: boolean): { width: number; stacked: boolean } {
+  if (!wide) return { width: body, stacked: true }
+  if (!hasArt) return { width: body, stacked: false }
+  const half = (body - BODY_GAP * u) / 2
+  const fits = blocks.every((lines) => fitCode(lines, filmCodeBox(half, Infinity, u, wide)).mode === 'fit')
+  return fits ? { width: half, stacked: false } : { width: body, stacked: true }
+}
+
+/** Ширина окна кода в кирпиче «код», когда кирпичей в сцене `count`: в 16:9 они стоят рядом, в 9:16 — столбцом. */
+export function brickCodeWidth(body: number, count: number, u: number, wide: boolean): number {
+  const box = wide ? (body - (count - 1) * BODY_GAP * u) / count : body
+  return box - 2 * (BRICK_CODE.pad + BRICK_CODE.border) * u
 }

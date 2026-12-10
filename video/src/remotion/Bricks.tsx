@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { interpolate, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { Brick, CounterBrick, TerminalBrick } from '../contract.ts'
 import { counterAt, scheduleLog } from '../film/bricks.ts'
+import { readableFloor } from '../film/codefit.ts'
 import { highlightedLines } from './highlight.ts'
 import { CodeView, CompareView, DiagramView, QuizView, StepsView, SummaryView, type SceneBrickProps } from './SceneBricks.tsx'
 
@@ -29,8 +30,9 @@ function Terminal({ brick, illustration, frames, u, wide }: { brick: TerminalBri
   const { at, typeFrom } = scheduleLog(brick.lines, frames, fps)
   // Подсветка — по тому же правилу, что у кода: кусок в `…` из описания иллюстрации («строка `kill -9` подсвечена»).
   const lit = highlightedLines(brick.lines.map((line) => line.text).join('\n'), illustration)
-  // Шрифт не мельче кода на телефоне (2,4 u в Film.tsx). Длинная строка переносится с отступом под меткой времени.
-  const size = u * (wide ? 2.8 : 2.6)
+  // Шрифт не мельче порога читаемости кода на телефоне (readableFloor, ~30 px при 1080). Длинная строка переносится с
+  // отступом под меткой времени.
+  const size = Math.max(u * (wide ? 2.8 : 2.6), readableFloor(u))
   const stampWidth = brick.lines.some((line) => line.stamp !== null) ? '9ch' : '0'
   const shown = brick.lines.map((_, i) => frame >= typeFrom[i]).lastIndexOf(true)
   const typing = shown >= 0 && frame < at[shown] && brick.lines[shown].command

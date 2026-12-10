@@ -2,7 +2,8 @@
 // check.ts, — поэтому каждое правило проверяется тестом на числах, без ролика.
 // Пороги — в одном месте, у каждого — откуда он. Поправить порог после первых публикаций — правка здесь.
 import type { AudioFacts, FilmProps, Finding, LedgerEntry, MarginProbe, MediaFacts } from '../contract.ts'
-import { isBrick } from '../film/bricks.ts'
+import { isBrick, sceneBricks } from '../film/bricks.ts'
+import { brickCodeWidth, CODE_GUTTER_PAD, filmCodeBox, filmCodeColumn, fitCode, phonePoints, PHONE, readableFloor } from '../film/codefit.ts'
 
 export const RULES = {
   /**
@@ -179,6 +180,42 @@ export function checkPlaceholder(props: FilmProps): Finding[] {
     .map((s) => s.number)
   if (termsOnly.length) return [warn('заглушка', `кадр — только ключевые слова из описания: сцены ${termsOnly.join(', ')}; лучше раскадровка art.json`)]
   return [ok('заглушка', 'в каждой сцене с описанием есть кадр или кирпич')]
+}
+
+/**
+ * Кегль кода в кадре. Тот же расчёт, что рисует кадр (src/film/codefit.ts), по ширине окна кода из профиля: тело
+ * кадра — ширина без полей безопасной зоны; в 16:9 со схемой — половина, если код в неё влезает. Длинную строку
+ * кадр переносит и кегль не мельчит, а таблицу ужимает — она и бывает ниже порога. Порог — 11 pt на экране
+ * телефона (`PHONE` в codefit.ts): около 30 px при 1080 по короткой стороне. Высота окна в расчёт не входит: по
+ * высоте код не мельчает, а прокручивается или затухает внизу.
+ */
+export function checkCodeSize(props: FilmProps): Finding[] {
+  const { width, height, safe } = props.profile
+  const u = Math.min(width, height) / 100
+  const wide = width > height
+  const body = width - safe.left - safe.right
+  const small: string[] = []
+  const wrapped: number[] = []
+  for (const scene of props.scenes) {
+    const bricks = sceneBricks(scene.code)
+    const fits = bricks.length
+      ? bricks.flatMap((b) => (b.kind === 'код' ? [fitCode(b.lines, { width: brickCodeWidth(body, bricks.length, u, wide), height: Infinity, u, wide, digits: String(b.lines.length).length + 1, pad: CODE_GUTTER_PAD * u })] : []))
+      : (() => {
+          const blocks = scene.code.map((b) => b.text.split('\n'))
+          const column = filmCodeColumn(blocks, body, u, wide, scene.art.length > 0)
+          return blocks.map((lines) => fitCode(lines, filmCodeBox(column.width, Infinity, u, wide)))
+        })()
+    if (!fits.length) continue
+    const worst = fits.reduce((a, b) => (b.size < a.size ? b : a))
+    if (!worst.readable) small.push(`сцена ${scene.number}: ${Math.round(worst.size)} px ≈ ${phonePoints(worst.size, u).toFixed(1).replace('.', ',').replace(',0', '')} pt`)
+    if (fits.some((f) => f.mode === 'wrap')) wrapped.push(scene.number)
+  }
+  const floor = `${Math.round(readableFloor(u))} px (${PHONE.minPt} pt на телефоне)`
+  const note = wrapped.length ? `; перенос: сцена ${wrapped.join(', ')} — посмотреть стоп-кадр` : ''
+  if (small.length) {
+    return [warn('кегль кода', `мельче порога ${floor}: ${small.join('; ')} — таблица шире кадра: сократите столбцы или разбейте${note}`)]
+  }
+  return [ok('кегль кода', `не мельче ${floor}${note}`)]
 }
 
 /**
