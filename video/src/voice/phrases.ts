@@ -84,11 +84,13 @@ export function applyLexicon(text: string, lexicon: LexiconTerm[]): string {
   const longestFirst = [...lexicon].sort((a, b) => b.written.length - a.written.length)
   let result = text
   for (const term of longestFirst) {
-    const pattern = new RegExp(BEFORE + escapeRegExp(term.written) + AFTER, 'gu')
-    result = result.replace(pattern, () => term.spoken) // функцией: знак «$» в чтении не должен значить подстановку
+    result = result.replace(termPattern(term.written), () => term.spoken) // функцией: знак «$» в чтении не должен значить подстановку
   }
   return result
 }
+
+/** Где термин словаря стоит в тексте целым словом — по тем же границам, что у замены; нужно и проверке текста. */
+export const termPattern = (written: string) => new RegExp(BEFORE + escapeRegExp(written) + AFTER, 'gu')
 
 /** Словарь языка из `video/lexicon/<язык>.json`. Файла нет — пустой словарь: текст идёт в голос как есть. */
 export async function loadLexicon(language: string): Promise<LexiconTerm[]> {

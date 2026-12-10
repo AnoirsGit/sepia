@@ -22,6 +22,8 @@
     "check:pipelines": "npm run check:pipelines -w server",
     "video": "npm run make -w video --",
     "video:check": "npm run -s check -w video --",
+    "video:lint": "npm run -s lint -w video --",
+    "video:terms": "npm run -s terms -w video --",
     "art": "npm run art -w video --",
     "skills:remotion": "npx --loglevel=error skills@1.7.0 add remotion-dev/skills --agent claude-code --yes",
     "build": "npm run build -w web",
