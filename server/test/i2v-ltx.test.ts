@@ -154,7 +154,8 @@ test('пять камер одним сравнением: в ComfyUI ушли �
       assert.equal(byTitle(prompt, 'Input image')[1].inputs.image, `sepia/${run.id}-${i + 1}-image.png`)
     })
     // Шаг записал размер работы: следующая оценка — по своей истории (2,5 с карты на 0,75 «Мп·с» у подделки).
-    assert.deepEqual(detail.steps.map((s) => s.result!.est), five.map(() => ({ units: 0.375 * 2, key: '' })))
+    const { rows } = await db.pool.query<{ est: unknown }>("SELECT result->'est' AS est FROM steps WHERE run_id = $1 AND seq > 0 ORDER BY seq", [run.id])
+    assert.deepEqual(rows.map((r) => r.est), five.map(() => ({ units: 0.375 * 2, key: '' })))
     const est = await estimateSteps(db.pool, lp(), await shapeSteps(config, lp(), input({ seconds: 5, resolution: '720p' })))
     assert.equal(est.basis, 'history')
     assert.deepEqual(est.perStep, [Math.ceil((2.5 / 0.75) * 4.4)])

@@ -11,6 +11,7 @@ export const TASK_LABELS: Record<TaskId, string> = {
   faces: 'Лица',
   'product-scene': 'Товар в сцене',
   banner: 'Баннер',
+  animate: 'Картинка → видео',
   other: 'Другое',
 }
 

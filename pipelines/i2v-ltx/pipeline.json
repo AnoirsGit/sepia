@@ -5,7 +5,7 @@
   "kind": "video",
   "task": "animate",
   "choices": [
-    { "id": "ltx-2.3-dev", "label": "LTX-2.3 · 22B dev", "hint": "со звуком; 25 шагов без дистилляции — медленно" }
+    { "id": "ltx23-dev", "label": "LTX-2.3 · 22B dev", "hint": "со звуком; 25 шагов без дистилляции — медленно" }
   ],
   "params": [
     {

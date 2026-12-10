@@ -1,8 +1,9 @@
 // Оценка «сколько секунд карты» и отпечаток запуска (шаг 5; урок agent-execution/05, пункты 4–5).
 //
 // Оценка — по своей истории: сколько секунд карта тратила на мегапиксель у этого пайплайна с этой моделью.
-// Истории мало — берётся число из описания пайплайна (`estSeconds`). Отпечаток — то, на что человек говорит «да»:
-// пайплайн, его граф, параметры и файлы. Поменялось хоть что-то — отпечаток другой, прежнее согласие не подходит.
+// Истории мало — берётся число из описания пайплайна (`estSeconds`). Шаг 13ж: у пайплайна с `units` (картинка → видео)
+// «размер шага» — не мегапиксели входного файла, а произведение параметров: мегапиксели кадра × секунды ролика.
+// Отпечаток — то, на что человек говорит «да»: пайплайн, его граф, параметры и файлы. Поменялось хоть что-то — отпечаток другой, прежнее согласие не подходит.
 import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -14,8 +15,9 @@ import { imageSize } from './imagesize.ts'
 import type { LoadedPipeline, Workflow } from './pipelines.ts'
 import { probeVideo } from './probe.ts'
 import { canonical, makeQuote, type Price } from './quote.ts'
+import { graphValue, mergeValues } from './effective.ts'
 import { itemOf, stepCount, type RunInput } from './runs.ts'
-import type { NewRun, Quote } from '../../shared/types.ts'
+import type { NewRun, Pipeline, Quote } from '../../shared/types.ts'
 
 const HISTORY = 30 // сколько последних шагов смотрим
 const MIN_SAMPLES = 3 // меньше — истории не верим, берём число из описания пайплайна
@@ -59,6 +61,23 @@ async function unitsOfFile(real: string, kind: 'image' | 'video'): Promise<numbe
   }
 }
 
+/**
+ * Размер шага из параметров (шаг 13ж): произведение значений `units` в графе — у «картинка → видео» мегапиксели кадра
+ * × секунды. Значения сводятся так же, как для графа шага (`mergeValues`, `graphValue`): что считает карта, то и мерим.
+ * null — у пайплайна нет `units` или значение не число.
+ */
+export function unitsOfParams(p: Pipeline, values: Record<string, string | number>): number | null {
+  if (!p.units?.length) return null
+  let units = 1
+  for (const name of p.units) {
+    const spec = p.params.find((x) => x.name === name)
+    const v = spec && values[name] !== undefined ? Number(graphValue(spec, values[name]!)) : NaN
+    if (!Number.isFinite(v) || v <= 0) return null
+    units *= v
+  }
+  return units
+}
+
 /** Что известно о шаге до запуска: размер входа и ключ истории (модель). */
 export interface StepShape { units: number | null; key: string }
 
@@ -74,7 +93,13 @@ export async function shapeSteps(config: Config, lp: LoadedPipeline, input: RunI
     // Модель сильно меняет скорость (быстрый ESRGAN и тяжёлый x4 отличаются в десятки раз) — история считается по каждой отдельно.
     const model = input.vary?.param === 'model' && variant !== null ? variant : input.params.model
     let units: number | null = null
-    if (fileKind && typeof item === 'string') {
+    if (p.units?.length) {
+      // Работа задаётся параметрами, а не входом: вариант сравнения и сид шага — как в графе шага (execute.ts, doStep).
+      const step: Record<string, string | number> = {}
+      if (input.vary && variant !== null) step[input.vary.param] = variant
+      if (p.each && typeof item === 'number') step[p.each.param] = item
+      units = unitsOfParams(p, mergeValues(p, input.params, step))
+    } else if (fileKind && typeof item === 'string') {
       if (!sizes.has(item)) {
         let real: string | null = null
         try {
@@ -103,7 +128,10 @@ export interface Estimate { perStep: number[]; basis: Quote['basis']; samples: n
  * модель и считается в разы дольше — среднее он бы утащил. Нет размера или истории — `estSeconds` из описания.
  */
 export async function estimateSteps(pool: pg.Pool | null, lp: LoadedPipeline, shapes: StepShape[]): Promise<Estimate> {
-  const manifest = lp.pipeline.estSeconds
+  // Число из описания — оценка шага при значениях по умолчанию. У пайплайна с `units` (шаг 13ж) оно растёт в той же
+  // пропорции, что размер шага: 720p × 5 с — в ~4 раза больше работы, чем 512p × 3 с, и оценка не может быть одной.
+  const base = unitsOfParams(lp.pipeline, mergeValues(lp.pipeline, {}, {}))
+  const manifestOf = (s: StepShape) => (base && s.units !== null ? Math.max(1, Math.ceil(lp.pipeline.estSeconds * s.units / base)) : lp.pipeline.estSeconds)
   const rates = new Map<string, { perUnit: number | null; perStep: number | null; n: number }>()
   if (pool) {
     for (const key of new Set(shapes.map((s) => s.key))) {
@@ -125,7 +153,7 @@ export async function estimateSteps(pool: pg.Pool | null, lp: LoadedPipeline, sh
   const perStep = shapes.map((s) => {
     const r = rates.get(s.key)
     const secs = r && s.units !== null && r.perUnit !== null ? r.perUnit * s.units : r && s.units === null && r.perStep !== null ? r.perStep : null
-    if (secs === null) return manifest
+    if (secs === null) return manifestOf(s)
     fromHistory++
     return Math.max(1, Math.ceil(secs))
   })

@@ -8,6 +8,7 @@ import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
 import { familyFromName } from './families.ts'
 import { NO_FAMILY_KINDS } from './models.ts'
+import { checkEvals, loadEvals, type Evals } from './evals.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
@@ -22,6 +23,7 @@ const paramSchema = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
   options: z.array(z.string()).optional(),
+  optionValues: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
   compare: z.boolean().optional(),
   hint: z.string().optional(),
 })
@@ -53,6 +55,7 @@ export const pipelineSchema = z.object({
   each: z.object({ param: z.string(), max: z.number().int().positive() }).optional(),
   presets: z.array(presetSchema).optional(),
   lora: z.object({ family: z.string().regex(/^[a-z0-9_-]{1,40}$/), after: z.string().min(1) }).optional(),
+  units: z.array(z.string().min(1)).min(1).optional(),
   output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
   vramGb: z.number(),
   estSeconds: z.number(),
@@ -65,6 +68,8 @@ export type Workflow = Record<string, { class_type: string; inputs: Record<strin
 export interface LoadedPipeline {
   pipeline: Pipeline
   workflow: Workflow
+  /** Ожидания приёмки из evals.json (шаг 13ж); нет файла — нет поля. */
+  evals?: Evals
 }
 
 export interface Catalog {
@@ -107,6 +112,44 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }
   errors.push(...checkChoices(p))
+  errors.push(...checkOptionValues(p, titles))
+  errors.push(...checkUnits(p))
+  return errors
+}
+
+/**
+ * Таблица «вариант → значение в графе» (шаг 13ж): только у select, ровно на каждый вариант, и того же вида, что стоит в
+ * графе. Число вместо текста ComfyUI отверг бы уже на карте — а здесь это видно при загрузке.
+ */
+export function checkOptionValues(p: Pipeline, titles: Map<string, Workflow[string]>): string[] {
+  const errors: string[] = []
+  for (const spec of p.params) {
+    const table = spec.optionValues
+    if (!table) continue
+    const at = `параметр «${spec.name}»`
+    if (spec.type !== 'select') { errors.push(`${at}: optionValues — только у select`); continue }
+    const options = spec.options ?? []
+    for (const o of options) if (!(o in table)) errors.push(`${at}: вариант «${o}» без значения в optionValues`)
+    for (const k of Object.keys(table)) if (!options.includes(k)) errors.push(`${at}: «${k}» нет среди вариантов, а в optionValues он есть`)
+    const literal = titles.get(spec.node)?.inputs[spec.input]
+    const want = typeof literal === 'number' ? 'number' : typeof literal === 'string' ? 'string' : null // связь или нет входа — сверять не с чем
+    for (const [k, v] of Object.entries(table)) {
+      if (want && typeof v !== want) errors.push(`${at}: у «${k}» значение ${JSON.stringify(v)}, а в графе ${want === 'number' ? 'число' : 'текст'}`)
+    }
+  }
+  return errors
+}
+
+/** Размер шага (шаг 13ж): каждый параметр из `units` есть и даёт в граф число — иначе произведение не посчитать. */
+export function checkUnits(p: Pipeline): string[] {
+  const errors: string[] = []
+  for (const name of p.units ?? []) {
+    const spec = p.params.find((x) => x.name === name)
+    if (!spec) { errors.push(`units: параметра «${name}» нет в пайплайне`); continue }
+    const numeric = spec.type === 'int'
+      || (spec.type === 'select' && (spec.options ?? []).every((o) => Number.isFinite(Number(spec.optionValues?.[o] ?? o))))
+    if (!numeric) errors.push(`units: у параметра «${name}» значение в графе не число (нужен int или select с числами)`)
+  }
   return errors
 }
 
@@ -178,8 +221,10 @@ async function loadDir(dir: string, optional: boolean): Promise<Catalog> {
       if (pipeline.id !== name) throw new Error(`id «${pipeline.id}» не совпадает с именем папки`)
       const workflow = JSON.parse(await readFile(join(dir, name, 'workflow.api.json'), 'utf8')) as Workflow
       const errors = checkAgainstWorkflow(pipeline, workflow)
+      const evals = await loadEvals(join(dir, name))
+      if (evals) errors.push(...checkEvals(pipeline, evals))
       if (errors.length) throw new Error(errors.join('; '))
-      catalog.items.set(name, { pipeline, workflow })
+      catalog.items.set(name, { pipeline, workflow, ...(evals ? { evals } : {}) })
     } catch (e) {
       catalog.problems.push(`пайплайн «${name}» пропущен: ${e instanceof Error ? e.message : String(e)}`)
     }

@@ -31,7 +31,7 @@ import { estimateSteps, runHash, shapeSteps, type StepShape } from './estimate.t
 import { itemOf, type RunInput } from './runs.ts'
 import { insertLoras } from './loras.ts'
 import { applyNodes } from './nodes.ts'
-import { mergeValues } from './effective.ts'
+import { graphValue, mergeValues } from './effective.ts'
 import { placeOnce, readablePath, takenIn } from './guard.ts'
 import { fsBase, isFsItem, openFsInput } from './fsitems.ts'
 import { failureOf, StepFailure } from './failures.ts'
@@ -135,7 +135,8 @@ export function stepLimitMs(estSeconds: number, fromHistory: boolean, c: Config[
 /**
  * Граф для одного шага: копия графа пайплайна с подставленными значениями.
  * Значения сводит mergeValues: по умолчанию ← параметры ← набор (preset) ← набор шага ← файл, сид и вариант шага.
- * Параметр адресуется заголовком ноды, не номером (docs/architecture.md).
+ * Параметр адресуется заголовком ноды, не номером (docs/architecture.md). Два параметра могут целить в одну ноду
+ * разными входами: у «картинка → видео» слова человека и фрагмент камеры — два входа ноды склейки «Prompt».
  */
 export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Record<string, string | number>, outputPrefix: string): Workflow {
   const wf: Workflow = structuredClone(lp.workflow)
@@ -143,8 +144,9 @@ export function buildWorkflow(lp: LoadedPipeline, input: RunInput, values: Recor
   for (const node of Object.values(wf)) if (node._meta?.title) byTitle.set(node._meta.title, node)
   const effective = mergeValues(lp.pipeline, input.params, values)
   for (const p of lp.pipeline.params) {
-    const v = effective[p.name]
-    if (v === undefined) continue
+    const raw = effective[p.name]
+    if (raw === undefined) continue
+    const v = graphValue(p, raw) // вариант select с таблицей — значением из таблицы (шаг 13ж)
     const node = byTitle.get(p.node)! // узел есть: это проверено при загрузке пайплайна
     // Списки выбора отдают строки, а граф ждёт число там, где в нём стояло число (сила LoRA, мегапиксели).
     node.inputs[p.input] = typeof node.inputs[p.input] === 'number' && typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v

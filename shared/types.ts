@@ -56,6 +56,12 @@ export interface PipelineParam {
   min?: number
   max?: number
   options?: string[] // для select
+  /**
+   * Для `select`: что уходит в граф вместо имени варианта (шаг 13ж). В форме — короткое имя («push-in», «720p»), в граф —
+   * значение из таблицы: фрагмент промпта о камере или число мегапикселей. Ключи — ровно `options`. Нет поля — в граф
+   * уходит само имя варианта, как раньше.
+   */
+  optionValues?: Record<string, string | number>
   /** Для `model`: какой вид файла и (необязательно) какого семейства. Список — файлы на диске (`GET /models`), не `options`. */
   kind?: ModelKind
   /** Для `model` и `lora`: семейство. У `lora` список — LoRA этого семейства с диска (`GET /loras?family=`), не `options`. */
@@ -70,7 +76,7 @@ export interface PipelineParam {
  * pipeline.json на сервере; подписи — `TASK_LABELS` в shared/tasks.ts. Новая задача — строка здесь и подпись там.
  * `other` — «Другое»: сюда попадает пайплайн без `task` (например, свой, импортированный), иначе его нельзя было бы выбрать.
  */
-export const TASKS = ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'other'] as const
+export const TASKS = ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'animate', 'other'] as const
 export type TaskId = (typeof TASKS)[number]
 
 /** Строка списка «Модель» в pipeline.json: человеческое название и одна строка описания. */
@@ -163,6 +169,12 @@ export interface Pipeline {
    * встраивать цепочку загрузчиков. Нет поля — пайплайн LoRA не принимает.
    */
   lora?: { family: string; after: string }
+  /**
+   * Из каких параметров складывается размер шага для оценки (шаг 13ж): произведение их значений в графе (после таблицы
+   * `optionValues`). У «картинка → видео» работа карты растёт с размером кадра и длиной ролика, а не с размером входной
+   * картинки. Нет поля — размер шага = мегапиксели входного файла (у видео × секунды).
+   */
+  units?: string[]
   /** В какую ноду провайдер подставляет префикс имени результата, чтобы потом найти файл шага. */
   output: { node: string; input: string }
   vramGb: number // сколько памяти карты нужно — по замеру владельца

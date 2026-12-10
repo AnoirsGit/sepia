@@ -1,5 +1,5 @@
 // Какие значения параметров получит один шаг. Чистая функция: тесты видят порядок слоёв, а не весь исполнитель.
-import type { Pipeline } from '../../shared/types.ts'
+import type { Pipeline, PipelineParam } from '../../shared/types.ts'
 
 export type Values = Record<string, string | number>
 
@@ -23,4 +23,14 @@ export function mergeValues(p: Pipeline, params: Values, stepValues: Values): Va
   Object.assign(out, presetValues(p, stepPreset))
   Object.assign(out, rest)
   return out
+}
+
+/**
+ * Что уходит в граф за значение параметра (шаг 13ж): у select с таблицей `optionValues` — значение из таблицы (вариант
+ * «push-in» → фрагмент промпта о камере, «720p» → 0.88 мегапикселя), у остальных — само значение. Человек выбирает
+ * короткое имя; в запросе, в отпечатке и в имени файла остаётся оно, а не текст фрагмента.
+ */
+export function graphValue(spec: PipelineParam, v: string | number): string | number {
+  const table = spec.optionValues
+  return table && typeof v === 'string' && Object.hasOwn(table, v) ? table[v]! : v
 }
