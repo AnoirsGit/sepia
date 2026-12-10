@@ -145,10 +145,15 @@ test('воркер: gate молчит — прежняя прямая прове
   await setHold(db.pool, NAME, new Date(Date.now() + 3600_000))
   await db.pool.query("UPDATE executors SET heartbeat = now() - interval '5 minutes'")
   let asked = 0
+  // Шаг 9в: пауза — одно правило для графа и команды, и до взятия, и на границе шагов; ComfyUI в паузу не спрашивают.
+  assert.match((await gateReadiness(db.pool, NAME, STALE, async () => { asked++; return true })).reason, /^пауза до /)
+  assert.equal((await gateReadiness(db.pool, NAME, STALE, async () => { asked++; return true })).ok, false)
+  assert.equal(asked, 0)
+  assert.match((await gateHold(db.pool, NAME, STALE))!, /^пауза до /, '«играю до …» — слово самого сервера: молчащий gate его не отменяет')
+  await setHold(db.pool, NAME, null)
   assert.deepEqual(await gateReadiness(db.pool, NAME, STALE, async () => { asked++; return false }), { ok: false, reason: 'не отвечает' })
   assert.deepEqual(await gateReadiness(db.pool, NAME, STALE, async () => { asked++; return true }), { ok: true, reason: 'не отвечает' })
   assert.equal(asked, 2)
-  assert.match((await gateHold(db.pool, NAME, STALE))!, /^пауза до /, '«играю до …» — слово самого сервера: молчащий gate его не отменяет')
   assert.deepEqual(await gateReadiness({ query: async () => { throw new Error('база') } } as never, NAME, STALE, async () => true), { ok: true, reason: 'не отвечает' }, 'база не ответила — как без gate')
 })
 

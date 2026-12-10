@@ -107,18 +107,28 @@ export async function setHold(pool: pg.Pool, name: string, until: Date | null): 
 }
 
 /**
- * Готова ли карта принять работу — с точки зрения воркера. Пока gate жив, верим строке; молчит — прежняя прямая
- * проверка ComfyUI (`direct`), чтобы без gate ничего не ломалось. Воркер ComfyUI не запускает и не гасит никогда.
- * Причина — готовая фраза для очереди: её прочтёт человек у ждущего прогона.
+ * Пауза «Играю до …» — одно правило для графа и для команды, до взятия и на границе шагов. Паузу пишет сам сервер
+ * (`hold_until`), поэтому молчащий gate её не отменяет: `viewOf` считает её и у offline-строки. null — паузы нет
+ * (или строку прочитать не удалось: база моргнула — не повод держать карту).
+ */
+export function holdOf(v: ExecutorView | null): string | null {
+  return v?.holdUntil ? `пауза до ${clockOf(new Date(v.holdUntil).getTime())}` : null
+}
+
+/**
+ * Готова ли карта принять работу — с точки зрения воркера. Сначала пауза владельца (`holdOf`), при любом gate. Дальше:
+ * пока gate жив, верим строке; молчит — прежняя прямая проверка ComfyUI (`direct`), чтобы без gate ничего не ломалось.
+ * Воркер ComfyUI не запускает и не гасит никогда. Причина — готовая фраза для очереди: её прочтёт человек у ждущего прогона.
  */
 export async function gateReadiness(
   pool: pg.Pool, name: string, staleMs: number, direct: () => Promise<boolean>, now = Date.now(),
 ): Promise<{ ok: boolean; reason: string }> {
   let v: ExecutorView | null = null
   try { v = await executorView(pool, name, now, staleMs) } catch { /* база моргнула — как будто gate нет */ }
+  const hold = holdOf(v)
+  if (hold) return { ok: false, reason: hold }
   if (!v || v.gate === 'absent') return { ok: await direct(), reason: 'не отвечает' }
   if (v.state === 'ready' || v.state === 'external') return { ok: true, reason: '' }
-  if (v.state === 'held') return { ok: false, reason: v.holdUntil ? `пауза до ${clockOf(new Date(v.holdUntil).getTime())}` : 'пауза' }
   return { ok: false, reason: `жду ComfyUI: ${v.reason}` }
 }
 
@@ -154,25 +164,19 @@ export async function memoryShortage(pool: pg.Pool, name: string, staleMs: numbe
 }
 
 /**
- * Готовность для прогона-команды (шаг 9в): ComfyUI ей не нужен — ни запущенный, ни готовый. Нужна свободная память карты
- * (`needGb` — `vramGb` пайплайна). И не берём её в паузе «Играю до …»: карта нужна владельцу целиком.
+ * Готовность для прогона-команды (шаг 9в): ComfyUI ей не нужен — ни запущенный, ни готовый. Не берём её в паузе
+ * «Играю до …» (то же правило, что у графа, — `holdOf`) и пока не известно, что памяти карты хватает (`memoryWait`).
  */
 export async function commandReadiness(pool: pg.Pool, name: string, staleMs: number, needGb: number, now = Date.now()): Promise<{ ok: boolean; reason: string }> {
-  const why = (await gateHold(pool, name, staleMs, now)) ?? (await memoryShortage(pool, name, staleMs, needGb, now))
+  let v: ExecutorView | null = null
+  try { v = await executorView(pool, name, now, staleMs) } catch { /* v = null: паузы не видно, память неизвестна */ }
+  const why = holdOf(v) ?? memoryWait(needGb, v)
   return why ? { ok: false, reason: why } : { ok: true, reason: '' }
 }
 
-/**
- * Пауза «играю» для границы между шагами: фраза, если сейчас пауза, иначе null. Читает `hold_until` из строки как есть:
- * его пишет сам сервер, и молчащий gate (старый пульс) паузу не отменяет — обходится прямой проверкой только готовность.
- */
+/** Пауза «играю» для границы между шагами: фраза, если сейчас пауза, иначе null. Правило то же, что до взятия, — `holdOf`. */
 export async function gateHold(pool: pg.Pool, name: string, staleMs: number, now = Date.now()): Promise<string | null> {
-  void staleMs // возраст пульса паузе не важен
-  let row: Row | null
-  try { row = await readRow(pool, name) } catch { return null } // база моргнула — не повод бросать прогон
-  const until = row?.hold_until?.getTime() ?? null
-  if (row?.desired !== 'hold' || until == null || until <= now) return null
-  return `пауза до ${clockOf(until)}`
+  try { return holdOf(await executorView(pool, name, now, staleMs)) } catch { return null } // база моргнула — не повод бросать прогон
 }
 
 // ——— запись со стороны gate ———
