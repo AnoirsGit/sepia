@@ -1,6 +1,6 @@
 // Каталог пайплайнов: читаем pipelines/<id>/pipeline.json и сверяем с графом workflow.api.json.
 // Сломанный пайплайн не роняет сервер: он попадает в `problems`, остальные работают.
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { TASKS, type Pipeline } from '../../shared/types.ts'
@@ -134,6 +134,36 @@ export function jobNode(p: Pipeline): Workflow {
 /** Подстановки в argv: `{param:имя}`, `{out}`, `{job}`, `{work}`. Одна регулярка — и для проверки, и для подстановки. */
 export const ARGV_SLOT = /\{([^{}]*)\}/g
 
+/**
+ * `{dir}` (шаг 9г) — абсолютный путь папки самого пайплайна. Пайплайн-команда из чужой папки (`MINE_PIPELINES_DIR`)
+ * зовёт программу и свои файлы рядом с собой, не зная, где эта папка лежит на диске. Раскрывается один раз, при
+ * загрузке, и только в `runner.argv`: остальные подстановки — дело шага, а `{dir}` от шага не зависит.
+ */
+export const DIR_SLOT = '{dir}'
+
+/** Где в описании `{dir}` стоит не в argv: путь к полю, как в ошибках схемы (`params.1.default`). */
+function dirOutsideArgv(value: unknown, path: string[] = []): string[] {
+  if (typeof value === 'string') return value.includes(DIR_SLOT) ? [path.join('.') || 'корень'] : []
+  if (Array.isArray(value)) return value.flatMap((v, i) => dirOutsideArgv(v, [...path, String(i)]))
+  if (value && typeof value === 'object') {
+    return Object.entries(value).flatMap(([k, v]) => (path.join('.') === 'runner' && k === 'argv' ? [] : dirOutsideArgv(v, [...path, k])))
+  }
+  return []
+}
+
+/**
+ * Раскрыть `{dir}` в argv. `{dir}` вне argv — ошибка описания: путь папки — дело программы, а не значение параметра,
+ * которое попало бы в запрос, в отпечаток и в форму. Папка с фигурными скобками в пути — тоже ошибка: после подстановки
+ * скобки читались бы шагом как ещё одна подстановка, а она у шага — за один проход.
+ */
+export function withDir(p: Pipeline, dir: string): { pipeline: Pipeline; errors: string[] } {
+  const errors = dirOutsideArgv(p).map((where) => `${where}: «${DIR_SLOT}» — только в runner.argv`)
+  if (!p.runner || !p.runner.argv.some((a) => a.includes(DIR_SLOT))) return { pipeline: p, errors }
+  if (/[{}]/.test(dir)) errors.push(`runner.argv: путь папки «${dir}» с фигурными скобками — «${DIR_SLOT}» раскрыть нельзя`)
+  const argv = p.runner.argv.map((a) => a.replaceAll(DIR_SLOT, dir))
+  return { pipeline: { ...p, runner: { ...p.runner, argv } }, errors }
+}
+
 /** Ошибки описания команды: подстановка, которой нет, или параметр, которого нет. Программа — по полному пути или из PATH. */
 export function checkRunner(p: Pipeline): string[] {
   const errors: string[] = []
@@ -216,11 +246,13 @@ async function loadDir(dir: string, optional: boolean): Promise<Catalog> {
         const why = parsed.error.issues.map((i) => `${i.path.join('.') || 'корень'}: ${i.message}`).join('; ')
         throw new Error(`описание не подходит под тип Pipeline (${why})`)
       }
-      const pipeline: Pipeline = parsed.data
-      if (pipeline.id !== name) throw new Error(`id «${pipeline.id}» не совпадает с именем папки`)
+      if (parsed.data.id !== name) throw new Error(`id «${parsed.data.id}» не совпадает с именем папки`)
+      // `{dir}` (шаг 9г) — настоящий путь папки: абсолютный, даже если папка своих задана относительно, и без ссылок —
+      // `..` в argv тогда ведёт туда же, куда его поведёт ядро.
+      const { pipeline, errors: dirErrors } = withDir(parsed.data, await realpath(join(dir, name)))
       // Пайплайн-команда (шаг 9а) графа не имеет: вместо него — `job.json` шага, одна «нода» с заголовком `job`.
       const workflow = pipeline.runner ? jobNode(pipeline) : JSON.parse(await readFile(join(dir, name, 'workflow.api.json'), 'utf8')) as Workflow
-      const errors = [...checkAgainstWorkflow(pipeline, workflow), ...(pipeline.runner ? checkRunner(pipeline) : [])]
+      const errors = [...dirErrors, ...checkAgainstWorkflow(pipeline, workflow), ...(pipeline.runner ? checkRunner(pipeline) : [])]
       if (errors.length) throw new Error(errors.join('; '))
       catalog.items.set(name, { pipeline, workflow })
     } catch (e) {
