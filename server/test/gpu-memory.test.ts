@@ -3,11 +3,58 @@
 // команде) нужна свободная память. Здесь — голова gate (`decide`, чистая: часы, служба и ComfyUI — входы) и воркер,
 // который берёт прогон по виду его исполнителя и сверяет `vramGb` со свободной памятью. Карту и настоящий ComfyUI тесты
 // не трогают: память — подставной вывод nvidia-smi и строка `executors`, программа — подделка `fixtures/fake-command.ts`.
-import { test } from 'node:test'
+import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { decide, newMemory, tick, type ComfyView, type Decision, type GateIO, type GateTimes, type Inputs, type Memory, type UnitInfo } from '../src/gate.ts'
-import { gpuMemory } from '../src/gate-io.ts'
+import { dbStore, gpuMemory } from '../src/gate-io.ts'
 import type { Publish } from '../src/executor.ts'
+import { claim, finish } from '../src/lease.ts'
+import { createRun } from '../src/runs.ts'
+import { loadPipelines, type Catalog } from '../src/pipelines.ts'
+import { PNG } from './fake-comfy.ts'
+import { repoPipelines } from './helpers.ts'
+import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
+
+const FAKE = new URL('./fixtures/fake-command.ts', import.meta.url).pathname
+
+/**
+ * Голос-подделка с памятью: строка → WAV тишины, считает `ms` миллисекунд. `vramGb: 4` — столько памяти карты ей нужно
+ * (у настоящего голоса lantern — 2 ГБ, у Qwen3-TTS — около 5): сверку с картой делает воркер, программа о ней не знает.
+ */
+const voice = {
+  id: 'fake-voice', title: 'Подделка-голос', description: 'Строка → звук, без карты', kind: 'audio',
+  params: [
+    { name: 'text', type: 'text', label: 'Фразы', node: 'job', input: 'text', required: true, max: 40 },
+    { name: 'ms', type: 'int', label: 'Сколько считать, мс', node: 'job', input: 'ms', default: 50, min: 0, max: 60000 },
+  ],
+  each: { param: 'text', max: 5 },
+  output: { node: 'job', input: 'out' },
+  runner: { kind: 'command', argv: [process.execPath, FAKE, '--text', '{param:text}', '--ms', '{param:ms}', '--wav', '{out}/line.wav'], ext: 'wav' },
+  vramGb: 4, estSeconds: 1, models: [],
+}
+
+let db: TestDb | null = null
+let catalog: Catalog
+let dataDir: string
+let mineDir: string
+before(async () => {
+  db = await testDb()
+  dataDir = await mkdtemp(join(tmpdir(), 'sepia-9v-'))
+  mineDir = join(dataDir, 'mine')
+  await mkdir(join(mineDir, voice.id), { recursive: true })
+  await writeFile(join(mineDir, voice.id, 'pipeline.json'), JSON.stringify(voice))
+  await mkdir(join(dataDir, 'uploads'), { recursive: true })
+  await writeFile(join(dataDir, 'uploads', 'a.png'), PNG)
+  // Встроенные пайплайны (картинки — графы ComfyUI) и свой голос из «чужой» папки — как у владельца.
+  catalog = await loadPipelines(repoPipelines, mineDir)
+})
+after(async () => { await db?.drop() })
+const clearLive = () => db!.pool.query("UPDATE runs SET status = 'failed', lease_owner = NULL, lease_until = NULL WHERE status IN ('queued', 'running', 'cancelling')")
+const image = () => createRun(db!.pool, catalog.items.get('upscale')!.pipeline, { pipelineId: 'upscale', params: {}, items: ['a.png'] }, 600)
+const speech = (lines: string[], ms = 50) => createRun(db!.pool, catalog.items.get(voice.id)!.pipeline, { pipelineId: voice.id, params: { ms }, items: lines }, 600)
 
 const MIN = 60_000
 const T0 = Date.parse('2026-12-11T12:00:00Z')
@@ -128,4 +175,24 @@ test('ШАГ 9в: память карты — по nvidia-smi; gate видит �
   smiOut = 'No devices were found\n'
   await tick(io, newMemory(T0), TIMES)
   assert.deepEqual([published[2]!.vramUsedMb, published[2]!.vramTotalMb], [9000, 16000])
+})
+
+test('ШАГ 9в: gate видит очередь по исполнителям — сколько прогонов-команд и первая ли команда; шаг команды — не задача ComfyUI', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const store = dbStore(db.pool, 'pc', [voice.id]) // gate-main берёт список команд из каталога: у кого есть `runner`
+  const pic = await image()
+  const say = await speech(['Раз.'])
+  assert.deepEqual(await store.load(), { demand: 2, busy: 0, inflight: 0, command: { demand: 1, head: false } }, 'первой стоит картинка')
+  const l1 = (await claim(db.pool, 'w', 30, { exclusive: true }))!
+  assert.equal(l1.runId, pic.id)
+  assert.deepEqual(await store.load(), { demand: 2, busy: 1, inflight: 0, command: { demand: 1, head: false } }, 'картинку ведут')
+  assert.ok(await finish(db.pool, l1, { status: 'succeeded' }))
+  assert.deepEqual(await store.load(), { demand: 1, busy: 0, inflight: 0, command: { demand: 1, head: true } }, 'картинка готова — первым стал голос')
+  const l2 = (await claim(db.pool, 'w', 30, { exclusive: true }))!
+  assert.equal(l2.runId, say.id)
+  // Шаг голоса «на карте» (submitted): это программа, а не задача ComfyUI — гасить ComfyUI он не мешает.
+  await db.pool.query("UPDATE steps SET status = 'submitted', provider_job_id = 'cmd:x:1' WHERE run_id = $1 AND seq = 1", [say.id])
+  await image() // за голосом встала новая картинка: голос всё равно первый — его ведут
+  assert.deepEqual(await store.load(), { demand: 2, busy: 1, inflight: 0, command: { demand: 1, head: true } })
 })
