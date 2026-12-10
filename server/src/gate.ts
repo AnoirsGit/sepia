@@ -68,12 +68,14 @@ export interface Memory {
   failedAt: number | null
   stopIssuedAt: number | null
   lastResetAt: number | null // когда последний раз сбрасывали «failed» (start-limit): не чаще раза в RESET_MIN_MS
+  cmdFreedAt: number | null // когда выгрузили свой ComfyUI ради команды (шаг 9в): снова — только если он с тех пор считал
 }
 
 export const newMemory = (now: number): Memory => ({
   state: null, since: now,
   lastActive: now, // gate только что встал: считаем, что карта была нужна сейчас, — не гасим с порога чужое ожидание
   freed: false, startedAt: null, startPending: false, startError: null, failedAt: null, stopIssuedAt: null, lastResetAt: null,
+  cmdFreedAt: null,
 })
 
 export interface Decision { state: ExecutorState; reason: string; owned: boolean; actions: Action[]; next: Memory }
@@ -128,8 +130,10 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
     } else {
       state = 'ready'; reason = 'работает'
       // Следующей идёт команда, а свой ComfyUI без работы держит модели прошлой картинки: выгружаем сразу, не ждём простоя.
-      if (cmd.head && inQueue === 0 && (i.load.inflight ?? 0) === 0) {
-        actions.push('free'); next.freed = true; reason = 'выгружаю модели: следующей идёт команда'
+      // Один раз: после /free моделей нет, пока ComfyUI снова что-то не посчитает (задача закончилась позже выгрузки).
+      const loaded = m.cmdFreedAt == null || (c.lastFinishedMs != null && c.lastFinishedMs > m.cmdFreedAt)
+      if (cmd.head && loaded && inQueue === 0 && (i.load.inflight ?? 0) === 0) {
+        actions.push('free'); next.freed = true; next.cmdFreedAt = now; reason = 'выгружаю модели: следующей идёт команда'
       }
       if (!busyNow && (i.load.inflight ?? 0) === 0) {
         const idle = now - next.lastActive
