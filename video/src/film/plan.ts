@@ -52,14 +52,21 @@ export const planFilm: PlanFilm = ({ manifest, voice, profile, reel, art }) => {
   const scenes: FilmScene[] = parts.map(({ scene, lineId, narration }) => {
     const clip = voice.clips.find((c) => c.id === lineId)
     if (!clip) throw new Error(`сцена ${scene.number}: в озвучке нет реплики ${lineId}`)
+    // Раскадровка главнее описания; картинка ссылается на файл в public-папке рендера. Картинка фоном — не бит, а
+    // подложка сцены; если кроме неё записей нет, кадр поверх выводится из описания, как без раскадровки.
+    const beats = (sceneArt(art, scene.number) ?? deriveArt(scene.illustration)).map((beat): Art => {
+      if (beat.kind !== 'image') return beat
+      const { depth, ...rest } = beat
+      return { ...rest, file: `${ART_PUBLIC_DIR}/${beat.file}`, ...(depth === undefined ? {} : { depth: `${ART_PUBLIC_DIR}/${depth}` }) }
+    })
+    const back = beats.find((b) => b.kind === 'image' && b.placement === 'background')
+    const front = beats.filter((b) => b !== back)
     return {
       number: scene.number,
       title: scene.title,
       illustration: scene.illustration,
-      // Раскадровка главнее описания; картинка ссылается на файл в public-папке рендера.
-      art: (sceneArt(art, scene.number) ?? deriveArt(scene.illustration)).map(
-        (beat): Art => (beat.kind === 'image' ? { ...beat, file: `${ART_PUBLIC_DIR}/${beat.file}` } : beat),
-      ),
+      art: back !== undefined && front.length === 0 ? deriveArt(scene.illustration) : front,
+      ...(back?.kind === 'image' ? { backdrop: { file: back.file, ...(back.depth === undefined ? {} : { depth: back.depth }) } } : {}),
       code: scene.code,
       audio: clip.file,
       // Сцена длится, пока звучит голос, плюс пауза — вверх до целого кадра, чтобы звук не обрезался. Кирпич «вопрос»

@@ -4,6 +4,7 @@ import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { checkLessonArt } from './art/check.ts'
 import type { LessonArt, MakeVideo } from './contract.ts'
+import { depthFile } from './art/manifest.ts'
 import { ART_PUBLIC_DIR, planFilm } from './film/plan.ts'
 import { renderFilm } from './film/render.ts'
 import { parseVideoBlock } from './parse/block.ts'
@@ -26,6 +27,8 @@ export async function readLessonArt(file: string, lessonId: string, required: bo
       if (beat.kind === 'image' && !(await exists(join(dirname(file), 'art', beat.file)))) {
         throw new Error(`раскадровка, сцена ${scene}: нет картинки art/${beat.file} — сделайте её: npm run art -- <урок.md> --scene ${scene}`)
       }
+      // Карта глубины рядом (`npm run art -- … --depth`) включает параллакс; нет её — картинка просто медленно едет.
+      if (beat.kind === 'image' && beat.depth === undefined && (await exists(join(dirname(file), 'art', depthFile(beat.file))))) beat.depth = depthFile(beat.file)
     }
   }
   return art
@@ -58,9 +61,11 @@ export const makeVideo: MakeVideo = async (request, run) => {
   // Remotion видит только одну public-папку — папку озвучки. Картинки кладём туда же, в art/, под своими именами.
   for (const beat of Object.values(art?.scenes ?? {}).flat()) {
     if (beat.kind !== 'image') continue
-    const target = join(audioDir, ART_PUBLIC_DIR, beat.file)
-    await mkdir(dirname(target), { recursive: true })
-    await copyFile(join(dirname(artFile), 'art', beat.file), target)
+    for (const name of beat.depth === undefined ? [beat.file] : [beat.file, beat.depth]) {
+      const target = join(audioDir, ART_PUBLIC_DIR, name)
+      await mkdir(dirname(target), { recursive: true })
+      await copyFile(join(dirname(artFile), 'art', name), target)
+    }
   }
 
   const videoName = videoProfile.id

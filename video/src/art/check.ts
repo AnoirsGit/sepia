@@ -1,6 +1,6 @@
 // Проверка раскадровки (art.json): файл пишет человек или агент, и ошибка в нём должна остановить сборку с
 // понятным местом («сцена 4, бит 2: …»), а не дать пустой кадр посреди ролика.
-import type { Art, ArtItem, ArtPanel, ArtTone, CheckLessonArt, LessonArt } from '../contract.ts'
+import type { Art, ArtItem, ArtPanel, ArtPlacement, ArtTone, CheckLessonArt, LessonArt } from '../contract.ts'
 
 const TONES: ArtTone[] = ['ok', 'fail', 'muted', 'accent']
 const KINDS = ['flow', 'layers', 'cards', 'checklist', 'compare', 'tree', 'question', 'terms', 'image']
@@ -98,11 +98,16 @@ function art(v: unknown, place: string): Art {
       const prompt = str(v, 'prompt', place, true)
       const seed = v.seed
       if (seed !== undefined && !Number.isInteger(seed)) fail(place, '«seed» — целое число')
+      const placement = v.placement
+      if (placement !== undefined && placement !== 'full' && placement !== 'background') fail(place, '«placement» — full или background')
+      const depth = str(v, 'depth', place, true)
       return withCaption({
         kind: 'image' as const,
         file,
         ...(prompt === undefined ? {} : { prompt }),
         ...(seed === undefined ? {} : { seed: seed as number }),
+        ...(placement === undefined ? {} : { placement: placement as ArtPlacement }),
+        ...(depth === undefined ? {} : { depth }),
       })
     }
   }
@@ -118,7 +123,10 @@ export const checkLessonArt: CheckLessonArt = (value, lessonId) => {
     if (!/^[1-9]\d*$/.test(key)) fail(`сцена «${key}»`, 'ключ — номер сцены: «1», «2»…')
     const list = Array.isArray(beats) ? beats : [beats]
     if (list.length === 0) fail(`сцена ${key}`, 'пустой список битов')
-    scenes[key] = list.map((b, i) => art(b, list.length === 1 ? `сцена ${key}` : `сцена ${key}, бит ${i + 1}`))
+    const checked = list.map((b, i) => art(b, list.length === 1 ? `сцена ${key}` : `сцена ${key}, бит ${i + 1}`))
+    // Фон — подложка всей сцены, а не бит: двум фонам негде лечь рядом.
+    if (checked.filter((b) => b.kind === 'image' && b.placement === 'background').length > 1) fail(`сцена ${key}`, 'одна картинка фоном на сцену')
+    scenes[key] = checked
   }
   return { version: 1, lessonId, scenes }
 }

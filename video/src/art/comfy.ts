@@ -15,6 +15,7 @@ export interface ArtStyle {
   prefix: string
   suffix: string
   negative: string
+  characters: Record<string, string> // герои: `{имя}` в промпте → всегда одно и то же описание, чтобы их узнавали
 }
 
 export interface ImageJob {
@@ -32,11 +33,54 @@ function set(graph: Graph, title: string, input: string, value: unknown) {
   node.inputs[input] = value
 }
 
+/** `{имя}` → описание героя из стиля. Неизвестное имя — ошибка: опечатка дала бы картинку с «{tehc}» в промпте. */
+export function expandPrompt(prompt: string, style: ArtStyle): string {
+  return prompt.replace(/\{([^{}\s]+)\}/g, (_, name: string) => {
+    const who = style.characters[name]
+    if (who === undefined) throw new Error(`неизвестный герой {${name}}; есть: ${Object.keys(style.characters).join(', ')}`)
+    return who
+  })
+}
+
+// Слова, которыми промпт просит текст в картинке. Генератор пишет его с ошибками, а слова кадра рисует Remotion.
+const ASKS_TEXT = /\b(text|word|words|letters?|sign|signage|label|caption|title|poster|headline|logo|says|written)\b/i
+
+/** Замечания к промпту: пусто — можно рисовать. То же правило, что у lantern: в промпте ни кавычек, ни просьб о тексте. */
+export function lintPrompt(prompt: string): string[] {
+  const issues: string[] = []
+  if (/[«»"“”„]/.test(prompt)) issues.push('кавычки: генератор нарисует слово в них буквами — опишите предмет без надписи')
+  const asks = prompt.match(ASKS_TEXT)
+  if (asks) issues.push(`просьба о тексте («${asks[0]}»): слова кадра рисует Remotion, в картинке их нет`)
+  if (/[А-Яа-яЁё]/.test(prompt)) issues.push('промпт пишется по-английски: модель понимает английский лучше')
+  return issues
+}
+
+/**
+ * Ждать, пока очередь ComfyUI опустеет. Там бывают задачи владельца и других агентов: свою ставим только в пустую
+ * очередь, чужую не трогаем (`/interrupt`, `/free` — никогда). Возвращает, сколько раз спросили.
+ */
+export async function waitQueueEmpty(host: string, options: { fetch?: typeof fetch; pollMs?: number; timeoutMs?: number; onWait?: (busy: number) => void } = {}): Promise<number> {
+  const f = options.fetch ?? fetch
+  const pollMs = options.pollMs ?? 15_000
+  const timeoutMs = options.timeoutMs ?? 60 * 60_000
+  const started = Date.now()
+  for (let asked = 1; ; asked++) {
+    const res = await f(`${host}/queue`)
+    if (!res.ok) throw new Error(`ComfyUI /queue: HTTP ${res.status}`)
+    const q = (await res.json()) as { queue_running?: unknown[]; queue_pending?: unknown[] }
+    const busy = (q.queue_running?.length ?? 0) + (q.queue_pending?.length ?? 0)
+    if (busy === 0) return asked
+    if (Date.now() - started > timeoutMs) throw new Error(`очередь ComfyUI занята (${busy}) дольше ${Math.round(timeoutMs / 60_000)} мин — чужие задачи не трогаем, попробуйте позже`)
+    if (asked === 1) options.onWait?.(busy)
+    await new Promise((r) => setTimeout(r, pollMs))
+  }
+}
+
 /** Граф, готовый к отправке: чистая функция, её проверяет тест. */
 export function buildGraph(template: Graph, style: ArtStyle, job: ImageJob, prefix: string): Graph {
   const graph: Graph = structuredClone(template)
   set(graph, 'Model', 'unet_name', style.model)
-  set(graph, 'Positive', 'text', [style.prefix, job.prompt.trim(), style.suffix].join(' '))
+  set(graph, 'Positive', 'text', [style.prefix, expandPrompt(job.prompt.trim(), style), style.suffix].join(' '))
   set(graph, 'Negative', 'text', style.negative)
   set(graph, 'KSampler', 'seed', job.seed)
   set(graph, 'KSampler', 'steps', style.steps)

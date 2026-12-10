@@ -247,7 +247,14 @@ export type Art =
   | { kind: 'tree'; title?: string; entries: ArtItem[]; caption?: string } // дерево папок: отступ — два пробела в начале `text`
   | { kind: 'question'; text: string; answer?: string; tone?: ArtTone } // карточка-вопрос; `answer` проявляется во второй половине
   | { kind: 'terms'; terms: string[] } // запасной кадр из описания: ключевые слова сцены крупно
-  | { kind: 'image'; file: string; prompt?: string; seed?: number; caption?: string } // картинка генератора (путь б)
+  | { kind: 'image'; file: string; prompt?: string; seed?: number; caption?: string; placement?: ArtPlacement; depth?: string } // картинка генератора (путь б); `depth` — карта глубины рядом, ставит make
+
+/**
+ * Где картинка генератора в сцене. `full` (по умолчанию) — бит на всё место кадра, как схема. `background` — не бит,
+ * а подложка всей сцены под схемами, кодом и кирпичами, затемнённая: текст не сжимается. Боковой панели нет нарочно:
+ * lantern от неё ушёл — карточки рядом с ней становились мелкими.
+ */
+export type ArtPlacement = 'full' | 'background'
 
 /** Окно в `compare`: заголовок, строки (команды, вывод) и итог внизу. */
 export interface ArtPanel {
@@ -273,6 +280,7 @@ export interface FilmScene {
   title: string
   illustration: string // описание словами: по кускам в `…` подсвечиваются строки кода
   art: Art[] // кадр на месте иллюстрации: биты делят сцену поровну; `image.file` — уже путь в public-папке рендера
+  backdrop?: { file: string; depth?: string } // картинка фоном под всей сценой (`placement: background`), пути в public-папке
   code: CodeBlock[]
   audio: string | null // имя файла в папке озвучки; null — сцена без звука (предпросмотр в Studio)
   durationInFrames: number // звук + пауза профиля, в кадрах
