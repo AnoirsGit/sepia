@@ -7,7 +7,7 @@ import { AbsoluteFill, Series, interpolate, staticFile, useCurrentFrame, useVide
 import type { CaptionCue, CodeBlock, FilmProps, FilmScene } from '../contract.ts'
 import { sceneBricks } from '../film/bricks.ts'
 import { spokenWords } from '../film/timing.ts'
-import { ArtView } from './Art.tsx'
+import { ArtView, Backdrop } from './Art.tsx'
 import { BrickBody } from './Bricks.tsx'
 import { highlightedLines } from './highlight.ts'
 
@@ -145,6 +145,7 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
   return (
     <AbsoluteFill style={{ background: colors.background, color: colors.text, fontFamily: sans }}>
       {scene.audio !== null ? <Audio src={staticFile(scene.audio)} /> : null}
+      {scene.backdrop ? <Backdrop file={scene.backdrop.file} depth={scene.backdrop.depth} scene={scene.number} frame={frame} length={scene.durationInFrames} wide={wide} palette={colors} /> : null}
       <div
         style={{
           position: 'absolute',

@@ -3,8 +3,8 @@
 // за первую половину бита, место под них занято с начала, поэтому кадр не прыгает.
 // Размер: бит рисуется в своём естественном размере и масштабируется целиком (scale) под коробку: не влез —
 // уменьшается, а не режется (схема с обрезанной стрелкой хуже маленькой); мал — растёт, но не больше MAX_UP.
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Img, interpolate, staticFile } from 'remotion'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { cancelRender, continueRender, delayRender, Easing, Img, interpolate, staticFile } from 'remotion'
 import type { Art, ArtItem, ArtPanel, ArtTone } from '../contract.ts'
 
 /** Цвета кадра приходят из Film.tsx — один набор на весь ролик. */
@@ -426,12 +426,75 @@ function Terms({ art, c }: { art: Extract<Art, { kind: 'terms' }>; c: Ctx }) {
   )
 }
 
-/** Картинка генератора на всю коробку с медленным наездом; подпись — на затемнении снизу. */
+// Камера по картинке: медленный наезд, панорама, отъезд, панорама обратно — по очереди от номера сцены, чтобы соседние
+// сцены не двигались одинаково. Числа — из lantern (video/src/art.tsx): заметно, но не укачивает.
+const MOVES = [
+  { s: [1.04, 1.16], x: [0, 0], y: [0, -1.5] },
+  { s: [1.12, 1.14], x: [-3, 3], y: [0, 0] },
+  { s: [1.18, 1.06], x: [0, 0], y: [-1, 0.5] },
+  { s: [1.12, 1.14], x: [3, -3], y: [0.5, -0.5] },
+] as const
+const PARALLAX = 0.016 // сила параллакса — доля ширины картинки: больше — на краях предметов тянется «резина»
+
+/** SVG `<image>` и `feImage` не ждут загрузку, как `<Img>`: держим кадр, пока обе картинки не готовы, иначе он снимется пустым. */
+function useLoaded(urls: string[]) {
+  const [handle] = useState(() => delayRender(`картинка: ${urls.join(', ')}`))
+  useEffect(() => {
+    Promise.all(urls.map((u) => { const im = new Image(); im.src = u; return im.decode() }))
+      .then(() => continueRender(handle))
+      .catch((e) => cancelRender(e))
+  }, [handle]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/**
+ * 2.5D-параллакс: картинка через SVG feDisplacementMap с картой глубины (`npm run art -- … --depth`). Сила сдвига идёт
+ * от +S до −S за сцену: ближнее смещается сильнее дальнего, и кажется, что камера проезжает мимо. Сдвиг непрерывный —
+ * фигуры не рвутся на слои. Размер в viewBox — условный 16:9: карта растянута на ту же площадь, что и картинка.
+ */
+function Parallax({ id, src, depth, t }: { id: string; src: string; depth: string; t: number }) {
+  useLoaded([src, depth])
+  const w = 1664
+  const h = 928
+  const scale = w * PARALLAX * (1 - 2 * t)
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMidYMid slice" style={{ width: '100%', height: '100%', display: 'block' }}>
+      <defs>
+        <filter id={id} filterUnits="userSpaceOnUse" x={0} y={0} width={w} height={h} colorInterpolationFilters="sRGB">
+          <feImage href={depth} x={0} y={0} width={w} height={h} preserveAspectRatio="none" result="d" />
+          <feDisplacementMap in="SourceGraphic" in2="d" scale={scale} xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </defs>
+      <image href={src} x={0} y={0} width={w} height={h} preserveAspectRatio="xMidYMid slice" filter={`url(#${id})`} />
+    </svg>
+  )
+}
+
+/** Картинка в движении на всю коробку: камера по MOVES, с картой глубины — ещё параллакс, а панорама вдвое тише. */
+export function KenBurns({ file, depth, seed, frame, length }: { file: string; depth?: string; seed: number; frame: number; length: number }) {
+  const m = MOVES[Math.abs(seed) % MOVES.length]!
+  const t = interpolate(frame, [0, Math.max(1, length)], [0, 1], { easing: Easing.inOut(Easing.sin), extrapolateRight: 'clamp' })
+  const lerp = (r: readonly number[]) => r[0]! + (r[1]! - r[0]!) * t
+  const k = depth === undefined ? 1 : 0.5
+  const transform = `translate(${lerp(m.x) * k}%, ${lerp(m.y) * k}%) scale(${Math.max(1.06, lerp(m.s))})`
+  const src = staticFile(file)
+  return (
+    <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
+      {depth === undefined ? (
+        <Img src={src} style={{ width: '100%', height: '100%', objectFit: 'cover', transform, transformOrigin: '50% 45%' }} />
+      ) : (
+        <div style={{ width: '100%', height: '100%', transform, transformOrigin: '50% 45%' }}>
+          <Parallax id={`px-${seed}-${file.replace(/\W/g, '')}`} src={src} depth={staticFile(depth)} t={t} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Картинка генератора на всю коробку, камера едет; подпись — на затемнении снизу. */
 function Picture({ art, c }: { art: Extract<Art, { kind: 'image' }>; c: Ctx }) {
-  const zoom = interpolate(c.frame, [0, c.length], [1, 1.08], { extrapolateRight: 'clamp' })
   return (
     <div style={{ position: 'absolute', inset: 0, borderRadius: c.u * 1.6, overflow: 'hidden' }}>
-      <Img src={staticFile(art.file)} style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${zoom})` }} />
+      <KenBurns file={art.file} depth={art.depth} seed={art.seed ?? art.file.length} frame={c.frame} length={c.length} />
       {art.caption ? (
         <div
           style={{
@@ -449,6 +512,31 @@ function Picture({ art, c }: { art: Extract<Art, { kind: 'image' }>; c: Ctx }) {
           <Txt text={art.caption} c={c} />
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/** `#17161b` → `rgba(23, 22, 27, a)`: затемнение того же цвета, что фон кадра, — картинка уходит в него без шва. */
+function shade(hex: string, a: number): string {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
+}
+
+/**
+ * Картинка фоном под всей сценой (`placement: background`). Текст кадра не сжимается: схемы, код и кирпичи лежат
+ * поверх на своих тёмных карточках, а картинка затемнена — сильнее со стороны текста (слева в 16:9, сверху в 9:16)
+ * и по краям. Видна в просветах между карточками и даёт сцене образ и свет, не споря со словами.
+ */
+export function Backdrop({ file, depth, scene, frame, length, wide, palette }: { file: string; depth?: string; scene: number; frame: number; length: number; wide: boolean; palette: ArtPalette }) {
+  const appear = interpolate(frame, [0, 12], [0, 1], { extrapolateRight: 'clamp' })
+  const bg = (a: number) => shade(palette.background, a)
+  return (
+    <div style={{ position: 'absolute', inset: 0, opacity: appear }}>
+      <div style={{ position: 'absolute', inset: 0, filter: 'saturate(0.85)' }}>
+        <KenBurns file={file} depth={depth} seed={scene} frame={frame} length={length} />
+      </div>
+      <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(${wide ? 90 : 180}deg, ${bg(0.86)} 0%, ${bg(0.66)} 50%, ${bg(0.48)} 100%)` }} />
+      <div style={{ position: 'absolute', inset: 0, background: `radial-gradient(ellipse at 50% 50%, ${bg(0)} 40%, ${bg(0.6)} 100%)` }} />
     </div>
   )
 }
