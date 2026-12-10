@@ -55,4 +55,5 @@ def main():
         print(f'резкость оригинала {sharpness(ref):.1f}, мерцание {d:.2f}')
 
 
-main()
+if __name__ == '__main__':
+    main()
