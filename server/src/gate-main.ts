@@ -8,6 +8,7 @@ import { dirname } from 'node:path'
 import pg from 'pg'
 import { createPool, migrateUntilReady } from './db.ts'
 import { loadConfig } from './config.ts'
+import { loadPipelines } from './pipelines.ts'
 import { publishOffline } from './executor.ts'
 import { newMemory, tick, type GateIO } from './gate.ts'
 import { ComfyLive, comfyHttp, dbStore, gpuMemory, progressNotifier, systemdUnit } from './gate-io.ts'
@@ -80,7 +81,11 @@ const telemetry = await startTelemetry('sepia-gate', { attributes: { 'sepia.exec
 let snapshot: GateSnapshot | null = null
 let comfyUp = false
 const unobserve = telemetry ? observeGate(() => snapshot) : null
-const store = dbStore(pool, name)
+// Шаг 9в: спрос на карту gate делит по исполнителю — какие пайплайны запускают программу (`runner`), а не граф ComfyUI.
+// Каталог читается при старте, как у воркера: новый пайплайн-команда — перезапуск обоих.
+const catalog = await loadPipelines(config.pipelinesDir, config.minePipelinesDir)
+const commands = [...catalog.items.values()].filter((lp) => lp.pipeline.runner).map((lp) => lp.pipeline.id)
+const store = dbStore(pool, name, commands)
 const io: GateIO = {
   now: Date.now,
   log,

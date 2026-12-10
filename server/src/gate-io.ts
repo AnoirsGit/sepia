@@ -118,18 +118,22 @@ export function comfyHttp(base: string, port: number, exec?: Exec, comfyDir?: st
   }
 }
 
-/** Прогоны, у которых есть шаг в ComfyUI, чей результат ещё не собран: гасить ComfyUI нельзя — потеряется история задач. */
-export async function inflightRuns(pool: pg.Pool): Promise<number> {
+/**
+ * Прогоны, у которых есть шаг в ComfyUI, чей результат ещё не собран: гасить ComfyUI нельзя — потеряется история задач.
+ * Шаг прогона-команды (`commands`) — программа, а не задача ComfyUI: его история ComfyUI не нужна (шаг 9в).
+ */
+export async function inflightRuns(pool: pg.Pool, commands: string[] = []): Promise<number> {
   const { rows } = await pool.query<{ n: number }>(
-    `SELECT count(DISTINCT run_id)::int AS n FROM steps WHERE status IN ('submitting', 'submitted')`)
+    `SELECT count(DISTINCT s.run_id)::int AS n FROM steps s JOIN runs r ON r.id = s.run_id
+     WHERE s.status IN ('submitting', 'submitted') AND NOT (r.input->>'pipeline' = ANY($1::text[]))`, [commands])
   return rows[0]!.n
 }
 
-/** Всё, что gate читает и пишет в базе. */
-export function dbStore(pool: pg.Pool, name: string): GateIO['store'] {
+/** Всё, что gate читает и пишет в базе. `commands` — пайплайны-команды из каталога: спрос делится по исполнителю (шаг 9в). */
+export function dbStore(pool: pg.Pool, name: string, commands: string[] = []): GateIO['store'] {
   return {
     control: () => readControl(pool, name),
-    load: async () => ({ ...(await readLoad(pool)), inflight: await inflightRuns(pool) }),
+    load: async () => ({ ...(await readLoad(pool, commands)), inflight: await inflightRuns(pool, commands) }),
     ourJobs: (ids) => ourJobs(pool, ids),
     publish: (p) => publish(pool, name, p),
     clearUp: () => clearUp(pool, name),

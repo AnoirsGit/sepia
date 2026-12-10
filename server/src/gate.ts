@@ -212,7 +212,7 @@ export interface GateIO {
   log(m: string): void
   store: {
     control(): Promise<Control>
-    load(): Promise<{ demand: number; busy: number; inflight?: number }>
+    load(): Promise<Load>
     ourJobs(ids: string[]): Promise<Map<string, { runId: string; seq: number }>>
     publish(p: Publish): Promise<void>
     clearUp(): Promise<void>

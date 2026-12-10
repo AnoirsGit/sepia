@@ -138,13 +138,22 @@ export async function readControl(pool: pg.Pool, name: string): Promise<Control>
   return { desired: r?.desired ?? 'auto', desiredAtMs: r?.desired_at?.getTime() ?? null, holdUntilMs: r?.hold_until?.getTime() ?? null }
 }
 
-/** Сколько прогонов ждёт или идёт (спрос на карту) и сколько из них держат живую аренду (идут прямо сейчас). */
-export async function readLoad(pool: pg.Pool): Promise<{ demand: number; busy: number }> {
-  const { rows } = await pool.query<{ demand: number; busy: number }>(
+/**
+ * Сколько прогонов ждёт или идёт (спрос на карту) и сколько из них держат живую аренду (идут прямо сейчас).
+ * Шаг 9в: сколько из них — прогоны-команды (`commands` — их пайплайны) и первая ли в очереди команда. «Первая» — та,
+ * что идёт сейчас, а если никто не идёт — самая старая: её возьмёт `claim` (lease.ts, тот же порядок по created_at).
+ */
+export async function readLoad(pool: pg.Pool, commands: string[] = []): Promise<{ demand: number; busy: number; command: { demand: number; head: boolean } }> {
+  const { rows } = await pool.query<{ demand: number; busy: number; cmd: number; head: boolean }>(
     `SELECT count(*)::int AS demand,
-            count(*) FILTER (WHERE status IN ('running', 'cancelling') AND lease_until >= now())::int AS busy
-     FROM runs WHERE status IN ('queued', 'running', 'cancelling')`)
-  return rows[0]!
+            count(*) FILTER (WHERE live)::int AS busy,
+            count(*) FILTER (WHERE cmd)::int AS cmd,
+            COALESCE((array_agg(cmd ORDER BY live DESC, created_at, id))[1], false) AS head
+     FROM (SELECT input->>'pipeline' = ANY($1::text[]) AS cmd,
+                  COALESCE(status IN ('running', 'cancelling') AND lease_until >= now(), false) AS live, created_at, id
+           FROM runs WHERE status IN ('queued', 'running', 'cancelling')) q`, [commands])
+  const r = rows[0]!
+  return { demand: r.demand, busy: r.busy, command: { demand: r.cmd, head: r.head } }
 }
 
 /** Какие из этих номеров задач — наши шаги: номер лежит в steps.provider_job_id. */
