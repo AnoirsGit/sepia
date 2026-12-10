@@ -3,7 +3,7 @@
 // Готовая картинка с тем же ключом (стиль, промпт, seed) второй раз не рисуется: журнал — art/manifest.json.
 // Каждую картинку смотрят глазами рядом с текстом сцены и ставят оценку (`--rate`); брак ниже 4 следующий прогон
 // перерисует с другим seed. `--depth` считает карты глубины для параллакса (процессор, карта не нужна).
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { buildGraph, imageKey, lintPrompt, runComfy, waitQueueEmpty, type ArtStyle } from '../art/comfy.ts'
@@ -80,7 +80,9 @@ async function main() {
     for (const { beat } of images) {
       const png = join(artDir, beat.file)
       if (!(await exists(png))) continue
-      if (!values.force && (await exists(join(artDir, depthFile(beat.file))))) continue
+      // Карта старше картинки — картинку перерисовали после неё (брак), карта от старой: считаем заново.
+      const fresh = await Promise.all([stat(png), stat(join(artDir, depthFile(beat.file)))]).then(([p, d]) => d.mtimeMs >= p.mtimeMs, () => false)
+      if (!values.force && fresh) continue
       pairs.push(png, join(artDir, depthFile(beat.file)))
     }
     if (pairs.length === 0) return console.log('карты глубины: всё уже посчитано')
