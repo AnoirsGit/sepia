@@ -99,6 +99,7 @@
     "node": "Save",
     "input": "filename_prefix"
   },
+  "expect": {"count": 1, "aspect": true, "durationFromInput": true, "hasAudio": "input", "notBlack": true, "notIdenticalToInput": true, "tolerance": 0.03},
   "vramGb": 13,
   "estSeconds": 130,
   "models": [

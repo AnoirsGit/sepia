@@ -317,6 +317,50 @@ export async function writeStep(
 }
 
 /**
+ * Повтор шага по `bad_output` (шаг 13в): запись ДО новой отправки, под ограждающим номером, одной транзакцией.
+ *
+ *  - Секунды карты плохой попытки списываются (карта работала) — но только если прогон после этого не выходит за бюджет.
+ *    Бронь шага остаётся одна, повтор живёт в ней же (правило 6): не влезло — `over`, и шаг падает без повтора.
+ *  - Шаг возвращается в `pending`, номер задачи стирается, `output_retries` растёт. Прежняя задача закончена, её файл
+ *    отвергнут: задачи в полёте у шага нет. Поэтому следующая отправка пойдёт новым номером (submissions + 1) с записью
+ *    намерения, как любая (шаг 2), а не сверкой со старой задачей, которая снова отдала бы тот же плохой файл.
+ *  - Событие `step.retried` с причиной и новым сидом.
+ *
+ * Воркер умер после этой записи — следующий видит `pending` без номера и `output_retries = 1`: строит граф повтора и шлёт
+ * его один раз. Умер до неё — следующий сверяется со старой задачей, получает тот же плохой файл и приходит сюда же.
+ * `lost` — аренда не наша.
+ */
+export async function retryStep(pool: pg.Pool, lease: Lease, seq: number, gpuSeconds: number, payload: Record<string, unknown>): Promise<'ok' | 'over' | 'lost'> {
+  const c = await pool.connect()
+  try {
+    await c.query('BEGIN')
+    const r = await c.query(
+      `UPDATE runs SET spent_credits = spent_credits + $4, updated_at = now()
+       WHERE id = $1 AND lease_owner = $2 AND attempt = $3
+         AND spent_credits + $4 <= budget_credits`, // ← бронь шага уже в spent: повтор проходит, только если она ещё влезает
+      [lease.runId, lease.owner, lease.attempt, Math.ceil(gpuSeconds)],
+    )
+    if (r.rowCount !== 1) {
+      const mine = await c.query('SELECT 1 FROM runs WHERE id = $1 AND lease_owner = $2 AND attempt = $3', [lease.runId, lease.owner, lease.attempt])
+      await c.query('COMMIT')
+      return mine.rowCount ? 'over' : 'lost'
+    }
+    await c.query(
+      `UPDATE steps SET status = 'pending', provider_job_id = NULL, error = NULL, failure = NULL,
+         output_retries = output_retries + 1, updated_at = now()
+       WHERE run_id = $1 AND seq = $2`, [lease.runId, seq])
+    await addEvent(c, lease.runId, 'step.retried', { seq, ...payload })
+    await c.query('COMMIT')
+    return 'ok'
+  } catch (e) {
+    await c.query('ROLLBACK')
+    throw e
+  } finally {
+    c.release()
+  }
+}
+
+/**
  * Записать в журнал шаг плана (seq 0, вид `plan`) — один раз на прогон, под тем же ограждающим номером, что и writeStep.
  * Возвращает то, что лежит в журнале ПОСЛЕ записи: если план уже записал прежний воркер, вернётся его план, а не наш
  * (ON CONFLICT DO NOTHING). null — аренды больше нет.

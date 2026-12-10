@@ -18,6 +18,7 @@ import { LiveHub, listenProgress } from '../src/live.ts'
 import { progressNotifier } from '../src/gate-io.ts'
 import { RunPaused, clockOf, clearExpiredHold, gateHold, gateReadiness, publish, readControl, readRow, setDesired, setHold, viewOf, type Publish } from '../src/executor.ts'
 import { repoPipelines } from './helpers.ts'
+import { upscaledPng } from './fake-comfy.ts'
 import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
@@ -171,7 +172,7 @@ async function instantComfy() {
       return json({ prompt_id: p.prompt_id })
     }
     if (url.pathname.startsWith('/history/')) { const id = url.pathname.slice(9); return json(history.has(id) ? { [id]: history.get(id) } : {}) }
-    if (url.pathname === '/view') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(PNG) }
+    if (url.pathname === '/view') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(upscaledPng()) } // вход — PNG 1×1: честный ×4 (шаг 13в)
     json({}, 404)
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))

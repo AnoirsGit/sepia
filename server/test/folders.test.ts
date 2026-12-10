@@ -16,6 +16,7 @@ import { executeRun } from '../src/execute.ts'
 import { makeQuote } from '../src/quote.ts'
 import { ComfyClient } from '../src/providers/comfy.ts'
 import { repoPipelines } from './helpers.ts'
+import { upscaledPng, uploadedBytes } from './fake-comfy.ts'
 import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
@@ -219,6 +220,7 @@ test('хеш оценки зависит от размера и времени �
 async function fakeComfy() {
   const prompts: any[] = []
   const uploads: Array<{ name: string; bytes: number }> = []
+  let input: Buffer | null = null // последний загруженный файл: из него честный результат (шаг 13в)
   let n = 0
   const server: Server = createServer(async (req, res) => {
     const chunks: Buffer[] = []
@@ -229,6 +231,7 @@ async function fakeComfy() {
     if (url.pathname === '/upload/image') {
       const name = /filename="([^"]+)"/.exec(body.toString('latin1'))?.[1] ?? 'x.png'
       uploads.push({ name, bytes: body.length })
+      input = uploadedBytes(body)
       return json({ name, subfolder: 'sepia', type: 'input' })
     }
     if (url.pathname === '/prompt') {
@@ -251,7 +254,7 @@ async function fakeComfy() {
       const at = Date.now()
       return json({ [id]: { status: { status_str: 'success', completed: true, messages: [['execution_start', { timestamp: at - 1000 }], ['execution_success', { timestamp: at }]] }, outputs: { [saveId]: { images: [{ filename: `${id}.png`, subfolder: save.inputs.filename_prefix, type: 'output' }] } } } })
     }
-    if (url.pathname === '/view') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(PNG) }
+    if (url.pathname === '/view') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(upscaledPng(input)) } // честный ×4 последнего входа (шаг 13в)
     res.writeHead(404); res.end('{}')
   })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))

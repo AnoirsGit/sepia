@@ -61,7 +61,7 @@ test('два файла × два варианта: четыре шага гот
     const detail = (await getRun(db.pool, run.id))!
     assert.deepEqual(detail.steps.map((s) => s.status), ['succeeded', 'succeeded', 'succeeded', 'succeeded'])
     assert.deepEqual(detail.steps.map((s) => s.result!.path), ['проба/a__4x-UltraSharp.png', 'проба/a__RealESRGAN_x2plus.png', 'проба/b__4x-UltraSharp.png', 'проба/b__RealESRGAN_x2plus.png'])
-    assert.deepEqual([detail.steps[0]!.result!.width, detail.steps[0]!.result!.gpuSeconds], [1, 2.5])
+    assert.deepEqual([detail.steps[0]!.result!.width, detail.steps[0]!.result!.gpuSeconds], [4, 2.5], 'вход 1×1 — честный апскейл подделки 4×4 (шаг 13в)')
     assert.equal(detail.run.spentCredits, 12, '4 шага по 2,5 с карты, каждый вверх до 3')
     assert.deepEqual((await readdir(join(dataDir, 'outputs', 'проба'))).sort(), ['a__4x-UltraSharp.png', 'a__RealESRGAN_x2plus.png', 'b__4x-UltraSharp.png', 'b__RealESRGAN_x2plus.png'])
     assert.deepEqual(comfy.prompts.map((p) => p.prompt['2'].inputs.model_name), ['4x-UltraSharp.pth', 'RealESRGAN_x2plus.pth', '4x-UltraSharp.pth', 'RealESRGAN_x2plus.pth'])

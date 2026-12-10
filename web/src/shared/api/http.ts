@@ -36,7 +36,7 @@ const json = (body: unknown): RequestInit => ({
 // Все типы событий: именованные SSE-события не попадают в onmessage, их нужно слушать по имени.
 const EVENT_TYPES: RunEvent['type'][] = [
   'run.queued', 'run.claimed', 'run.waiting_comfy', 'run.comfy_back', 'run.reclaimed', 'run.planned', 'step.cancelled', 'step.submitted', 'step.progress', 'step.succeeded',
-  'step.failed', 'step.skipped', 'step.unknown', 'step.reconciled', 'run.waiting_approval', 'run.approved', 'approval.granted', 'approval.used',
+  'step.failed', 'step.skipped', 'step.unknown', 'step.reconciled', 'step.retried', 'run.waiting_approval', 'run.approved', 'approval.granted', 'approval.used',
   'run.cancel_requested', 'run.cancelled', 'run.succeeded', 'run.failed',
 ]
 

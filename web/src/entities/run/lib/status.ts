@@ -65,6 +65,7 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
     case 'step.skipped': return `шаг ${seq} пропущен: ${payload.reason ?? 'имя занято'}`
     case 'step.unknown': return `шаг ${seq}: ответ потерялся, исход неизвестен`
     case 'step.reconciled': return `шаг ${seq}: сверка нашла задачу у карты, заново не отправляю`
+    case 'step.retried': return `шаг ${seq}: файл не прошёл проверку${payload.reason ? ` (${payload.reason})` : ''} — считаю ещё раз с новым сидом`
     case 'step.cancelled': return `шаг ${seq} остановлен${Number(payload.gpuSeconds) > 0 ? `, карта успела отработать ${payload.gpuSeconds} с` : ', карта его не считала'}`
     case 'run.waiting_approval': return `жду согласия: ${payload.reason ?? 'цена выше лимита'}${typeof payload.credits === 'number' ? ` — нужно ${payload.credits} с карты, разрешено ${payload.budget ?? '?'}` : ''}`
     case 'run.approved': return `согласие получено${typeof payload.maxCredits === 'number' ? `: до ${payload.maxCredits} с карты` : ''}`

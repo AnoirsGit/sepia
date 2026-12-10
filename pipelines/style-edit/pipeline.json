@@ -139,6 +139,7 @@
     "node": "Save",
     "input": "filename_prefix"
   },
+  "expect": {"count": 1, "aspect": true, "notBlack": true, "notIdenticalToInput": true, "tolerance": 0.04},
   "vramGb": 14,
   "estSeconds": 45,
   "models": [

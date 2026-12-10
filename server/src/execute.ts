@@ -18,15 +18,23 @@
 // сервер записал в `run.queued`), под ним план, проверка согласия и по спану на шаг; в шаге — фазы: бронь, вход, сверка,
 // отправка, ожидание, остановка, сбор, расчёт по факту. Итог шага (статус, секунды карты, вид сбоя) пишет в его спан и в
 // метрики `mustWrite` — то единственное место, где шаг записывается с итогом. Без телеметрии всё это — пустой API.
+//
+// Шаг 13в («Проверка результата»): «готово» от ComfyUI — его слова, итог — файл. Прежде чем файл ляжет к человеку, он
+// открывается и сверяется с постусловиями пайплайна (`expect`, outputcheck.ts). Не сошлось — шаг `failed` с `bad_output`,
+// а не `succeeded`. Один повтор с новым сидом, если у пайплайна есть сид: повтор записывается в журнал до отправки
+// (`retryStep`), его сид и префикс файла выводятся из ключа шага и номера повтора — подобравший шаг воркер соберёт тот же
+// граф, и сверка шага 2 найдёт ту же задачу, а не поставит третью.
+import { createHash } from 'node:crypto'
 import { openAsBlob } from 'node:fs'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { SpanKind, type Attributes, type Span } from '@opentelemetry/api'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type pg from 'pg'
 import type { Failure, Media, NewRun } from '../../shared/types.ts'
 import type { Config } from './config.ts'
-import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
-import { journalPlan, NeedsApproval, parkForApproval, reserve, RunCancelled, SETTLED, useApproval, writeStep, type Lease } from './lease.ts'
+import { mainFileParam, type Catalog, type LoadedPipeline, type Workflow } from './pipelines.ts'
+import { journalPlan, NeedsApproval, parkForApproval, reserve, retryStep, RunCancelled, SETTLED, useApproval, writeStep, type Lease } from './lease.ts'
 import { estimateSteps, runHash, shapeSteps, type StepShape } from './estimate.ts'
 import { itemOf, type RunInput } from './runs.ts'
 import { insertLoras } from './loras.ts'
@@ -41,6 +49,7 @@ import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
 import { probeVideo } from './probe.ts'
+import { checkOutput, type CheckFile, type Checked } from './outputcheck.ts'
 import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
 import { RunPaused } from './executor.ts'
@@ -298,7 +307,8 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
       await inStep(d, s.seq, {}, async () => {
         try {
           const settled = await stopAtProvider(d, lease, s.seq, fresh.rows[0]?.provider_job_id ?? null, alive)
-          if (settled) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, settled, alive) // успела досчитаться — результат не теряем
+          // Успела досчитаться — результат не теряем; проверяется он как любой (шаг 13в), повтора нет: нажат «Стоп».
+          if (settled) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, settled, alive, null, await checkInputOf(d, lp, input, itemOf(input, s.seq).item))
         } catch (e) {
           if (e instanceof LeaseLost || e instanceof ComfyUnreachable) throw e
           if (e instanceof StopUnconfirmed) { await mustWrite(d, lease, s.seq, { status: 'unknown', error: e.message, failure: 'outcome_unknown' }, { type: 'step.unknown', payload: { reason: e.message, failure: 'outcome_unknown' } }); throw e }
@@ -507,6 +517,41 @@ class StepUnknown extends Error {}
 const MAX_SUBMISSIONS = 3
 
 /**
+ * Сколько раз шаг пересчитывается с новым сидом, если выход не прошёл проверку (шаг 13в). Один: плохой выход на том же
+ * сиде случаен редко, а второй подряд — скорее граф или модель, и платить за третий раз нечем это доказывать.
+ */
+const MAX_OUTPUT_RETRIES = 1
+
+/**
+ * Сид повтора номер `n` (шаг 13в): из ключа шага, как номер задачи (stepid.ts). Не из часов и не случайный: воркер,
+ * подобравший шаг посреди повтора, посчитает тот же сид, соберёт тот же граф — и сверка найдёт ту задачу, что уже ушла.
+ * 32 бита: столько принимают сиды всех нод, что у нас есть.
+ */
+export function retrySeed(idempotencyKey: string, n: number): number {
+  return createHash('sha256').update(`${idempotencyKey}:retry:${n}`).digest().readUInt32BE(0)
+}
+
+/** Где на диске лежит входной файл: `fs:` — сверяем с тем, что видели при постановке; загруженный — из uploads через guard. */
+function inputReal(d: ExecDeps, input: RunInput, ours: string): Promise<string> {
+  return isFsItem(ours)
+    ? openFsInput(d.config.roots, ours, input.fsMeta?.[ours]).then((x) => x.real)
+    : readablePath(join(d.config.dataDir, 'uploads'), ours)
+}
+
+/** Вход шага, с которым сверяется выход (шаг 13в): файл параметра `each`, иначе первый файл-параметр. null — нет или не читается. */
+async function checkInputOf(d: ExecDeps, lp: LoadedPipeline, input: RunInput, item: string | number | null): Promise<CheckFile | null> {
+  const fp = mainFileParam(lp.pipeline)
+  if (!fp) return null
+  const ours = fp.name === lp.pipeline.each?.param ? item : input.params[fp.name]
+  if (typeof ours !== 'string') return null
+  try {
+    return { path: await inputReal(d, input, ours), kind: fp.type === 'video' ? 'video' : 'image' }
+  } catch {
+    return null // вход пропал после отправки — сверки «как у входа» не будет, и outputcheck это назовёт
+  }
+}
+
+/**
  * Расширения файла результата — по ноде, которую пайплайн назвал выходной (а не по любой ноде сохранения в графе:
  * в импортированных графах их бывает несколько, и тогда ждали бы не тот файл). null — класс не знаем, и «файла нет» доказать нечем.
  */
@@ -613,9 +658,7 @@ async function doStep(
       // Файл с этого ПК (fs:) — сверяем с тем, что видели при постановке; загруженный — берём из uploads через guard.
       let real: string
       try {
-        real = isFsItem(ours)
-          ? (await openFsInput(d.config.roots, ours, input.fsMeta?.[ours])).real
-          : await readablePath(join(d.config.dataDir, 'uploads'), ours)
+        real = await inputReal(d, input, ours)
       } catch (e) {
         throw new StepFailure('input_changed', `входной файл «${isFsItem(ours) ? fsBase(ours) : ours}»: ${e instanceof Error ? e.message : String(e)}`)
       }
@@ -630,37 +673,60 @@ async function doStep(
   }
   if (p.each && typeof item === 'number') values[p.each.param] = item // сиды
 
-  // Префикс файла результата — из номера прогона и шага: по нему находят файл шага, даже если ComfyUI забыл историю.
-  const prefix = `sepia/${lease.runId}/${seq}`
-  const wf = buildWorkflow(lp, input, values, prefix)
-  let tracked: Awaited<ReturnType<typeof startOrReconcile>>
-  for (let pass = 1; ; pass++) {
+  const checkIn = await checkInputOf(d, lp, input, item) // с ним сверяется выход (шаг 13в)
+  const seedParam = p.params.find((x) => x.type === 'seed')
+  const row = (await d.pool.query<{ output_retries: number; idempotency_key: string }>('SELECT output_retries, idempotency_key FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, seq])).rows[0]!
+  let retries = row.output_retries
+  for (;;) {
+    // Префикс файла результата — из номера прогона и шага: по нему находят файл шага, даже если ComfyUI забыл историю.
+    // У повтора по bad_output (шаг 13в) префикс свой (`-r1`) и сид новый: оба — из номера повтора, который лежит в журнале.
+    const prefix = `sepia/${lease.runId}/${seq}${retries ? `-r${retries}` : ''}`
+    const wf = buildWorkflow(lp, input, retries && seedParam ? { ...values, [seedParam.name]: retrySeed(row.idempotency_key, retries) } : values, prefix)
+    let tracked: Awaited<ReturnType<typeof startOrReconcile>>
+    for (let pass = 1; ; pass++) {
+      try {
+        tracked = await startOrReconcile(d, lp, lease, seq, wf, prefix, alive, budget.limitMs)
+        break
+      } catch (e) {
+        // Задача пропала, пока ждали (перезапуск): сверяемся заново, а не ждём вечно и не шлём вслепую.
+        if (e instanceof ComfyJobLost && pass < MAX_SUBMISSIONS + 1) { d.log?.(`шаг ${seq}: ${e.message} — сверяюсь`); continue }
+        // «Стоп», пока ждали задачу: гасим её и смотрим, чем кончилось. Досчиталась — идём дальше как с обычным результатом.
+        if (e instanceof StopRequested) {
+          const settled = await stopAtProvider(d, lease, seq, e.promptId, alive)
+          if (!settled) throw new StepStopped()
+          tracked = settled
+          break
+        }
+        // Срок шага вышел (урок 04, п. 7): это «стоп», который нажимает система. Путь тот же — погасить по номеру и взять
+        // итог у провайдера: успела досчитаться — результат берём, прервана — шаг `failed`, отработанное списано.
+        if (e instanceof StepDeadline) {
+          const why = `срок шага вышел: карта считала дольше ${Math.round(e.limitMs / 1000)} с при оценке ${budget.est} с`
+          const settled = await stopAtProvider(d, lease, seq, e.promptId, alive, { status: 'failed', error: why, failure: 'deadline' })
+          if (!settled) throw new StepOverdue(why)
+          tracked = settled
+          break
+        }
+        throw e
+      }
+    }
     try {
-      tracked = await startOrReconcile(d, lp, lease, seq, wf, prefix, alive, budget.limitMs)
-      break
+      await collect(d, lp, lease, root, seq, outPath, tracked, alive, budget.shape, checkIn)
+      return
     } catch (e) {
-      // Задача пропала, пока ждали (перезапуск): сверяемся заново, а не ждём вечно и не шлём вслепую.
-      if (e instanceof ComfyJobLost && pass < MAX_SUBMISSIONS + 1) { d.log?.(`шаг ${seq}: ${e.message} — сверяюсь`); continue }
-      // «Стоп», пока ждали задачу: гасим её и смотрим, чем кончилось. Досчиталась — идём дальше как с обычным результатом.
-      if (e instanceof StopRequested) {
-        const settled = await stopAtProvider(d, lease, seq, e.promptId, alive)
-        if (!settled) throw new StepStopped()
-        tracked = settled
-        break
-      }
-      // Срок шага вышел (урок 04, п. 7): это «стоп», который нажимает система. Путь тот же — погасить по номеру и взять
-      // итог у провайдера: успела досчитаться — результат берём, прервана — шаг `failed`, отработанное списано.
-      if (e instanceof StepDeadline) {
-        const why = `срок шага вышел: карта считала дольше ${Math.round(e.limitMs / 1000)} с при оценке ${budget.est} с`
-        const settled = await stopAtProvider(d, lease, seq, e.promptId, alive, { status: 'failed', error: why, failure: 'deadline' })
-        if (!settled) throw new StepOverdue(why)
-        tracked = settled
-        break
-      }
-      throw e
+      if (!(e instanceof StepFailure && e.failure === 'bad_output')) throw e
+      // Повтор (шаг 13в): только с новым сидом — без сида граф дал бы тот же файл; один раз; не после «Стоп».
+      if (!seedParam || d.stop?.()) throw e
+      if (retries >= MAX_OUTPUT_RETRIES) throw new StepFailure('bad_output', `${e.message} — и так после повтора с новым сидом`, e.gpuSeconds)
+      const seed = retrySeed(row.idempotency_key, retries + 1)
+      if (!alive()) throw new LeaseLost()
+      const r = await retryStep(d.pool, lease, seq, e.gpuSeconds, { reason: e.message, seed, gpuSeconds: Math.round(e.gpuSeconds * 10) / 10 })
+      if (r === 'lost') throw new LeaseLost()
+      if (r === 'over') throw new StepFailure('bad_output', `${e.message}; повтор с новым сидом не влез в бюджет прогона`, e.gpuSeconds)
+      d.stepSpans.get(seq)?.addEvent('sepia.step.retried', { 'sepia.step.seed': seed })
+      d.log?.(`шаг ${seq}: выход не прошёл проверку (${e.message}) — считаю ещё раз с сидом ${seed}`)
+      retries++
     }
   }
-  await collect(d, lp, lease, root, seq, outPath, tracked, alive, budget.shape)
 }
 
 /**
@@ -669,7 +735,7 @@ async function doStep(
  */
 async function collect(
   d: RunDeps, lp: LoadedPipeline, lease: Lease, root: Root, seq: number, outPath: string,
-  tracked: Tracked | { recovered: ComfyFile }, alive: () => boolean, shape: StepShape | null = null,
+  tracked: Tracked | { recovered: ComfyFile }, alive: () => boolean, shape: StepShape | null = null, input: CheckFile | null = null,
 ) {
   const p = lp.pipeline
   let file: ComfyFile | undefined
@@ -688,6 +754,12 @@ async function collect(
     const bytes = await d.comfy.download(file)
     // Подобранный файл мог дописаться не до конца (карту выключили посреди записи): картинку проверяем, не берём битую.
     if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)
+    // Шаг 13в: постусловия — до того, как файл ляжет к человеку. Не сошлось — не «готово», а `bad_output`; секунды карты
+    // этой попытки идут с ошибкой: карта работала. Чего проверить не смогли — в журнал воркера, шаг от этого не падает.
+    const verdict = await checkCollected(d, lp, lease, seq, file, bytes, input, 'recovered' in tracked ? null : tracked.outcome.files.length)
+    span.setAttributes({ 'sepia.check.bad': verdict.bad.length, 'sepia.check.skipped': verdict.skipped.length })
+    if (verdict.skipped.length) d.log?.(`шаг ${seq}: проверка выхода — не проверено: ${verdict.skipped.join('; ')}`)
+    if (verdict.bad.length) throw new StepFailure('bad_output', verdict.bad.join('; '), gpuSeconds)
     // Через guard: готовое не затирается (имя занял чужой файл — станет -2), симлинк наружу не пройдёт. Между этой
     // записью и записью «шаг готов» ниже — щель: умри воркер здесь, следующий придёт сюда же с теми же байтами, и
     // placeOnce узнает свой файл по содержимому, а не положит рядом второй (урок 03, п. 3).
@@ -704,6 +776,24 @@ async function collect(
     : `/api/fs/file?root=${encodeURIComponent(root.id)}&path=${encodeURIComponent(outPath)}`
   const result = { url, path: outPath, ...(root.id === 'outputs' ? {} : { root: root.id }), gpuSeconds: Math.round(done.gpuSeconds * 10) / 10, ...media, ...(shape ? { est: shape } : {}) }
   await mustWrite(d, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~'), ...(recovered ? { recovered: true } : {}) } }, done.gpuSeconds)
+}
+
+/**
+ * Проверить скачанный файл (шаг 13в). ffmpeg читает файл с диска, поэтому при `expect` байты кладутся во временный файл
+ * `data/checks/` — не в папку результатов: плохой файл к человеку не попадает — и после проверки он удаляется.
+ */
+async function checkCollected(d: RunDeps, lp: LoadedPipeline, lease: Lease, seq: number, file: ComfyFile, bytes: Uint8Array, input: CheckFile | null, files: number | null): Promise<Checked> {
+  const kind = lp.pipeline.kind === 'video' ? 'video' : 'image'
+  if (!lp.pipeline.expect || bytes.length === 0) return checkOutput(lp.pipeline.expect, { path: '', kind, bytes }, input, { files }) // хватит размера
+  const dir = join(d.config.dataDir, 'checks')
+  await mkdir(dir, { recursive: true })
+  const tmp = join(dir, `${lease.runId}-${seq}${extname(file.filename)}`)
+  await writeFile(tmp, bytes)
+  try {
+    return await checkOutput(lp.pipeline.expect, { path: tmp, kind, bytes }, input, { files })
+  } finally {
+    await rm(tmp, { force: true })
+  }
 }
 
 async function mediaOf(kind: string, abs: string, bytes: Uint8Array): Promise<Media> {

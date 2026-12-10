@@ -54,6 +54,25 @@ function pngChunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([head, data, crc])
 }
 
+/** Детерминированный «шум» 0..1 по координатам: у текстуры появляются мелкие детали без Math.random. */
+const hash01 = (x: number, y: number) => { let h = (x * 374761393 + y * 668265263) ^ 0x5bd1e995; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967295 }
+/** Яркость «снимка с деталями» (48..208): волны плюс шум на уровне пикселя. Вход шага 13в и основа «годного» выхода. */
+export const texture = (x: number, y: number) => 128 + 35 * Math.sin(x * 0.9 + y * 0.3) + 30 * Math.cos(y * 1.3 - x * 0.2) + (hash01(x, y) - 0.5) * 30
+/** Гладкая картинка без шума на уровне пикселя (небо, градиент): её бикубическая копия совпадает со входом почти точно. */
+export const smooth = (x: number, y: number) => 128 + 60 * Math.sin(x * 0.15) * Math.cos(y * 0.2)
+
+/**
+ * Серый PNG w×h, который открывает любой декодер (ffmpeg в том числе): у каждой строки фильтр 0, яркость — `px(x, y)`.
+ * Нужен шагу 13в: проверка выхода смотрит на пиксели, а не только на заголовок.
+ */
+export function grayPng(w: number, h: number, px: (x: number, y: number) => number): Buffer {
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8 // 8 бит, тип цвета 0 — серый
+  const raw = Buffer.alloc((w + 1) * h)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw[y * (w + 1) + 1 + x] = Math.max(0, Math.min(255, Math.round(px(x, y))))
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk('IHDR', ihdr), pngChunk('IDAT', deflateSync(raw)), pngChunk('IEND', Buffer.alloc(0))])
+}
+
 /** Настоящий целый PNG w×h (серый, 8 бит): с шага 6б загрузка и входы `fs:` проверяют картинку целиком, подделок из пары байт больше нет. */
 export function wholePng(w = 64, h = 64): Buffer {
   const ihdr = Buffer.alloc(13)

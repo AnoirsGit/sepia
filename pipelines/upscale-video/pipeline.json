@@ -47,6 +47,7 @@
     "node": "Save",
     "input": "filename_prefix"
   },
+  "expect": {"count": 1, "scale": [2, 4], "durationFromInput": true, "hasAudio": "input", "notBlack": true, "notIdenticalToInput": true, "tolerance": 0.01},
   "vramGb": 4,
   "estSeconds": 60,
   "models": [

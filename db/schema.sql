@@ -35,6 +35,7 @@ CREATE TABLE steps (
   submissions      integer NOT NULL DEFAULT 0,     -- сколько раз шаг отправляли в ComfyUI; из него и ключа — prompt_id (миграция 002)
   reserved_credits integer NOT NULL DEFAULT 0,     -- бронь под шаг, ещё не пересчитанная по факту (миграция 005)
   failure          text,                            -- вид сбоя из закрытого списка у failed и unknown (миграция 006)
+  output_retries   integer NOT NULL DEFAULT 0,     -- сколько раз шаг пересчитан с новым сидом из-за bad_output (миграция 007)
   updated_at       timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (run_id, seq)
 );

@@ -3,7 +3,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { TASKS, type Pipeline } from '../../shared/types.ts'
+import { TASKS, type Pipeline, type PipelineParam } from '../../shared/types.ts'
 import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
 import { familyFromName } from './families.ts'
@@ -35,6 +35,19 @@ const presetSchema = z.object({
 
 const slug = z.string().regex(/^[a-z0-9_-]{1,40}$/)
 
+// Постусловия результата (шаг 13в). Строгий объект: опечатка («notBlak») — ошибка описания, а не проверка, которая тихо не идёт.
+const expectSchema = z.strictObject({
+  count: z.number().int().positive().optional(),
+  minWidth: z.number().int().positive().optional(),
+  aspect: z.boolean().optional(),
+  scale: z.union([z.number().positive(), z.array(z.number().positive()).min(1)]).optional(),
+  durationFromInput: z.boolean().optional(),
+  hasAudio: z.union([z.boolean(), z.literal('input')]).optional(),
+  notBlack: z.boolean().optional(),
+  notIdenticalToInput: z.boolean().optional(),
+  tolerance: z.number().positive().max(0.5).optional(),
+})
+
 // Строки «Модель» (шаг 6в). Строгие объекты: опечатка в ключе («valeu») — ошибка описания, а не тихо пропавшее значение.
 const modelChoiceSchema = z.strictObject({ id: slug, label: z.string().min(1), hint: z.string(), value: z.string().min(1).optional() })
 const diskChoiceSchema = z.strictObject({ disk: z.literal(true), notes: z.record(z.string(), z.string()).optional() })
@@ -54,6 +67,7 @@ export const pipelineSchema = z.object({
   presets: z.array(presetSchema).optional(),
   lora: z.object({ family: z.string().regex(/^[a-z0-9_-]{1,40}$/), after: z.string().min(1) }).optional(),
   output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
+  expect: expectSchema.optional(),
   vramGb: z.number(),
   estSeconds: z.number(),
   models: z.array(z.string()),
@@ -107,6 +121,29 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }
   errors.push(...checkChoices(p))
+  errors.push(...checkExpect(p))
+  return errors
+}
+
+/** Вход, с которым сверяется выход (шаг 13в): файл параметра `each`, иначе первый параметр-файл. Нет файлов — undefined. */
+export function mainFileParam(p: Pipeline): PipelineParam | undefined {
+  const files = p.params.filter((x) => x.type === 'image' || x.type === 'video')
+  return files.find((x) => x.name === p.each?.param) ?? files[0]
+}
+
+/** Постусловия сходятся с пайплайном (шаг 13в): сверкам «как у входа» нужен входной файл, длине и звуку — видео. */
+export function checkExpect(p: Pipeline): string[] {
+  const e = p.expect
+  if (!e) return []
+  const errors: string[] = []
+  const relative = [
+    e.aspect && 'aspect', e.scale !== undefined && 'scale', e.durationFromInput && 'durationFromInput',
+    e.hasAudio === 'input' && 'hasAudio', e.notIdenticalToInput && 'notIdenticalToInput',
+  ].filter((x): x is string => Boolean(x))
+  const main = mainFileParam(p)
+  if (relative.length && !main) errors.push(`expect: ${relative.join(', ')} сверяют выход со входом, а входного файла (параметра image или video) у пайплайна нет`)
+  if ((e.durationFromInput || e.hasAudio) && p.kind !== 'video') errors.push(`expect: durationFromInput и hasAudio — только у видео, а пайплайн вида «${p.kind}»`)
+  if (e.durationFromInput && main && main.type !== 'video') errors.push('expect: durationFromInput сверяет длину со входом, а вход — не видео')
   return errors
 }
 
