@@ -81,7 +81,17 @@ function startWorker(e: Record<string, string>, name: string) {
   child.stdout!.on('data', (b: Buffer) => { out += b.toString() })
   child.stderr!.on('data', (b: Buffer) => { out += b.toString() })
   const exited = new Promise<void>((r) => child.once('exit', () => { started.delete(child); r() }))
-  return { log: () => out, stop: async () => { child.kill('SIGTERM'); await exited } }
+  return {
+    log: () => out,
+    stop: async () => { child.kill('SIGTERM'); await exited },
+    /** SIGTERM и ждать выхода не дольше `ms`. Не вышел — SIGKILL (тест не висит) и false. */
+    stopWithin: async (ms: number) => {
+      child.kill('SIGTERM')
+      const ok = await Promise.race([exited.then(() => true), sleep(ms).then(() => false)])
+      if (!ok) { child.kill('SIGKILL'); await exited }
+      return ok
+    },
+  }
 }
 /** Прогон так, как его видит клиент: `GET /runs/:id`. */
 async function seen(id: string): Promise<RunDetail> {
@@ -517,5 +527,84 @@ test('ШАГ 9в: памяти вдоволь и со своей програм�
     assert.equal((await seen(say.id)).run.attempt, 1)
   } finally {
     await w.stop()
+  }
+})
+
+/**
+ * Голос из двух фраз по 1,5 с; во время первой подставной gate снимает «занято 15 из 16» (в снимке и своя программа) —
+ * и замолкает. Перед второй фразой воркер ждёт снимка после неё, а нового не будет. Возвращает прогон и воркера.
+ */
+async function waitingForSnapshot(tag: string, staleS: string) {
+  const name = `9в-${tag}-${process.pid}`
+  let used = 1024 // до фразы памяти вдоволь: прогон берут
+  const stopGate = fakeGate(name, 'sleeping', () => used, 300)
+  const say = await speech(['Раз.', 'Два слова.'], 1500, tag)
+  const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: staleS }), tag)
+  assert.ok(await until(async () => (await seen(say.id)).steps[0]?.status === 'submitted', 10_000), w.log())
+  used = 15_360
+  await sleep(700) // gate успел снять «не хватает» во время фразы
+  await stopGate()
+  return { say, w, silentAt: Date.now() }
+}
+const cancel = async (id: string) => {
+  const app = buildApp({ config: loadConfig(env()), catalog, pool: db!.pool })
+  const res = await app.inject({ method: 'POST', url: `/runs/${id}/cancel` })
+  assert.ok(res.statusCode === 200 || res.statusCode === 202, res.body)
+}
+
+test('ШАГ 9в: gate затих после снимка «не хватает», снятого во время фразы, — прогон отпущен с «gate молчит» в пределах GATE_STALE_S', { timeout: 60_000 }, async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const { say, w, silentAt } = await waitingForSnapshot('затих', '3')
+  try {
+    const why = 'память карты неизвестна — gate молчит'
+    assert.ok(await until(async () => { const r = await seen(say.id); return r.run.status === 'queued' && r.run.reason === why }, 10_000),
+      `${JSON.stringify((await seen(say.id)).run)}\n${w.log()}`)
+    assert.ok(Date.now() - silentAt < 3000 + 2000, `отпущен через ${Date.now() - silentAt} мс после последнего снимка, GATE_STALE_S = 3 с`)
+    const r = await seen(say.id)
+    assert.deepEqual(r.steps.map((s) => s.status), ['succeeded', 'pending'])
+    assert.equal(r.run.attempt, 1)
+    assert.deepEqual(attemptsOf(say.id), ['1-1'], 'вторую фразу не запускали')
+  } finally {
+    await w.stopWithin(10_000)
+  }
+})
+
+test('ШАГ 9в: воркер остановили (SIGTERM), пока он ждёт свежий снимок памяти, — выходит за секунды и отпускает прогон', { timeout: 60_000 }, async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  // GATE_STALE_S = 600: молчание gate воркер признал бы через 10 минут — столько же висела бы его остановка.
+  const { say, w } = await waitingForSnapshot('sigterm', '600')
+  try {
+    assert.ok(await until(async () => (await seen(say.id)).steps[0]?.status === 'succeeded', 10_000), w.log())
+    await sleep(500) // воркер уже ждёт снимка
+    const t0 = Date.now()
+    assert.ok(await w.stopWithin(10_000), `воркер не вышел за 10 с после SIGTERM:\n${w.log()}`)
+    assert.ok(Date.now() - t0 < 5000, `вышел за ${Date.now() - t0} мс`)
+    const r = await seen(say.id)
+    assert.equal(r.run.status, 'queued', 'прогон отпущен, а не брошен с живой арендой')
+    assert.equal(r.run.reason, 'память карты не проверена — воркер остановлен')
+    assert.deepEqual(r.steps.map((s) => s.status), ['succeeded', 'pending'])
+    assert.deepEqual(attemptsOf(say.id), ['1-1'], 'вторую фразу не запускали')
+  } finally {
+    await w.stopWithin(10_000)
+  }
+})
+
+test('ШАГ 9в: «Стоп», пока воркер ждёт свежий снимок памяти, — прогон остановлен за секунды, вторая фраза не запускалась', { timeout: 60_000 }, async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const { say, w } = await waitingForSnapshot('стоп', '600')
+  try {
+    assert.ok(await until(async () => (await seen(say.id)).steps[0]?.status === 'succeeded', 10_000), w.log())
+    await sleep(500)
+    await cancel(say.id)
+    assert.ok(await until(async () => (await seen(say.id)).run.status === 'cancelled', 10_000), `${JSON.stringify((await seen(say.id)).run)}\n${w.log()}`)
+    const r = await seen(say.id)
+    assert.equal(r.steps[0]!.status, 'succeeded', 'готовая фраза осталась готовой')
+    assert.notEqual(r.steps[1]!.status, 'succeeded')
+    assert.deepEqual(attemptsOf(say.id), ['1-1'], 'вторую фразу не запускали')
+  } finally {
+    await w.stopWithin(10_000)
   }
 })
