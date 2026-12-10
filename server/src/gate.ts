@@ -144,7 +144,7 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
     }
   } else {
     next.freed = false
-    const wanted = i.load.demand > 0 || up
+    const wanted = comfyDemand > 0 || up // одна команда в очереди ComfyUI не будит: он отнял бы у неё память
     const foreign = (c.listenerPid != null && c.listenerPid !== u.mainPid) || (c.starterPids ?? []).some((p) => p !== u.mainPid)
     const alive = u.active === 'activating' || u.active === 'active' || m.startPending // вызов start ещё не вернулся — службу уже просили
     if (!u.installed) {
