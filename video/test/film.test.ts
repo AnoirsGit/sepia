@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { FilmProps, LessonManifest, PlatformProfile, VoiceTrack } from '../src/contract.ts'
-import { splitCaptions } from '../src/film/captions.ts'
+import { glueWeakWords, splitCaptions } from '../src/film/captions.ts'
 import { filmFrames, planFilm } from '../src/film/plan.ts'
 import { highlightedLines } from '../src/remotion/highlight.ts'
 import manifestJson from './fixtures/demo-lesson.manifest.json' with { type: 'json' }
@@ -46,7 +46,7 @@ test('рилс 1: сцена 1 обрезана своей репликой, з�
   assert.equal(props.overlay, manifest.reels[0].caption)
   const first = props.scenes[0].captions
   assert.ok(!first.some((c) => c.text.includes('И сразу вопрос')))
-  assert.equal(first.at(-1)?.text, 'компьютер хранит дроби.')
+  assert.equal(first.at(-1)?.text, 'как компьютер хранит дроби.')
 })
 
 test('субтитры каждой сцены покрывают звук без дыр и складываются в текст куска', () => {
@@ -86,6 +86,40 @@ test('splitCaptions: длинное предложение режется под
     { text: 'пять.', from: 40, to: 50 },
     { text: 'Шесть!', from: 50, to: 60 },
   ])
+})
+
+test('субтитры режутся по смыслу: на знаке препинания, без висящего предлога и без одного слова в показе', () => {
+  const texts = (narration: string, max: number) => splitCaptions(narration, 100, max).map((c) => c.text)
+  // Первый ролик о sepia, сцена 4: показ кончался на «из своего», а «кэша в памяти.» висело отдельно.
+  assert.deepEqual(texts('Второй раз видеокарта считала ноль секунд: ComfyUI отдал седьмую картинку из своего кэша в памяти.', 12), [
+    'Второй раз видеокарта считала ноль секунд:',
+    'ComfyUI отдал седьмую картинку из своего кэша в памяти.',
+  ])
+  // 13 слов при пределе 12 — два ровных показа, а не 12 + 1.
+  const thirteen = texts('раз два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать', 12)
+  assert.deepEqual(thirteen.map((t) => t.split(' ').length), [7, 6])
+  // Рилс, по 4 слова: ни один показ не кончается предлогом или союзом и не состоит из одного слова.
+  for (const narration of [
+    'Правило: после падения сначала спроси ComfyUI про номер, потом шли.',
+    'Сложи в Python одну десятую и две десятых.',
+    'Воркер убит на седьмой картинке из двадцати в архиве.',
+  ]) {
+    const cues = texts(narration, 4)
+    assert.equal(cues.join(' '), narration)
+    for (const cue of cues) {
+      const words = cue.split(' ')
+      assert.ok(words.length <= 4, cue)
+      assert.ok(!/^(в|на|из|и|а|после|про|по)$/i.test(words.at(-1)!), `показ «${cue}» кончается служебным словом`)
+    }
+    assert.ok(cues.every((c) => c.split(' ').length > 1) || narration.split(' ').length < 2, `одно слово в показе: ${cues.join(' | ')}`)
+  }
+})
+
+test('перенос строки субтитра: предлог и союз держатся за следующее слово, тире — за предыдущее', () => {
+  const nb = '\u00a0'
+  assert.equal(glueWeakWords('кэш в памяти и на диске'), `кэш в${nb}памяти и${nb}на${nb}диске`)
+  assert.equal(glueWeakWords('дубль был — работы не было'), `дубль был${nb}— работы не${nb}было`)
+  assert.equal(glueWeakWords('Считай задачи у исполнителя'), `Считай задачи у${nb}исполнителя`)
 })
 
 test('ошибки плана называют причину', () => {

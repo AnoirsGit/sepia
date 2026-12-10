@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { AbsoluteFill, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { CaptionCue, CodeBlock, FilmProps, FilmScene } from '../contract.ts'
 import { sceneBricks } from '../film/bricks.ts'
+import { glueWeakWords } from '../film/captions.ts'
 import { spokenWords } from '../film/timing.ts'
 import { ArtView } from './Art.tsx'
 import { BrickBody } from './Bricks.tsx'
@@ -243,6 +244,8 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
                 fontWeight: 600,
                 lineHeight: 1.25,
                 textAlign: 'center',
+                // Две строки — ровные по длине, а не полная и огрызок: так перенос ложится ближе к середине фразы.
+                textWrap: 'balance',
               }}
             >
               <CueText cue={cue} frame={frame} />
@@ -258,13 +261,15 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
 function CueText({ cue, frame }: { cue: CaptionCue; frame: number }) {
   const starts = cue.words
   const words = cue.text.split(' ')
-  if (!starts || starts.length !== words.length) return <>{cue.text}</>
+  // Неразрывный пробел после служебного слова: строка не кончается на «в» или «и» (glueWeakWords).
+  const glue = (i: number) => (i === 0 ? '' : glueWeakWords(`${words[i - 1]} ${words[i]}`).slice(words[i - 1]!.length, -words[i]!.length))
+  if (!starts || starts.length !== words.length) return <>{glueWeakWords(cue.text)}</>
   const current = starts.findLastIndex((start) => start <= frame)
   return (
     <>
       {words.map((word, i) => (
         <span key={i} style={i === current ? { color: colors.accent } : undefined}>
-          {i > 0 ? ' ' : ''}
+          {glue(i)}
           {word}
         </span>
       ))}
