@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { decide, newMemory, tick, type ComfyView, type Decision, type GateIO, type GateTimes, type Inputs, type Memory, type UnitInfo } from '../src/gate.ts'
 import { dbStore, gpuMemory } from '../src/gate-io.ts'
@@ -294,6 +294,43 @@ test('ШАГ 9в: памяти карты не хватает — голос ж�
     r = await seen(say.id)
     assert.deepEqual(r.steps.map((s) => [s.status, s.result?.kind]), [['succeeded', 'audio']])
     assert.equal(r.run.reason, null)
+  } finally {
+    await w.stop()
+  }
+})
+
+/** Попытки прогона по папкам и итог каждой (`done.json` сторожа): сколько раз запускали программу и сколько секунд она шла. */
+const attemptsOf = (runId: string) => existsSync(workOf(runId)) ? readdirSync(workOf(runId)).sort() : []
+const secondsOf = (runId: string, attempt: string) => (JSON.parse(readFileSync(join(workOf(runId), attempt, 'done.json'), 'utf8')) as { seconds: number }).seconds
+
+test('ШАГ 9в: память кончилась посреди прогона — воркер отпускает его перед следующим шагом с причиной; готовое не повторяется, лишнего не списано', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const name = `9в-посреди-${process.pid}`
+  await gateSays(name, 'sleeping', 1024) // памяти вдоволь: занят 1 ГБ из 16
+  const say = await speech(['Раз.', 'Два слова.'], 1500)
+  const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: '600' }), 'посреди')
+  try {
+    // Первая фраза считается — и в этот момент владелец открыл игру: занято 15 ГБ из 16.
+    assert.ok(await until(async () => (await seen(say.id)).steps[0]?.status === 'submitted', 10_000), w.log())
+    await gateSays(name, 'sleeping', 15_360)
+    const why = 'жду память карты: нужно 4 ГБ, свободно 1 из 16 ГБ'
+    assert.ok(await until(async () => { const r = await seen(say.id); return r.run.status === 'queued' && r.run.reason === why }, 15_000),
+      `${JSON.stringify((await seen(say.id)).run)}\n${w.log()}`)
+    let r = await seen(say.id)
+    assert.deepEqual(r.steps.map((s) => s.status), ['succeeded', 'pending'], 'первая фраза досчитана, вторая не начата')
+    assert.equal(r.run.attempt, 1, 'взят один раз и отпущен, а не брошен')
+    assert.deepEqual(attemptsOf(say.id), ['1-1'], 'вторую фразу не запускали')
+    assert.equal(r.run.spentCredits, Math.ceil(secondsOf(say.id, '1-1')), 'списано только то, что карта отработала за первую фразу')
+    // Игру закрыли — прогон продолжается со второй фразы.
+    await gateSays(name, 'sleeping', 1024)
+    assert.ok(await until(async () => (await seen(say.id)).run.status === 'succeeded', 30_000), w.log())
+    r = await seen(say.id)
+    assert.deepEqual(r.steps.map((s) => [s.status, s.result?.seconds]), [['succeeded', 0.4], ['succeeded', 1]])
+    assert.deepEqual(attemptsOf(say.id), ['1-1', '2-1'], 'по одному запуску на фразу: первая не повторялась')
+    assert.equal(r.run.spentCredits, Math.ceil(secondsOf(say.id, '1-1')) + Math.ceil(secondsOf(say.id, '2-1')))
+    assert.equal(new Set(r.steps.map((s) => s.result?.path)).size, 2)
+    assert.ok(r.steps.every((s) => !/-2\./.test(s.result?.path ?? '')), 'файлов без -2: дубля нет')
   } finally {
     await w.stop()
   }
