@@ -3,24 +3,22 @@
 // Движение — только от номера кадра: Remotion снимает кадры по одному, CSS-анимации и часы дали бы мусор.
 import { Audio } from '@remotion/media'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { AbsoluteFill, Series, interpolate, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
+import { AbsoluteFill, Series, staticFile, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { CaptionCue, CodeBlock, FilmProps, FilmScene } from '../contract.ts'
 import { sceneBricks } from '../film/bricks.ts'
+import { filmFrames, introFrames } from '../film/plan.ts'
+import { theme } from '../film/theme.ts'
 import { spokenWords } from '../film/timing.ts'
 import { ArtView } from './Art.tsx'
 import { BrickBody } from './Bricks.tsx'
+import { useFonts } from './fonts.ts'
 import { highlightedLines } from './highlight.ts'
+import { Backdrop, Intro, KineticText, SceneMotion, progress } from './Stage.tsx'
 
-const colors = {
-  background: '#17161b',
-  text: '#f2efe6',
-  dim: '#a8a296',
-  accent: '#e3b65f', // тёплый «сепия»-акцент: метки, подсветка строки, подпись рилса
-  card: '#232129',
-  code: '#0f0e12',
-}
-const mono = 'monospace'
-const sans = 'sans-serif'
+// Цвета, шрифты, кегли и скорости — из темы (src/film/theme.ts), одной на весь ролик.
+const colors = theme.color
+const mono = theme.font.mono
+const sans = theme.font.sans
 
 /** Текст с `обратными кавычками`: сами знаки не показываем, а кусок внутри рисуем моноширинным — как код. */
 function Marked({ text }: { text: string }) {
@@ -56,7 +54,7 @@ function Code({ block, illustration, output, u, size }: { block: CodeBlock; illu
             // Пробелы в коде значимы (отступы Python); длинную строку переносим, а не уводим за край кадра.
             whiteSpace: 'pre-wrap',
             overflowWrap: 'anywhere',
-            background: lit.includes(i) ? 'rgba(227, 182, 95, 0.22)' : 'transparent',
+            background: lit.includes(i) ? colors.accentLine : 'transparent',
             borderLeft: `${u * 0.5}px solid ${lit.includes(i) ? colors.accent : 'transparent'}`,
             paddingLeft: u * 1,
           }}
@@ -126,16 +124,18 @@ function CodeColumn({ scene, output, u, wide }: { scene: FilmScene; output: stri
   )
 }
 
-function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
+function SceneView({ scene, props, before, total }: { scene: FilmScene; props: FilmProps; before: number; total: number }) {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
   const u = Math.min(width, height) / 100
   const wide = width > height
   const { safe } = props.profile
   const cue = scene.captions.find((c) => c.from <= frame && frame < c.to)
-  // Кадр и код проявляются за треть секунды: заметно, что сцена сменилась, и не отвлекает.
-  const appear = interpolate(frame, [0, 10], [0, 1], { extrapolateRight: 'clamp' })
-  const captionSize = u * 4
+  // Тело кадра поднимается и проявляется, пока плашка входа прочёсывает кадр: заметно, что сцена сменилась, и не отвлекает.
+  const appear = progress(frame, 4, theme.motion.enter)
+  const captionSize = u * theme.size.caption
+  // Сколько фильма позади — заполненная часть линейки колонтитула: зритель видит, где он в уроке.
+  const through = Math.min(1, (before + frame) / Math.max(1, total))
   const hasCode = scene.code.length > 0
   // Сцена с кирпичом (```кирпич …) рисует его вместо карточки и кода. Действие кирпича укладывается в голос:
   // последний субтитр кончается там, где кончается звук; без субтитров — вся сцена.
@@ -143,8 +143,10 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
   const voiceFrames = scene.captions.at(-1)?.to ?? scene.durationInFrames
 
   return (
-    <AbsoluteFill style={{ background: colors.background, color: colors.text, fontFamily: sans }}>
+    // Фон рисует Backdrop под всем фильмом; сцена прозрачна, поэтому вход новой сцены открывает тот же фон.
+    <AbsoluteFill style={{ color: colors.text, fontFamily: sans }}>
       {scene.audio !== null ? <Audio src={staticFile(scene.audio)} /> : null}
+      <SceneMotion duration={scene.durationInFrames}>
       <div
         style={{
           position: 'absolute',
@@ -154,39 +156,32 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
           left: safe.left,
           display: 'flex',
           flexDirection: 'column',
-          gap: u * 2,
+          gap: u * theme.space.gap,
         }}
       >
-        {props.overlay !== null ? (
-          <div
-            style={{
-              alignSelf: 'flex-start',
-              background: colors.accent,
-              color: colors.background,
-              fontWeight: 700,
-              fontSize: u * 4,
-              lineHeight: 1.2,
-              padding: `${u * 0.8}px ${u * 1.6}px`,
-              borderRadius: u * 1,
-              flexShrink: 0,
-            }}
-          >
-            {/* На ярком фоне акцентный цвет кода не виден, поэтому подпись — без выделения кусков. */}
-            {props.overlay.replaceAll('`', '')}
-          </div>
-        ) : (
-          <div style={{ fontSize: u * 2.4, color: colors.dim, flexShrink: 0 }}>
-            <Marked text={props.title} />
-          </div>
-        )}
+        {/* Подпись рилса висит весь рилс и не участвует в смене сцен: здесь только её место, рисует её слой ниже. */}
+        {props.overlay !== null ? <OverlayChip text={props.overlay} u={u} hidden /> : null}
 
+        {/* Редакционный колонтитул: урок слева, номер сцены справа, под ними линейка — сколько урока позади. */}
         <div style={{ flexShrink: 0 }}>
-          <div style={{ fontSize: u * 2.2, color: colors.accent, letterSpacing: u * 0.1, textTransform: 'uppercase' }}>
-            {props.labels.scene} {scene.number}
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: props.overlay === null ? 'space-between' : 'flex-start', gap: u * 3 }}>
+            {props.overlay === null ? (
+              <div style={{ fontSize: u * theme.size.lesson, color: colors.dim, minWidth: 0 }}>
+                <Marked text={props.title} />
+              </div>
+            ) : null}
+            <div style={{ fontSize: u * theme.size.kicker, fontWeight: 700, color: colors.accent, letterSpacing: u * 0.3, textTransform: 'uppercase', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+              {props.labels.scene} {String(scene.number).padStart(2, '0')}
+              {props.overlay === null ? <span style={{ color: colors.dim }}> / {String(props.scenes.length).padStart(2, '0')}</span> : null}
+            </div>
           </div>
-          <div style={{ fontSize: u * 4.6, fontWeight: 700, lineHeight: 1.15 }}>
-            <Marked text={scene.title} />
+          <div style={{ marginTop: u * 0.6, height: u * theme.space.rule, background: colors.line, position: 'relative' }}>
+            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${through * 100}%`, background: colors.accent }} />
           </div>
+        </div>
+
+        <div style={{ flexShrink: 0, fontSize: u * (wide ? theme.size.title : theme.size.titleTall), fontWeight: 800, lineHeight: 1.12, letterSpacing: `${theme.font.tracking}em` }}>
+          <KineticText text={scene.title} at={6} />
         </div>
 
         {/* Тело кадра занимает всё между названием и субтитрами; что не влезло — обрезается, а не толкает субтитры. */}
@@ -199,6 +194,8 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
             flexDirection: wide ? 'row' : 'column',
             gap: u * 2,
             opacity: appear,
+            // Тело поднимается чуть позже заголовка и на другую высоту — слои движутся по-разному, кадр объёмнее.
+            transform: `translateY(${(1 - appear) * u * theme.motion.rise}px)`,
           }}
         >
           {/* Кирпич занимает тело целиком; иначе — кадр от art и код. Отступ ниже не сдвинут нарочно: дифф меньше. */}
@@ -236,7 +233,7 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
           {cue ? (
             <div
               style={{
-                background: 'rgba(0, 0, 0, 0.75)',
+                background: colors.shade,
                 borderRadius: u * 1,
                 padding: `${u * 0.5}px ${u * 1.4}px`,
                 fontSize: captionSize,
@@ -250,7 +247,36 @@ function SceneView({ scene, props }: { scene: FilmScene; props: FilmProps }) {
           ) : null}
         </div>
       </div>
+      </SceneMotion>
+      {props.overlay !== null ? (
+        <div style={{ position: 'absolute', top: safe.top, left: safe.left, right: safe.right, display: 'flex' }}>
+          <OverlayChip text={props.overlay} u={u} />
+        </div>
+      ) : null}
     </AbsoluteFill>
+  )
+}
+
+/** Подпись рилса на акцентной плашке. `hidden` — только занять место в колонке сцены, рисует её слой поверх. */
+function OverlayChip({ text, u, hidden = false }: { text: string; u: number; hidden?: boolean }) {
+  return (
+    <div
+      style={{
+        alignSelf: 'flex-start',
+        background: colors.accent,
+        color: colors.background,
+        fontWeight: 700,
+        fontSize: u * 4,
+        lineHeight: 1.2,
+        padding: `${u * 0.8}px ${u * 1.6}px`,
+        borderRadius: u * 1,
+        flexShrink: 0,
+        visibility: hidden ? 'hidden' : 'visible',
+      }}
+    >
+      {/* На ярком фоне акцентный цвет кода не виден, поэтому подпись — без выделения кусков. */}
+      {text.replaceAll('`', '')}
+    </div>
   )
 }
 
@@ -273,13 +299,33 @@ function CueText({ cue, frame }: { cue: CaptionCue; frame: number }) {
 }
 
 export function Film(props: FilmProps) {
+  // Пока шрифты из репо не загрузились, кадр не рисуем: кирпичи меряют текст, мерка по чужому шрифту была бы неверной.
+  const ready = useFonts()
+  if (!ready) return null
+  const intro = introFrames(props)
+  const total = filmFrames(props)
+  const sequences = []
+  // Титул урока — перед первой сценой, только у длинного ролика (см. introFrames).
+  if (intro > 0) {
+    sequences.push(
+      <Series.Sequence key="intro" durationInFrames={intro}>
+        <Intro course={props.lessonId.split('/')[0]} title={props.title} duration={intro} />
+      </Series.Sequence>,
+    )
+  }
+  let before = intro
+  for (const scene of props.scenes) {
+    sequences.push(
+      <Series.Sequence key={scene.number} durationInFrames={scene.durationInFrames}>
+        <SceneView scene={scene} props={props} before={before} total={total} />
+      </Series.Sequence>,
+    )
+    before += scene.durationInFrames
+  }
   return (
-    <Series>
-      {props.scenes.map((scene) => (
-        <Series.Sequence key={scene.number} durationInFrames={scene.durationInFrames}>
-          <SceneView scene={scene} props={props} />
-        </Series.Sequence>
-      ))}
-    </Series>
+    <AbsoluteFill>
+      <Backdrop />
+      <Series>{sequences}</Series>
+    </AbsoluteFill>
   )
 }

@@ -9,27 +9,15 @@ import { Easing, interpolate, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { BrickItem, CodeBrick, CompareBrick, DiagramBrick, FrameLabels, QuizBrick, StepsBrick, SummaryBrick } from '../contract.ts'
 import { EDGE_FONT, layoutDiagram } from '../film/diagram.ts'
 import { countLines, currentStep, defaultWindow, fitText, stepFrames, type SpokenWord, type StepWindow } from '../film/timing.ts'
+import { theme } from '../film/theme.ts'
 import { highlightedLines } from './highlight.ts'
 
-// Цвета ролика (Film.tsx) и смысловые: зелёный «так», красный «не так», синий — «другой вариант» в нейтральном
+// Цвета — из темы (src/film/theme.ts), той же, что у Film.tsx; смысловые там же: зелёный «так», красный «не так», синий — «другой вариант» в нейтральном
 // сравнении, где красный и зелёный соврали бы, что один из вариантов плохой.
-const colors = {
-  background: '#17161b',
-  text: '#f2efe6',
-  dim: '#a8a296',
-  accent: '#e3b65f',
-  accentSoft: 'rgba(227, 182, 95, 0.16)',
-  card: '#232129',
-  line: '#3a3742',
-  code: '#0f0e12',
-  good: '#8fc77e',
-  goodSoft: 'rgba(143, 199, 126, 0.18)',
-  bad: '#e5786a',
-  info: '#7fb2f0',
-}
-const sans = 'sans-serif'
-const mono = 'monospace'
-const ease = Easing.bezier(0.16, 1, 0.3, 1)
+const colors = theme.color
+const sans = theme.font.sans
+const mono = theme.font.mono
+const ease = Easing.bezier(...theme.easeOut)
 
 /** Что получает каждый кирпич от тела кадра. */
 export interface SceneBrickProps {
@@ -125,7 +113,7 @@ function ListBrick({ items, numbered, title, p }: { items: BrickItem[]; numbered
                           {i + 1}
                         </div>
                       ) : null}
-                      <div style={{ fontSize: size, fontWeight: 650, lineHeight: 1.15, color: now || current < i ? colors.text : '#d9d4c8' }}>{item.text}</div>
+                      <div style={{ fontSize: size, fontWeight: 650, lineHeight: 1.15, color: now || current < i ? colors.text : colors.textSoft }}>{item.text}</div>
                     </div>
                   </Reveal>
                 )
@@ -458,7 +446,7 @@ export function DiagramView({ brick, p }: { brick: DiagramBrick; p: SceneBrickPr
               return (
                 <g key={node.id} opacity={s} transform={`translate(${at.x - L.nodeW / 2}, ${at.y - L.nodeH / 2 + (1 - s) * u * 2})`}>
                   {g > 0 ? <rect x={-u} y={-u} width={L.nodeW + 2 * u} height={L.nodeH + 2 * u} rx={u * 3} fill={colors.accent} opacity={g * 0.25} /> : null}
-                  <rect width={L.nodeW} height={L.nodeH} rx={u * 2.4} fill={hot ? '#2c2834' : colors.card} stroke={hot ? colors.accent : colors.line} strokeWidth={u * (hot ? 0.5 : 0.3)} />
+                  <rect width={L.nodeW} height={L.nodeH} rx={u * 2.4} fill={hot ? colors.cardHot : colors.card} stroke={hot ? colors.accent : colors.line} strokeWidth={u * (hot ? 0.5 : 0.3)} />
                   <foreignObject width={L.nodeW} height={L.nodeH}>
                     <div style={{ width: L.nodeW, height: L.nodeH, boxSizing: 'border-box', padding: `0 ${u * 1.5}px`, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', fontFamily: sans, fontWeight: 700, fontSize: L.font, lineHeight: 1.12, color: g > 0.5 ? colors.accent : colors.text }}>
                       {node.label}

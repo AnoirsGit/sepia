@@ -6,6 +6,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Img, interpolate, staticFile } from 'remotion'
 import type { Art, ArtItem, ArtPanel, ArtTone } from '../contract.ts'
+import { theme } from '../film/theme.ts'
 
 /** Цвета кадра приходят из Film.tsx — один набор на весь ролик. */
 export interface ArtPalette {
@@ -17,10 +18,10 @@ export interface ArtPalette {
   code: string
 }
 
-// Смысловые цвета: зелёный «так», красный «не так». Приглушены под тёплую тёмную палитру ролика.
-const OK = '#8fc77e'
-const FAIL = '#e5786a'
-const mono = 'monospace'
+// Смысловые цвета (зелёный «так», красный «не так») и шрифт кода — из темы ролика (src/film/theme.ts).
+const OK = theme.color.good
+const FAIL = theme.color.bad
+const mono = theme.font.mono
 
 const FADE = 8 // кадров на проявление одного элемента
 const BEAT_FADE = 8 // кадров на смену бита
@@ -306,7 +307,7 @@ function Panel({ panel, c, at }: { panel: ArtPanel; c: Ctx; at: (k: number) => n
         {panel.lines.map((line, i) => (
           <div key={i} style={{ opacity: at(i), fontFamily: mono, fontSize: c.u * 2.8, lineHeight: 1.3, color: toneColor(line.tone, c.p), whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
             {line.text.replaceAll('`', '')}
-            {line.note ? <div style={{ fontFamily: 'sans-serif', fontSize: c.u * 2.3, color: c.p.dim }}>{line.note.replaceAll('`', '')}</div> : null}
+            {line.note ? <div style={{ fontFamily: theme.font.sans, fontSize: c.u * 2.3, color: c.p.dim }}>{line.note.replaceAll('`', '')}</div> : null}
           </div>
         ))}
       </div>

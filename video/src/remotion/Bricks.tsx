@@ -5,22 +5,13 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { interpolate, useCurrentFrame, useVideoConfig } from 'remotion'
 import type { Brick, CounterBrick, TerminalBrick } from '../contract.ts'
 import { counterAt, scheduleLog } from '../film/bricks.ts'
+import { theme } from '../film/theme.ts'
 import { highlightedLines } from './highlight.ts'
 import { CodeView, CompareView, DiagramView, QuizView, StepsView, SummaryView, type SceneBrickProps } from './SceneBricks.tsx'
 
-// Те же цвета, что в Film.tsx, плюс два своих: тревога (сбой, лишняя задача) и «всё сошлось».
-const colors = {
-  background: '#17161b',
-  text: '#f2efe6',
-  dim: '#a8a296',
-  accent: '#e3b65f',
-  card: '#232129',
-  terminal: '#0f0e12',
-  bar: '#1d1b22',
-  alarm: '#e5534b',
-  good: '#7fb77e',
-}
-const mono = 'monospace'
+// Цвета и шрифт — из темы (src/film/theme.ts), той же, что у Film.tsx: тревога (сбой, лишняя задача) и «всё сошлось» там же.
+const colors = theme.color
+const mono = theme.font.mono
 
 /** Окно терминала. Строки встают по расписанию; что не влезло сверху — уезжает вверх, как в настоящем терминале. */
 function Terminal({ brick, illustration, frames, u, wide }: { brick: TerminalBrick; illustration: string; frames: number; u: number; wide: boolean }) {
@@ -78,7 +69,7 @@ function Terminal({ brick, illustration, frames, u, wide }: { brick: TerminalBri
                   display: 'grid',
                   gridTemplateColumns: `${stampWidth} 1fr`,
                   columnGap: stampWidth === '0' ? 0 : '1ch',
-                  background: hot ? `rgba(229, 83, 75, ${flash})` : 'transparent',
+                  background: hot ? colors.alarmSoft(flash) : 'transparent',
                   borderLeft: `${u * 0.5}px solid ${hot ? colors.alarm : 'transparent'}`,
                   paddingLeft: u * 0.8,
                   opacity: line.command ? 1 : interpolate(frame - at[i], [0, 4], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }),

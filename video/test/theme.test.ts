@@ -32,7 +32,7 @@ test('кегли кадра не мельче первого ролика', () =
   // Первый ролик (доли u): название урока 2,4, «СЦЕНА N» 2,2, заголовок сцены 4,6, субтитры 4.
   assert.ok(theme.size.lesson >= 2.4)
   assert.ok(theme.size.kicker >= 2.2)
-  assert.ok(theme.size.title >= 4.6)
+  assert.ok(theme.size.title >= 4.6 && theme.size.titleTall >= 4.6)
   assert.ok(theme.size.caption >= 4)
 })
 
