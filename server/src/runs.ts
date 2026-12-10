@@ -73,11 +73,29 @@ async function ring(pool: pg.Pool, runIds: string[]) {
  * пишется в событие `run.queued`: воркер возьмёт прогон позже, в другом процессе, и поставит на него ссылку. Это
  * «контекст в заголовках сообщения» из урока 07 — только сообщение здесь строка таблицы. Без телеметрии поля нет.
  */
-export function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
-  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote), { kind: SpanKind.PRODUCER })
+export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
+  return (await createRunOnce(pool, pipeline, req, defaultBudget, fsMeta, quote))!
 }
 
-async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
+/** Ключ постановки (шаг 9-0): что прислал клиент в `Idempotency-Key` и отпечаток тела запроса. */
+export interface RunKey { key: string; hash: string }
+
+/**
+ * То же, что `createRun`, но с ключом постановки. `null` — прогон с этим ключом уже есть: его вставил параллельный
+ * запрос, пока этот шёл через проверки. Ничего не записано; кто это и с тем ли телом — пусть смотрит `findByKey`.
+ */
+export function createRunOnce(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey): Promise<Run | null> {
+  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote, runKey), { kind: SpanKind.PRODUCER })
+}
+
+/** Прогон, поставленный с этим ключом, и отпечаток тела, с которым его ставили. Ключи — внутри арендатора. */
+export async function findByKey(pool: pg.Pool, key: string): Promise<{ id: string; hash: string } | null> {
+  const { rows } = await pool.query<{ id: string; request_hash: string }>(
+    'SELECT id, request_hash FROM runs WHERE tenant_id = $1 AND idempotency_key = $2', [OWNER, key])
+  return rows[0] ? { id: rows[0].id, hash: rows[0].request_hash } : null
+}
+
+async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey): Promise<Run | null> {
   const input: RunInput = {
     pipeline: pipeline.id,
     params: req.params ?? {},
@@ -93,10 +111,18 @@ async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: New
     await c.query('BEGIN')
     const budget = req.budgetCredits ?? defaultBudget
     const over = quote !== undefined && quote.credits > budget
+    // Шаг 9-0: ключ занят — строка не вставляется, `rows` пуст. Если параллельный запрос с тем же ключом ещё не
+    // закоммитился, база ждёт его исхода на уникальном индексе: закоммитил — здесь «занято», откатил — вставляем мы.
     const { rows } = await c.query(
-      `INSERT INTO runs (tenant_id, user_id, input, budget_credits, status) VALUES ($1, $1, $2, $3, $4) RETURNING id`,
-      [OWNER, input, budget, over ? 'waiting_approval' : 'queued'],
+      `INSERT INTO runs (tenant_id, user_id, input, budget_credits, status, idempotency_key, request_hash) VALUES ($1, $1, $2, $3, $4, $5, $6)
+       ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id`,
+      [OWNER, input, budget, over ? 'waiting_approval' : 'queued', runKey?.key ?? null, runKey?.hash ?? null],
     )
+    if (!rows[0]) {
+      await c.query('ROLLBACK')
+      span.setAttribute('sepia.run.replayed', true)
+      return null
+    }
     const runId: string = rows[0].id
     const n = stepCount(input)
     for (let seq = 1; seq <= n; seq++) {

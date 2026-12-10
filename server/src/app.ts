@@ -9,7 +9,8 @@ import { planZip, zipStream } from './zip.ts'
 import { expandFsItems, fsBase, FsItemError, isFsItem, parseFsItem, stampParams, type FsMeta } from './fsitems.ts'
 import { listDir, makeDir, thumbFor, THUMB_SIZES } from './browse.ts'
 import { addFavourite, deleteFavourite, listPlaces } from './places.ts'
-import { createRun, getRun, hideRun, listRuns, recentRuns, approveRun, requestCancel, resultsFor, starStep } from './runs.ts'
+import { IDEMPOTENCY_HEADER, parseKey, requestHash } from './idempotency.ts'
+import { createRunOnce, findByKey, getRun, hideRun, listRuns, recentRuns, approveRun, requestCancel, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { COMFY_ROOT, comfyMeta, comfyPage, parseCursor } from './comfyfeed.ts'
@@ -504,6 +505,18 @@ export function buildApp(deps: Deps): FastifyInstance {
       return runs
     }
 
+    /**
+     * Ответ на повтор постановки (шаг 9-0). Тот же ключ и то же тело — 200 и прогон как он есть сейчас (не снимок
+     * первого ответа: состояние прогона клиенту полезнее, а второго `run.queued` не будет). Тот же ключ, другое тело —
+     * 422: клиент взял старый ключ для новой просьбы; молча отдать старый прогон значило бы потерять новую.
+     */
+    async function replay(reply: FastifyReply, runKey: { key: string; hash: string }, prior: { id: string; hash: string }) {
+      if (prior.hash !== runKey.hash) {
+        return fail(reply, 422, 'idempotency_mismatch', `Ключ «${runKey.key}» уже поставил прогон ${prior.id} с другим телом запроса. Новая просьба — новый ключ.`)
+      }
+      return reply.code(200).send((await withNames([(await getRun(pool!, prior.id))!.run]))[0])
+    }
+
     // Шаг 8: спан запроса — по конвенциям HTTP-сервера (`{метод} {маршрут}`, SERVER). Прислал зовущий (агент, скрипт)
     // заголовок `traceparent` — спан продолжает его трассу. Спан есть только у постановки: остальное — чтение, его
     // время здесь не интересно, а автоинструментирование Fastify — ещё пакет.
@@ -512,6 +525,15 @@ export function buildApp(deps: Deps): FastifyInstance {
       return inSpan(`POST ${route}`, { 'http.request.method': 'POST', 'http.route': route }, async (span) => {
         const out = await (async () => {
           if (needDb(reply)) return reply
+          // Шаг 9-0: ключ постановки. Повтор узнаём до проверок: прогон уже стоит, а файлы с тех пор могли убрать —
+          // клиенту, у которого потерялся ответ, нужен его прогон, а не 400 на запрос, который уже исполнен.
+          const parsed = parseKey(req.headers[IDEMPOTENCY_HEADER])
+          if ('error' in parsed) return fail(reply, 400, 'bad_params', parsed.error)
+          const runKey = parsed.key === null ? undefined : { key: parsed.key, hash: requestHash(req.body) }
+          if (runKey) {
+            const prior = await findByKey(pool!, runKey.key)
+            if (prior) return replay(reply, runKey, prior)
+          }
           const p = await prep(req.body, reply)
           if (!p) return reply
           const gone = await missingUpload(p.found, p.req)
@@ -522,7 +544,10 @@ export function buildApp(deps: Deps): FastifyInstance {
             q.setAttributes({ 'sepia.quote.credits': got.credits, 'sepia.quote.basis': got.basis })
             return got
           })
-          return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote)]))[0])
+          const run = await createRunOnce(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote, runKey)
+          // null — параллельный запрос с тем же ключом успел первым (его INSERT закоммичен): отвечаем его прогоном.
+          if (!run) return replay(reply, runKey!, (await findByKey(pool!, runKey!.key))!)
+          return reply.code(201).send((await withNames([run]))[0])
         })()
         span.setAttribute('http.response.status_code', reply.statusCode)
         if (reply.statusCode >= 500) markError(span, String(reply.statusCode)) // 4xx — ошибка зовущего, не сервера (конвенции HTTP)
