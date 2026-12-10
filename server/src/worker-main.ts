@@ -7,7 +7,7 @@ import { loadPipelines } from './pipelines.ts'
 import { executeRun } from './execute.ts'
 import { ComfyClient, ComfyUnreachable, comfyReady } from './providers/comfy.ts'
 import { workerLoop } from './worker.ts'
-import { RunPaused, gateHold, gateReadiness } from './executor.ts'
+import { RunPaused, commandReadiness, gateHold, gateReadiness } from './executor.ts'
 import { startTelemetry } from './telemetry.ts'
 
 const config = loadConfig()
@@ -34,8 +34,11 @@ await workerLoop(pool, {
   exclusive: process.env.EXCLUSIVE !== '0', // одна карта — один прогон; 0 — только для тестов очереди
   stop: stop.signal,
   // Готовность и «Играю» — из строки executors, пока gate жив; молчит — прежняя прямая проверка. ComfyUI воркер не трогает.
+  // Шаг 9в: готовность — по виду исполнителя прогона, который возьмём следующим: прогону-команде ComfyUI не нужен.
   ...(stubMs === null ? {
-    ready: () => gateReadiness(pool, config.executorName, config.gate.staleMs, () => comfyReady(config.comfyUrl)),
+    ready: (next: { pipelineId: string } | null) => catalog.items.get(next?.pipelineId ?? '')?.pipeline.runner
+      ? commandReadiness(pool, config.executorName, config.gate.staleMs)
+      : gateReadiness(pool, config.executorName, config.gate.staleMs, () => comfyReady(config.comfyUrl)),
     waiting: (e: unknown) => (e instanceof ComfyUnreachable || e instanceof RunPaused ? e.message : null),
   } : {}),
   log,

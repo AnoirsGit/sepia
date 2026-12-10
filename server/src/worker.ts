@@ -1,7 +1,7 @@
 // Воркер: бесконечный цикл «взять прогон → вести его под пульсом → закончить».
 // Сам прогон ведёт `work` — на шаге 1 это заглушка (прогон сразу завершается), на шаге 1б — апскейл.
 import type pg from 'pg'
-import { claim, finish, finishCancelled, heartbeat, NeedsApproval, release, RunCancelled, type Lease } from './lease.ts'
+import { claim, finish, finishCancelled, heartbeat, NeedsApproval, peekNext, release, RunCancelled, type Lease } from './lease.ts'
 import { markComfyBack, markWaitingComfy } from './runs.ts'
 
 export interface WorkerOptions {
@@ -10,8 +10,12 @@ export interface WorkerOptions {
   idleMs: number // пауза, когда брать нечего
   exclusive?: boolean // одна карта — один прогон: не брать новый, пока жив другой
   /** Работа над прогоном. `alive()` — не забрали ли аренду: долгая работа проверяет её между кусками. */
-  /** Готова ли карта принять работу. Нет — прогон не берётся, воркер ждёт с нарастающей паузой. */
-  ready?: () => Promise<boolean | { ok: boolean; reason?: string }>
+  /**
+   * Готова ли карта принять работу. Нет — прогон не берётся, воркер ждёт с нарастающей паузой. `next` — прогон, который
+   * воркер возьмёт следующим (null — брать нечего): готовность зависит от вида его исполнителя (шаг 9в) — графу нужен
+   * ComfyUI, команде — нет.
+   */
+  ready?: (next: { runId: string; pipelineId: string } | null) => Promise<boolean | { ok: boolean; reason?: string }>
   /** Ошибка работы — «нет связи»? Тогда причина (текст), и прогон отпускается назад в очередь, а не падает. */
   waiting?: (e: unknown) => string | null
   /** Как часто смотреть в базу, не нажат ли «Стоп» (шаг 4). Флаг лежит в строке прогона и переживает смерть воркера. */
@@ -89,7 +93,7 @@ export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void>
       let ok = false
       let why: string | undefined
       try {
-        const r = await o.ready()
+        const r = await o.ready(await peekNext(pool).catch(() => null))
         ok = typeof r === 'boolean' ? r : r.ok
         why = typeof r === 'boolean' ? undefined : r.reason
       } catch { /* проверка упала — считаем, что карта не готова */ }

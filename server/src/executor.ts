@@ -117,6 +117,15 @@ export async function gateReadiness(
 }
 
 /**
+ * Готовность для прогона-команды (шаг 9в): ComfyUI ей не нужен — ни запущенный, ни готовый. Не берём её только в паузе
+ * «Играю до …»: карта нужна владельцу целиком.
+ */
+export async function commandReadiness(pool: pg.Pool, name: string, staleMs: number, now = Date.now()): Promise<{ ok: boolean; reason: string }> {
+  const hold = await gateHold(pool, name, staleMs, now)
+  return hold ? { ok: false, reason: hold } : { ok: true, reason: '' }
+}
+
+/**
  * Пауза «играю» для границы между шагами: фраза, если сейчас пауза, иначе null. Читает `hold_until` из строки как есть:
  * его пишет сам сервер, и молчащий gate (старый пульс) паузу не отменяет — обходится прямой проверкой только готовность.
  */

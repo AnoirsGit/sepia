@@ -33,6 +33,21 @@ export class RunCancelled extends Error {
  *
  * Возвращает null, если брать нечего.
  */
+/** Какие прогоны может взять воркер: свободный или брошенный. Один отбор на двоих — у `claim` и у `peekNext`. */
+const CLAIMABLE = `(status = 'queued' OR (status = 'running' AND lease_until < now())
+                OR (status = 'cancelling' AND (lease_until IS NULL OR lease_until < now())))`
+
+/**
+ * Какой прогон `claim` взял бы сейчас — без захвата и без замка (шаг 9в). Воркеру нужно знать вид исполнителя прогона
+ * до того, как брать: графу нужен ComfyUI, команде — память карты. Ответ может устареть к `claim` (прогон отменили,
+ * взял другой воркер) — не страшно: взятый прогон проверяется ещё раз (ComfyUI — при отправке, память — перед шагом).
+ */
+export async function peekNext(pool: pg.Pool): Promise<{ runId: string; pipelineId: string } | null> {
+  const { rows } = await pool.query<{ id: string; pipeline: string }>(
+    `SELECT id, input->>'pipeline' AS pipeline FROM runs WHERE ${CLAIMABLE} ORDER BY created_at LIMIT 1`)
+  return rows[0] ? { runId: rows[0].id, pipelineId: rows[0].pipeline } : null
+}
+
 export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number, opts: { exclusive?: boolean } = {}): Promise<Lease | null> {
   const c = await pool.connect()
   try {
@@ -45,8 +60,7 @@ export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number, 
     const { rows } = await c.query<{ id: string; attempt: number; was: string; owned: boolean }>(
       `WITH picked AS (
          SELECT id, status AS was, lease_owner IS NOT NULL AS owned FROM runs
-         WHERE (status = 'queued' OR (status = 'running' AND lease_until < now())
-                OR (status = 'cancelling' AND (lease_until IS NULL OR lease_until < now())))
+         WHERE ${CLAIMABLE}
            AND ($3::boolean IS NOT TRUE OR NOT EXISTS (
              SELECT 1 FROM runs live WHERE live.status IN ('running', 'cancelling') AND live.lease_until >= now()))
          ORDER BY created_at
