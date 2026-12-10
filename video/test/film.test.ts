@@ -103,13 +103,15 @@ test('субтитры режутся по смыслу: на знаке пре�
     'Правило: после падения сначала спроси ComfyUI про номер, потом шли.',
     'Сложи в Python одну десятую и две десятых.',
     'Воркер убит на седьмой картинке из двадцати в архиве.',
+    'Потом правка и тот же опыт: тот же архив, убит в тот же момент.',
   ]) {
     const cues = texts(narration, 4)
     assert.equal(cues.join(' '), narration)
     for (const cue of cues) {
       const words = cue.split(' ')
       assert.ok(words.length <= 4, cue)
-      assert.ok(!/^(в|на|из|и|а|после|про|по)$/i.test(words.at(-1)!), `показ «${cue}» кончается служебным словом`)
+      assert.ok(!/^(в|на|из|и|а|после|про|по|тот)$/i.test(words.at(-1)!), `показ «${cue}» кончается служебным словом`)
+      assert.ok(!/^же/.test(words[0]!), `показ «${cue}» начинается с частицы`)
     }
     assert.ok(cues.every((c) => c.split(' ').length > 1) || narration.split(' ').length < 2, `одно слово в показе: ${cues.join(' | ')}`)
   }
