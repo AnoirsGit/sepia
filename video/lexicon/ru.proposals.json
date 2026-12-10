@@ -56,7 +56,6 @@
     { "written": "max_tokens", "variants": ["лими́т то́кенов"] },
     { "written": "tool_use", "variants": ["вы́зов инструме́нта"] },
     { "written": "FastAPI", "variants": ["фаста́пи"] },
-    { "written": "ComfyUI", "variants": ["ко́мфи"] },
     { "written": "DPO", "variants": ["дэ-пэ-о́"] },
     { "written": "ssh", "variants": ["эс-эс-а́ш"] },
     { "written": "Bash", "variants": ["баш"] },
