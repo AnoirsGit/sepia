@@ -38,6 +38,7 @@ import { journal } from './journal.ts'
 import { context, propagation, SpanKind } from '@opentelemetry/api'
 import { inSpan, markError } from './telemetry.ts'
 import { BadUpload, mediaKindOf, readOriginal, storeUpload } from './uploads.ts'
+import { openVideoLibrary, realVideoCheck, type VideoRunCheck } from './videos.ts'
 
 export const VERSION = '0.0.0'
 
@@ -52,6 +53,7 @@ export interface Deps {
   live?: LiveHub // проценты задач ComfyUI из NOTIFY gate; без него /comfy/live молчит, а в очереди нет процентов
   bell?: EventBell // звонок «у прогона новое событие» (NOTIFY); без него поток событий живёт на одном опросе
   eventsPollMs?: number // как часто поток событий заглядывает в базу сам, по умолчанию раз в 2 секунды
+  runVideoCheck?: VideoRunCheck // проверка урока перед публикацией; без неё — настоящая из video/ (ffmpeg по ролику)
 }
 
 function fail(reply: FastifyReply, status: number, error: string, message: string, stage?: number) {
@@ -84,6 +86,7 @@ export function buildApp(deps: Deps): FastifyInstance {
   /** Семейства, которые объявили загруженные пайплайны: ими ограничен ручной выбор. */
   const knownFamilies = () => [...new Set([...catalog.items.values()].flatMap((x) => [x.pipeline.lora?.family, ...x.pipeline.params.map((q) => q.family)]).filter((f): f is string => !!f))].sort()
   const app = Fastify({ logger: false })
+  const videos = openVideoLibrary(config.videoRoot, deps.runVideoCheck ?? realVideoCheck(config.videoRoot, config.repoDir))
 
   // Host вне списка — 403: иначе чужая страница достучится до API через DNS rebinding (докум.: docs/remote.md).
   // Тесты: app.inject шлёт Host localhost:80 — их скрипт `npm test` разрешает через SEPIA_ALLOWED_HOSTS.
@@ -369,6 +372,19 @@ export function buildApp(deps: Deps): FastifyInstance {
       serve(req, reply, join(config.dataDir, 'uploads'), req.params.name, /^[A-Za-z0-9._-]+$/))
     r.get<{ Params: { '*': string } }>('/files/outputs/*', (req, reply) =>
       serve(req, reply, config.outputRoot, req.params['*'], /^[^\\\u0000-\u001f\u007f]+$/u))
+
+    // Ролики видеолинии (экран «Ролики»): только чтение. Ролик называется id из списка; путь из запроса на диск не идёт.
+    r.get('/videos', async () => (await videos.list()).map((e) => e.film))
+    r.get<{ Querystring: { id?: string } }>('/videos/file', async (req, reply) => {
+      const entry = await videos.find(req.query.id ?? '')
+      if (!entry || !(await sendFile(req, reply, entry.path))) return fail(reply, 404, 'not_found', 'Такого ролика нет в data/video.')
+      return reply
+    })
+    r.get<{ Querystring: { id?: string } }>('/videos/check', async (req, reply) => {
+      const entry = await videos.find(req.query.id ?? '')
+      if (!entry) return fail(reply, 404, 'not_found', 'Такого ролика нет в data/video.')
+      return videos.check(entry)
+    })
 
     // Корни, о которых знает sepia: id, подпись, режим. Абсолютных путей по API нет.
     r.get('/fs/roots', async () => publicRoots(config.roots))

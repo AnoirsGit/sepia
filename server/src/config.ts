@@ -36,6 +36,8 @@ export interface Config {
   comfyPollMs: number // как часто воркер спрашивает ComfyUI, готова ли задача
   cancelTimeoutMs: number // сколько ждём, что ComfyUI подтвердит остановку задачи; дольше — прогон failed (шаг 4)
   dataDir: string
+  videoRoot: string // готовые ролики видеолинии: `<курс>/<урок>/out/*.mp4` (экран «Ролики», только чтение)
+  repoDir: string // корень репозитория: проверке роликов нужен git config — узнать имя владельца и не пустить его в кадр
   pipelinesDir: string
   minePipelinesDir: string // свои пайплайны (ops/import-workflow.mjs), вне git; побеждают встроенные с тем же id
   familiesFile: string // ручной выбор семейства LoRA и моделей (свой файл sepia, не папка ComfyUI)
@@ -80,6 +82,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     // 120 с: ComfyUI прерывает задачу между шагами сэмплера и нодами; тяжёлая нода (декодирование VAE, кодирование видео) идёт десятки секунд.
     cancelTimeoutMs: Number(env.CANCEL_TIMEOUT_S ?? 120) * 1000,
     dataDir,
+    // Там же, где их кладёт `npm run video` (video/src/film/render.ts: data/video у корня репозитория).
+    videoRoot: expandHome(env.VIDEO_ROOT ?? join(dataDir, 'video')),
+    repoDir: repoRoot,
     familiesFile: expandHome(env.LORA_FAMILIES_FILE ?? join(dataDir, 'lora-families.json')),
     modelsRoot: expandHome(env.MODELS_ROOT ?? '~/Desktop/ComfyUI/models'),
     // Только явно: тесты ходят в подделку ComfyUI и не должны писать в настоящую папку input.

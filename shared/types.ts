@@ -565,6 +565,49 @@ export interface Upload extends Media {
   thumb?: string
 }
 
+/**
+ * Готовый ролик видеолинии: mp4 из `data/video/<курс>/<урок>/out/`. Экран «Ролики» только показывает собранное —
+ * рендер из интерфейса не запускается.
+ */
+export interface VideoFilm {
+  /** `<урок>/<имя>`: `agent-execution/sepia-video/youtube-16x9`. По нему и только по нему сервер находит файл. */
+  id: string
+  lesson: string // папка урока от data/video: `agent-execution/sepia-video`
+  name: string // имя файла без .mp4: `youtube-16x9`, `reels-9x16-reel-1`
+  title: string | null // название из плана `film/<имя>.json`; плана нет (фильм-курс, чужой рендер) — null
+  format: 'video' | 'reel' // 16:9 для YouTube или вертикальный рилс 9:16 — те же слова, что у `video:check`
+  width: number | null // null — ffprobe не прочитал файл
+  height: number | null
+  seconds: number | null
+  bytes: number
+  madeAt: string // ISO, когда файл записан
+  chapters: VideoChapter[] // главы из самого mp4 (у фильма-курса); у обычного ролика пусто
+}
+
+export interface VideoChapter {
+  title: string
+  start: number // секунды от начала
+  end: number
+}
+
+/** Итог проверки перед публикацией (`npm run video:check`): ok — зелёное, warn — жёлтое, fail — красное. */
+export type VideoVerdict = 'ok' | 'warn' | 'fail'
+
+export interface VideoFinding {
+  check: string // короткое имя проверки: «формат», «звук», «личное»
+  verdict: VideoVerdict
+  detail: string // что нашлось и где; при ok — измеренное значение
+}
+
+export interface VideoCheck {
+  id: string // ролик, `VideoFilm.id`
+  /** Худшее из находок; null — проверка не запустилась (тогда объяснение в `error`). */
+  verdict: VideoVerdict | null
+  findings: VideoFinding[]
+  error: string | null
+  checkedAt: string // ISO: повторный запрос без изменений в папке урока берёт этот же итог, не гоняя ffmpeg снова
+}
+
 /** Ошибка API: одно тело на все отказы. */
 export interface ApiError {
   error: string // короткий код: not_found, bad_params, not_implemented
@@ -647,6 +690,12 @@ export interface Api {
   approveRun(id: string, paramsHash: string): Promise<Run>
   /** Журнал (шаг 6): что было с прогонами за последние `days` суток; 0 — за всё время. */
   journal(days: number): Promise<Journal>
+  /** Собранные ролики видеолинии, свежие сверху. Только чтение. */
+  listVideos(): Promise<VideoFilm[]>
+  /** Проверка ролика перед публикацией — то же, что `npm run video:check` по его уроку. Долгое: ffmpeg слушает весь звук. */
+  videoCheck(id: string): Promise<VideoCheck>
+  /** Адрес самого mp4 с перемоткой (Range). Не запрос: ничего не ждёт. */
+  videoUrl(id: string): string
   /**
    * Поток событий; возвращает функцию «отписаться». `afterId` — с какого события продолжать.
    * `onState` сообщает, есть ли связь: по нему интерфейс рисует «связь потеряна, переподключаюсь».
