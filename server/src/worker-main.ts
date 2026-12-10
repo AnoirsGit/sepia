@@ -48,7 +48,7 @@ await workerLoop(pool, {
   log,
   work:
     stubMs === null
-      ? (lease, alive, stopping) => executeRun({ pool, config, catalog, comfy: new ComfyClient(config.comfyUrl, config.comfyPollMs), log, pause: () => gateHold(pool, config.executorName, config.gate.staleMs), memory: (gb) => memoryShortage(pool, config.executorName, config.gate.staleMs, gb), stop: stopping }, lease, alive)
+      ? (lease, alive, stopping) => executeRun({ pool, config, catalog, comfy: new ComfyClient(config.comfyUrl, config.comfyPollMs), log, pause: () => gateHold(pool, config.executorName, config.gate.staleMs), memory: (gb, after) => memoryShortage(pool, config.executorName, config.gate.staleMs, gb, after), stop: stopping }, lease, alive)
       : async () => { if (stubMs) await new Promise((r) => setTimeout(r, stubMs)) },
 })
 await telemetry?.shutdown() // дослать последние спаны: без этого трасса прогона, на котором остановили, оборвётся

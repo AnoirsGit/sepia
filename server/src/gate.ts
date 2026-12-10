@@ -283,9 +283,10 @@ export async function tick(io: GateIO, mem: Memory, t: GateTimes): Promise<Decis
 
   // Память — по драйверу (вся карта, и когда ComfyUI спит); nvidia-smi молчит — что сказал ComfyUI, как до шага 9в.
   // По ней воркер решает, хватит ли памяти прогону-команде (executor.ts, memoryWait).
+  // Время снимка — начало оборота, до замера: /free может задержать запись на секунды, а снимок к тому времени устарел.
   await io.store.publish({
     state: d.state, reason: d.reason, since: mem.since, owned: d.owned,
-    vramUsedMb: gpu?.usedMb ?? comfy.vramUsedMb, vramTotalMb: gpu?.totalMb ?? comfy.vramTotalMb, queue,
+    vramUsedMb: gpu?.usedMb ?? comfy.vramUsedMb, vramTotalMb: gpu?.totalMb ?? comfy.vramTotalMb, queue, at: now,
   })
   return d
 }

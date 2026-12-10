@@ -44,7 +44,7 @@ export async function readRow(pool: pg.Pool, name: string): Promise<Row | null> 
 export interface ExecutorView extends Executor {
   gate: 'alive' | 'absent' // пульс свежий или нет: от этого зависит, верить ли строке
   queue: ComfyJob[]
-  queueAt: string | null
+  queueAt: string | null // когда gate снял снимок — очередь ComfyUI и память карты (с шага 9в — время замера, а не записи)
 }
 
 /**
@@ -157,11 +157,26 @@ export function memoryWait(needGb: number, v: ExecutorView | null): string | nul
   return `жду память карты: нужно ${gbOf(needGb * 1024)} ГБ, свободно ${gbOf(freeMb)} из ${gbOf(v.vramTotalMb)} ГБ${who}`
 }
 
-/** То же по базе: строка executors сейчас. База моргнула — как будто gate молчит. */
-export async function memoryShortage(pool: pg.Pool, name: string, staleMs: number, needGb: number, now = Date.now()): Promise<string | null> {
-  let v: ExecutorView | null = null
-  try { v = await executorView(pool, name, now, staleMs) } catch { /* v = null: как без gate */ }
-  return memoryWait(needGb, v)
+/**
+ * То же по базе, перед шагом прогона-команды. База моргнула — как будто gate молчит.
+ *
+ * `after` — когда кончился прошлый шаг этого прогона (часы этого ПК, как у gate). Снимок, снятый раньше, видел память и
+ * его программы: своя память показалась бы чужой, и прогон отпустили бы зря. Такому снимку не верим — ждём следующий
+ * оборот gate (раз в 3 с); не дождались за `staleMs` — gate, считай, молчит.
+ */
+export async function memoryShortage(
+  pool: pg.Pool, name: string, staleMs: number, needGb: number, after: number | null = null, pollMs = 200,
+): Promise<string | null> {
+  if (needGb <= 0) return null
+  const deadline = Date.now() + staleMs
+  for (;;) {
+    let v: ExecutorView | null = null
+    try { v = await executorView(pool, name, Date.now(), staleMs) } catch { /* v = null: как без gate */ }
+    const before = after != null && v?.gate === 'alive' && !(Date.parse(v.queueAt ?? '') > after)
+    if (!before) return memoryWait(needGb, v)
+    if (Date.now() >= deadline) return MEMORY_SILENT
+    await new Promise((r) => setTimeout(r, pollMs))
+  }
 }
 
 /**
@@ -221,16 +236,18 @@ export async function ourJobs(pool: pg.Pool, ids: string[]): Promise<Map<string,
 export interface Publish {
   state: ExecutorState; reason: string; since: number; owned: boolean
   vramUsedMb: number | null; vramTotalMb: number | null; queue: ComfyJob[]
+  /** Когда снят снимок (до замера), мс. Нет — время записи. Шаг 9в: по нему воркер отличает снимок до конца своего шага. */
+  at?: number
 }
 
 /** Пульс и состояние. Не трогает desired / desired_at / hold_until: их пишет сервер, а не gate. */
 export async function publish(pool: pg.Pool, name: string, p: Publish): Promise<void> {
   await pool.query(
     `INSERT INTO executors (name, state, reason, since, comfy_owned, vram_used_mb, vram_total_mb, heartbeat, queue, queue_at)
-     VALUES ($1, $2, $3, to_timestamp($4 / 1000.0), $5, $6, $7, now(), $8::jsonb, now())
+     VALUES ($1, $2, $3, to_timestamp($4 / 1000.0), $5, $6, $7, now(), $8::jsonb, COALESCE(to_timestamp($9 / 1000.0), now()))
      ON CONFLICT (name) DO UPDATE SET state = $2, reason = $3, since = to_timestamp($4 / 1000.0), comfy_owned = $5,
-       vram_used_mb = $6, vram_total_mb = $7, heartbeat = now(), queue = $8::jsonb, queue_at = now()`,
-    [name, p.state, p.reason, p.since, p.owned, p.vramUsedMb, p.vramTotalMb, JSON.stringify(p.queue)],
+       vram_used_mb = $6, vram_total_mb = $7, heartbeat = now(), queue = $8::jsonb, queue_at = COALESCE(to_timestamp($9 / 1000.0), now())`,
+    [name, p.state, p.reason, p.since, p.owned, p.vramUsedMb, p.vramTotalMb, JSON.stringify(p.queue), p.at ?? null],
   )
 }
 

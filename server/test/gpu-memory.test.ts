@@ -268,7 +268,7 @@ test('ШАГ 9в: воркер берёт прогон-команду, когд�
   const name = `9в-готовность-${process.pid}`
   // Gate жив и знает память (свободно 15 ГБ из 16), а ComfyUI только поднимается; сам ComfyUI — закрытый порт. До шага 9в
   // воркер не брал ничего: «жду ComfyUI: запускается…».
-  await publish(db.pool, name, { state: 'starting', reason: 'запускается…', since: Date.now(), owned: true, vramUsedMb: 1024, vramTotalMb: 16_384, queue: [] })
+  const stopGate = fakeGate(name, 'starting', () => 1024, 300, 'запускается…')
   const say = await speech(['Раз.', 'Два слова.'])
   const pic = await image()
   const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: '600' }), 'готовность')
@@ -283,6 +283,7 @@ test('ШАГ 9в: воркер берёт прогон-команду, когд�
     assert.equal(waiting.run.attempt, 0, 'картинку не брали ни разу')
     assert.deepEqual(waiting.steps.map((s) => s.status), ['pending'])
   } finally {
+    await stopGate()
     await w.stop()
   }
 })
@@ -294,13 +295,13 @@ const gateSays = (name: string, state: Publish['state'], usedMb: number, totalMb
  * Подставной gate: раз в `everyMs` «спрашивает nvidia-smi» (`usedMb()`) и пишет строку executors, как `tick`. Время снимка
  * (`at`) — до замера: что случилось после него, снимок не видит. Возвращает функцию «остановить».
  */
-function fakeGate(name: string, state: Publish['state'], usedMb: () => Promise<number> | number, everyMs: number) {
+function fakeGate(name: string, state: Publish['state'], usedMb: () => Promise<number> | number, everyMs: number, reason = '') {
   let on = true
   const loop = (async () => {
     while (on) {
       const at = Date.now()
       const used = await usedMb()
-      await publish(db!.pool, name, { state, reason: '', since: at, owned: false, vramUsedMb: used, vramTotalMb: 16_384, queue: [], at })
+      await publish(db!.pool, name, { state, reason, since: at, owned: false, vramUsedMb: used, vramTotalMb: 16_384, queue: [], at })
       await sleep(everyMs)
     }
   })()
@@ -355,13 +356,15 @@ test('ШАГ 9в: память кончилась посреди прогона 
   if (!db) return t.skip(SKIP_NO_DB)
   await clearLive()
   const name = `9в-посреди-${process.pid}`
-  await gateSays(name, 'sleeping', 1024) // памяти вдоволь: занят 1 ГБ из 16
+  let used = 1024 // памяти вдоволь: занят 1 ГБ из 16
+  const stopGate = fakeGate(name, 'sleeping', () => used, 300) // gate снимает память раз в 300 мс
   const say = await speech(['Раз.', 'Два слова.'], 1500, 'посреди')
   const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: '600' }), 'посреди')
   try {
-    // Первая фраза считается — и в этот момент владелец открыл игру: занято 15 ГБ из 16.
+    // Первая фраза считается — и в этот момент владелец открыл игру: занято 15 ГБ из 16. Перед второй фразой воркер
+    // сверяется со снимком, снятым уже после первой: игра в нём есть, своей программы — нет.
     assert.ok(await until(async () => (await seen(say.id)).steps[0]?.status === 'submitted', 10_000), w.log())
-    await gateSays(name, 'sleeping', 15_360)
+    used = 15_360
     const why = 'жду память карты: нужно 4 ГБ, свободно 1 из 16 ГБ'
     assert.ok(await until(async () => { const r = await seen(say.id); return r.run.status === 'queued' && r.run.reason === why }, 15_000),
       `${JSON.stringify((await seen(say.id)).run)}\n${w.log()}`)
@@ -373,7 +376,7 @@ test('ШАГ 9в: память кончилась посреди прогона 
     const released = r.events.filter((e) => e.type.startsWith('run.waiting_'))
     assert.deepEqual(released.map((e) => [e.type, e.payload.reason]), [['run.waiting_memory', why]], 'отпущен ради памяти — так и записано')
     // Игру закрыли — прогон продолжается со второй фразы.
-    await gateSays(name, 'sleeping', 1024)
+    used = 1024
     assert.ok(await until(async () => (await seen(say.id)).run.status === 'succeeded', 30_000), w.log())
     r = await seen(say.id)
     assert.deepEqual(r.steps.map((s) => [s.status, s.result?.seconds]), [['succeeded', 0.4], ['succeeded', 1]])
@@ -381,6 +384,7 @@ test('ШАГ 9в: память кончилась посреди прогона 
     assert.equal(r.run.spentCredits, Math.ceil(secondsOf(say.id, '1-1')) + Math.ceil(secondsOf(say.id, '2-1')))
     assert.deepEqual(r.steps.map((s) => s.result?.path), ['посреди/line-1__fake-voice.wav', 'посреди/line-2__fake-voice.wav'], 'файлов два, без -2: дубля нет')
   } finally {
+    await stopGate()
     await w.stop()
   }
 })

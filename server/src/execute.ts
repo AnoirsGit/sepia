@@ -57,8 +57,12 @@ export interface ExecDeps {
   log?: (m: string) => void
   /** Проверка на границе шагов: фраза — владелец играет, прогон надо отпустить; null — работаем дальше. */
   pause?: () => Promise<string | null>
-  /** Шаг 9в: хватит ли памяти карты шагу-команде, которому нужно `needGb`: фраза — не хватает, прогон отпустить; null — хватает. */
-  memory?: (needGb: number) => Promise<string | null>
+  /**
+   * Шаг 9в: хватит ли памяти карты шагу-команде, которому нужно `needGb`: фраза — не хватает (или неизвестно), прогон
+   * отпустить; null — хватает. `after` — когда кончился прошлый шаг этого прогона в этом захвате: снимок памяти должен быть
+   * снят позже, иначе в нём ещё сидит своя программа.
+   */
+  memory?: (needGb: number, after: number | null) => Promise<string | null>
   /** Который час (для {date} и {time} в именах). Свои часы нужны только тестам. */
   now?: () => Date
   /** Нажат ли «Стоп» (шаг 4): воркер читает флаг `cancel_requested` из базы и отдаёт его сюда. */
@@ -289,6 +293,7 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
   let unknown = 0
   let stopped = false
   let before = 0 // шагов, готовых до этого захвата (продолжение после падения, шаг 3)
+  let ranAt: number | null = null // когда кончился прошлый шаг-команда в этом захвате (шаг 9в): его программа держала память
   for (const s0 of steps.rows) {
     if (!alive()) return
     // Список шагов мог устареть, пока шёл прошлый шаг: статус читаем заново, готовое и неясное не трогаем.
@@ -326,8 +331,10 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
     // Шаг 9в: программе нужна свободная память карты — сверяем перед каждым шагом, до брони. Не хватает (владелец открыл
     // игру, ComfyUI руками держит модели) — прогон отпускается с причиной; готовые шаги остаются готовыми.
     if (lp.pipeline.runner) {
-      const short = await d.memory?.(lp.pipeline.vramGb)
+      const short = await d.memory?.(lp.pipeline.vramGb, ranAt)
       if (short) throw new MemoryShort(short)
+      // Ждали свежего снимка памяти (до одного оборота gate) — за это время могли нажать «Стоп»: новый шаг не начинаем.
+      if (d.stop?.() && s.status === 'pending') { stopped = true; continue }
     }
     const { item, variant } = itemOf(input, s.seq)
     const est = plan.est[s.seq - 1]!
@@ -373,6 +380,7 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
       }
     })
     if (next === 'abandon') return
+    if (lp.pipeline.runner) ranAt = Date.now()
   }
   run.setAttribute('sepia.run.resumed_steps', before)
   // «Стоп» мог прийти и после последнего шага: человеку обещали остановку — итог `cancelled`, готовое остаётся готовым.
