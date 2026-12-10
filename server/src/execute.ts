@@ -60,9 +60,12 @@ export interface ExecDeps {
   /**
    * Шаг 9в: хватит ли памяти карты шагу-команде, которому нужно `needGb`: фраза — не хватает (или неизвестно), прогон
    * отпустить; null — хватает. `after` — когда кончился прошлый шаг этого прогона в этом захвате: снимок памяти должен быть
-   * снят позже, иначе в нём ещё сидит своя программа.
+   * снят позже, иначе в нём ещё сидит своя программа. `halt()` — ждать дальше незачем («Стоп», аренда ушла, воркер
+   * останавливается): ответить сразу.
    */
-  memory?: (needGb: number, after: number | null) => Promise<string | null>
+  memory?: (needGb: number, after: number | null, halt: () => boolean) => Promise<string | null>
+  /** Воркер останавливается (SIGTERM): ожидание памяти перед шагом не тянется до конца, прогон отпускается. */
+  shutdown?: AbortSignal
   /** Который час (для {date} и {time} в именах). Свои часы нужны только тестам. */
   now?: () => Date
   /** Нажат ли «Стоп» (шаг 4): воркер читает флаг `cancel_requested` из базы и отдаёт его сюда. */
@@ -302,6 +305,12 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
     if (s.status === 'succeeded' || s.status === 'skipped' || s.status === 'cancelled') { before++; continue } // готовое не трогаем; остальное — через сверку в doStep
     if (s.status === 'unknown') { unknown++; before++; continue } // исход не выяснен: сам не решаю, решает человек (правило 2)
     if (!alive()) return
+    // Шаг 9в: программе нужна свободная память карты — сверяем перед каждым шагом, до брони. Сверка может ждать свежий
+    // снимок gate (до оборота, а если gate затих — до GATE_STALE_S), поэтому стоит до «Стоп» и прерывается сразу: «Стоп»,
+    // ушедшую аренду и остановку воркера разбирает код ниже. Ответ используется после паузы — пауза важнее памяти.
+    const halt = () => !alive() || !!d.stop?.() || !!d.shutdown?.aborted
+    const short = lp.pipeline.runner && !stopped && !d.stop?.() ? (await d.memory?.(lp.pipeline.vramGb, ranAt, halt)) ?? null : null
+    if (!alive()) return
     // «Стоп» (безопасная точка — граница шага): новые шаги не начинаем. Если задача шага уже у ComfyUI — её надо погасить
     // и записать, чем кончилось; шаги, до которых не дошли, получат `cancelled` вместе с прогоном (finishCancelled).
     if (stopped || d.stop?.()) {
@@ -328,14 +337,9 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
     // «Играю до …»: текущий шаг дошёл до конца, новый не начинаем. RunPaused воркер превращает в release с этой причиной.
     const why = await d.pause?.()
     if (why) throw new RunPaused(why)
-    // Шаг 9в: программе нужна свободная память карты — сверяем перед каждым шагом, до брони. Не хватает (владелец открыл
-    // игру, ComfyUI руками держит модели) — прогон отпускается с причиной; готовые шаги остаются готовыми.
-    if (lp.pipeline.runner) {
-      const short = await d.memory?.(lp.pipeline.vramGb, ranAt)
-      if (short) throw new MemoryShort(short)
-      // Ждали свежего снимка памяти (до одного оборота gate) — за это время могли нажать «Стоп»: новый шаг не начинаем.
-      if (d.stop?.() && s.status === 'pending') { stopped = true; continue }
-    }
+    // Памяти не хватает (владелец открыл игру, ComfyUI руками держит модели), она неизвестна или воркер останавливается, не
+    // дождавшись снимка, — прогон отпускается с причиной; готовые шаги остаются готовыми.
+    if (short) throw new MemoryShort(short)
     const { item, variant } = itemOf(input, s.seq)
     const est = plan.est[s.seq - 1]!
     // Тело шага — в спане шага. `return` здесь — переход к следующему шагу, 'abandon' — аренды нет, выходим совсем.

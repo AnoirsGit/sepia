@@ -137,6 +137,11 @@ const gbOf = (mb: number): string => (mb / 1024).toLocaleString('ru', { maximumF
 
 /** Gate молчит — тот же признак, что у графа (`gate: 'absent'`, в `GET /executor` — offline): старым числам не верим. */
 export const MEMORY_SILENT = 'память карты неизвестна — gate молчит'
+/**
+ * Ожидание свежего снимка прервано (`halt`). Человек видит эту фразу, только когда воркер остановили: «Стоп» и ушедшую
+ * аренду execute.ts разбирает раньше, чем доходит до неё.
+ */
+export const MEMORY_UNCHECKED = 'память карты не проверена — воркер остановлен'
 /** Gate жив, но чисел нет: nvidia-smi не ответил, а ComfyUI спит (его `/system_stats` — запасной источник). */
 export const MEMORY_BLIND = 'память карты неизвестна — nvidia-smi не ответил'
 
@@ -164,9 +169,11 @@ export function memoryWait(needGb: number, v: ExecutorView | null): string | nul
  * его программы: своя память показалась бы чужой, и прогон отпустили бы зря. Если такой снимок говорит «не хватает», ему
  * не верим — ждём следующий оборот gate (раз в 3 с); не дождались за `staleMs` — gate, считай, молчит. Говорит «хватает» —
  * верим сразу: без своей программы свободно только больше, а ждать оборот перед каждой фразой — минуты на сорок фраз.
+ * `halt()` спрашивается перед каждой паузой ожидания: «Стоп», ушедшая аренда или остановка воркера — ответ сразу,
+ * `MEMORY_UNCHECKED`, а не через `staleMs`.
  */
 export async function memoryShortage(
-  pool: pg.Pool, name: string, staleMs: number, needGb: number, after: number | null = null, pollMs = 200,
+  pool: pg.Pool, name: string, staleMs: number, needGb: number, after: number | null = null, halt?: () => boolean, pollMs = 200,
 ): Promise<string | null> {
   const deadline = Date.now() + staleMs
   for (;;) {
@@ -175,6 +182,7 @@ export async function memoryShortage(
     const short = memoryWait(needGb, v)
     const before = after != null && v?.gate === 'alive' && !(Date.parse(v.queueAt ?? '') > after)
     if (!short || !before) return short
+    if (halt?.()) return MEMORY_UNCHECKED
     if (Date.now() >= deadline) return MEMORY_SILENT
     await new Promise((r) => setTimeout(r, pollMs))
   }
