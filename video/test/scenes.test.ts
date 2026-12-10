@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import type { CodeBrick, CompareBrick, DiagramBrick, QuizBrick, StepsBrick, SummaryBrick, VoiceTrack } from '../src/contract.ts'
 import { parseBrick, sceneBricks } from '../src/film/bricks.ts'
-import { edgeRoute, layoutDiagram } from '../src/film/diagram.ts'
+import { diagramBounds, edgeRoute, layoutDiagram } from '../src/film/diagram.ts'
 import { planFilm } from '../src/film/plan.ts'
 import { brickHoldSeconds } from '../src/film/scenes.ts'
 import { countLines, defaultWindow, fitText, normalizeWord, spokenWords, stepFrames } from '../src/film/timing.ts'
@@ -230,9 +230,10 @@ test('схема: узел растёт под подпись в три-четы
     const label = d.nodes.find((n) => n.id === 'b')!.label
     const lines = countLines(label, L.nodeW - u * 3, L.font, 0.74)
     assert.ok(lines * L.font * 1.12 + u * 2 <= L.nodeH + 0.5, `подпись в ${lines} строк влезает в узел (${w}×${h})`)
-    for (const p of L.pos.values()) {
+    assert.ok(lines * L.font * 1.12 + u * 2 <= L.heights.get('b')! + 0.5, `узел b по своей высоте (${w}×${h})`)
+    for (const [id, p] of L.pos) {
       const [x0, x1] = [(p.x - L.nodeW / 2) * L.scale, (p.x + L.nodeW / 2) * L.scale]
-      const [y0, y1] = [(p.y - L.nodeH / 2) * L.scale, (p.y + L.nodeH / 2) * L.scale]
+      const [y0, y1] = [(p.y - L.heights.get(id)! / 2) * L.scale, (p.y + L.heights.get(id)! / 2) * L.scale]
       assert.ok(x0 >= -0.5 && x1 <= w + 0.5 && y0 >= -0.5 && y1 <= h + 0.5, `узел в коробке после масштаба (${w}×${h})`)
     }
   }
@@ -254,4 +255,17 @@ test('схема: стрелка через узел огибает его ду�
   }
   // Соседние узлы — прямой стрелкой.
   assert.equal(edgeRoute(L, d, 'a', 'b', u).control, null)
+})
+
+test('схема: дуга возврата и её подпись остаются в коробке, узлы ради неё уже', () => {
+  // Ряд из пяти узлов с возвратом в 9:16 становится столбцом; дуга справа раньше уходила за край на 190 px.
+  const d = brick('схема', 'узел: a "Файл"\nузел: b "Очередь"\nузел: c "Воркер"\nузел: d "Карта"\nузел: e "Папка"\nстрелка: a -> b\nстрелка: b -> c\nстрелка: c -> d\nстрелка: d -> e\nстрелка: e -> b "снова"') as DiagramBrick
+  const u = 10.8
+  for (const [w, h, wide] of [[840, 560, false], [1700, 600, true]] as const) {
+    const L = layoutDiagram(d, w, h, u, wide)
+    const b = diagramBounds(L, d, u)
+    assert.ok(b.left * L.scale >= -0.5 && b.right * L.scale <= w + 0.5, `по ширине: ${b.left * L.scale}…${b.right * L.scale} из ${w}`)
+    assert.ok(b.top * L.scale >= -0.5 && b.bottom * L.scale <= h + 0.5, `по высоте: ${b.top * L.scale}…${b.bottom * L.scale} из ${h}`)
+    assert.ok(L.font * L.scale >= 2.4 * u, `подпись узла читается с телефона: ${(L.font * L.scale / u).toFixed(2)} u`)
+  }
 })

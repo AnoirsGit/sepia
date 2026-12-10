@@ -327,9 +327,10 @@ export function CodeView({ brick, p }: { brick: CodeBrick; p: SceneBrickProps })
           <>
             <div style={{ borderRadius: u * 2, background: colors.code, border: `${u * 0.2}px solid ${colors.line}`, padding: pad, position: 'relative', flexShrink: 0 }}>
               {brick.lang !== null ? <div style={{ position: 'absolute', top: u * 0.6, right: u * 2, fontFamily: mono, fontSize: u * 2, color: colors.dim }}>{brick.lang}</div> : null}
-              <div style={{ height: visible * lh, overflow: 'hidden', WebkitMaskImage: mask || undefined, maskImage: mask || undefined, WebkitMaskComposite: masks.length > 1 ? 'source-in' : undefined, maskComposite: masks.length > 1 ? 'intersect' : undefined }}>
+              {/* data-clip: обрезка кода задумана (прокрутка шагов, длинная строка в затухание) — для video:check. */}
+              <div data-clip={clipsRight ? 'code' : 'scroll'} style={{ height: visible * lh, overflow: 'hidden', WebkitMaskImage: mask || undefined, maskImage: mask || undefined, WebkitMaskComposite: masks.length > 1 ? 'source-in' : undefined, maskComposite: masks.length > 1 ? 'intersect' : undefined }}>
                 <div style={{ position: 'relative', transform: `translateY(${-scroll * lh}px)`, fontFamily: mono, fontSize: size, lineHeight: `${lh}px`, fontVariantLigatures: 'none' }}>
-                  {cur !== null ? <div style={{ position: 'absolute', left: -pad / 2, right: -pad / 2, top: (cur.from - 1) * lh, height: (cur.to - cur.from + 1) * lh, background: colors.accentSoft, borderLeft: `${u * 0.6}px solid ${colors.accent}`, borderRadius: u * 0.6 }} /> : null}
+                  {cur !== null ? <div style={{ position: 'absolute', left: 0, right: 0, top: (cur.from - 1) * lh, height: (cur.to - cur.from + 1) * lh, background: colors.accentSoft, borderLeft: `${u * 0.6}px solid ${colors.accent}`, borderRadius: u * 0.6 }} /> : null}
                   {brick.lines.map((line, i) => (
                     <div key={i} style={{ position: 'relative', display: 'flex', whiteSpace: 'pre', height: lh, opacity: lineOpacity(i + 1) }}>
                       <span style={{ width: gutter, flexShrink: 0, textAlign: 'right', paddingRight: u * 2, boxSizing: 'border-box', color: colors.dim, opacity: 0.7 }}>{i + 1}</span>
@@ -414,22 +415,17 @@ export function DiagramView({ brick, p }: { brick: DiagramBrick; p: SceneBrickPr
               const draw = interpolate(frame, [from + 6, from + 20], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease })
               const g = edgeGlow(edge.from, edge.to)
               const labelW = edge.label === null ? 0 : edge.label.length * edgeFont * 0.58 + u * 2
-              const { x: mx, y: my } = r.label
+              const { x: lx, y: ly, anchor, boxed } = r.label
               const d = r.control === null ? `M ${r.x1} ${r.y1} L ${r.x2} ${r.y2}` : `M ${r.x1} ${r.y1} Q ${r.control.x} ${r.control.y} ${r.x2} ${r.y2}`
-              // Вертикальная стрелка или дуга: подпись на ней закрыла бы линию, поэтому подпись — сбоку.
-              const aside = r.control !== null || Math.abs(r.y2 - r.y1) > Math.abs(r.x2 - r.x1)
               return (
                 <g key={i} opacity={draw > 0 ? 1 : 0}>
                   {/* Линия «рисуется» от начала к концу: пунктир длиной во весь путь, сдвинутый на недорисованную часть. */}
                   <path d={d} fill="none" pathLength={1} strokeDasharray="1 1" strokeDashoffset={1 - draw} stroke={g > 0 ? colors.accent : colors.dim} strokeWidth={stroke * (1 + g * 0.8)} strokeLinecap="round" markerEnd={draw > 0.95 ? `url(#${id}-${g > 0 ? 'hot' : 'dim'})` : undefined} />
-                  {edge.label !== null && aside ? (
-                    <text x={mx + u * 1.4} y={my + edgeFont * 0.35} opacity={draw} textAnchor="start" fontSize={edgeFont} fill={colors.text} fontFamily={sans}>
-                      {edge.label}
-                    </text>
-                  ) : edge.label !== null ? (
+                  {edge.label !== null ? (
+                    // Где подпись — решает diagram.ts: на прямой — на подложке, у вертикали и дуги — сбоку от линии.
                     <g opacity={draw}>
-                      <rect x={mx - labelW / 2} y={my - edgeFont * 0.85} width={labelW} height={edgeFont * 1.7} rx={u} fill={colors.background} opacity={0.92} />
-                      <text x={mx} y={my + edgeFont * 0.35} textAnchor="middle" fontSize={edgeFont} fill={colors.text} fontFamily={sans}>
+                      {boxed ? <rect x={lx - labelW / 2} y={ly - edgeFont * 1.2} width={labelW} height={edgeFont * 1.7} rx={u} fill={colors.background} opacity={0.92} /> : null}
+                      <text x={lx} y={ly} textAnchor={anchor} fontSize={edgeFont} fill={colors.text} fontFamily={sans}>
                         {edge.label}
                       </text>
                     </g>
@@ -443,12 +439,13 @@ export function DiagramView({ brick, p }: { brick: DiagramBrick; p: SceneBrickPr
               const g = glow(node.id)
               const now = nowNodes.has(node.id)
               const hot = now || g > 0.3
+              const nodeH = L.heights.get(node.id)!
               return (
-                <g key={node.id} opacity={s} transform={`translate(${at.x - L.nodeW / 2}, ${at.y - L.nodeH / 2 + (1 - s) * u * 2})`}>
-                  {g > 0 ? <rect x={-u} y={-u} width={L.nodeW + 2 * u} height={L.nodeH + 2 * u} rx={u * 3} fill={colors.accent} opacity={g * 0.25} /> : null}
-                  <rect width={L.nodeW} height={L.nodeH} rx={u * 2.4} fill={hot ? '#2c2834' : colors.card} stroke={hot ? colors.accent : colors.line} strokeWidth={u * (hot ? 0.5 : 0.3)} />
-                  <foreignObject width={L.nodeW} height={L.nodeH}>
-                    <div style={{ width: L.nodeW, height: L.nodeH, boxSizing: 'border-box', padding: `0 ${u * 1.5}px`, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', fontFamily: sans, fontWeight: 700, fontSize: L.font, lineHeight: 1.12, color: g > 0.5 ? colors.accent : colors.text }}>
+                <g key={node.id} opacity={s} transform={`translate(${at.x - L.nodeW / 2}, ${at.y - nodeH / 2 + (1 - s) * u * 2})`}>
+                  {g > 0 ? <rect x={-u} y={-u} width={L.nodeW + 2 * u} height={nodeH + 2 * u} rx={u * 3} fill={colors.accent} opacity={g * 0.25} /> : null}
+                  <rect width={L.nodeW} height={nodeH} rx={u * 2.4} fill={hot ? '#2c2834' : colors.card} stroke={hot ? colors.accent : colors.line} strokeWidth={u * (hot ? 0.5 : 0.3)} />
+                  <foreignObject width={L.nodeW} height={nodeH}>
+                    <div style={{ width: L.nodeW, height: nodeH, boxSizing: 'border-box', padding: `0 ${u * 1.5}px`, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', fontFamily: sans, fontWeight: 700, fontSize: L.font, lineHeight: 1.12, color: g > 0.5 ? colors.accent : colors.text }}>
                       {node.label}
                     </div>
                   </foreignObject>
