@@ -62,6 +62,10 @@ export const stages: Record<keyof Api, { live: boolean; stage: Stage }> = {
   approveRun: { live: true, stage: 5 },
   // Шаг 6: журнал — исходы, числа урока 06, сбои по видам из закрытого списка.
   journal: { live: true, stage: 6 },
+  // Ролики видеолинии: не шаг пути, а экран к video/ — живой сразу. Метка этапа не показывается, пока live.
+  listVideos: { live: true, stage: 6 },
+  videoCheck: { live: true, stage: 6 },
+  videoUrl: { live: true, stage: 6 },
   // Шаг 4б: поток событий с сервера — после обрыва продолжает с номера последнего полученного события.
   subscribe: { live: true, stage: 4 },
 }

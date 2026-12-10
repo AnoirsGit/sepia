@@ -2,6 +2,7 @@
 // курса методы переключаются на сервер в stages.ts. Она не просто отдаёт картинки: прогоны идут по шагам,
 // воркер «умирает», ответ «теряется» и сверяется — чтобы экраны видели всё, чему учит курс.
 import { familyFromName } from '@/shared/lib/family'
+import { createMockVideos } from './mock-videos'
 import { unzipSync } from 'fflate'
 import type {
   Api, ComfyBatch, ComfyJob, ComfyQueue, Executor, ExecutorState, Failure, FailureRow, GpuStatus, LoraFile, LoraUse, Media, ModelFile, ModelKind, NewRun, OutputPlan, Pipeline, Quote, Run, RunDetail, RunEvent, SaveOptions, Step, Upload, Vary,
@@ -976,6 +977,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       renumber()
       return view(r)
     },
+
+    ...createMockVideos(),
 
     subscribe(runId, afterId, onEvent, onState) {
       const sub = { runId, lastId: afterId, cb: onEvent, onState }

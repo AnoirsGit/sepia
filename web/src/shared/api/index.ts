@@ -77,5 +77,8 @@ export const api: Api = {
   cancelRun: (id) => pick('cancelRun').cancelRun(id),
   approveRun: (id, h) => pick('approveRun').approveRun(id, h),
   journal: (d) => pick('journal').journal(d),
+  listVideos: () => pick('listVideos').listVideos(),
+  videoCheck: (id) => pick('videoCheck').videoCheck(id),
+  videoUrl: (id) => pick('videoUrl').videoUrl(id),
   subscribe: (id, after, cb, st) => pick('subscribe').subscribe(id, after, cb, st),
 }

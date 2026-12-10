@@ -7,6 +7,7 @@ import { AppShell } from './AppShell'
 import { ActionsPage } from '@/pages/actions/ActionsPage'
 import { MapPage } from '@/pages/map/MapPage'
 import { JournalPage } from '@/pages/journal/JournalPage'
+import { VideosPage } from '@/pages/videos/VideosPage'
 import { NewRunPage } from '@/pages/new-run/NewRunPage'
 import { PipelinesPage } from '@/pages/pipelines/PipelinesPage'
 import { FeedPage } from '@/pages/feed/FeedPage'
@@ -53,6 +54,7 @@ export function App() {
           <Route path="pipelines" element={<PipelinesPage />} />
           <Route path="map" element={<MapPage />} />
           <Route path="journal" element={<JournalPage />} />
+          <Route path="videos" element={<VideosPage />} />
           <Route path="*" element={<p className="text-mute">Такой страницы нет.</p>} />
         </Route>
       </Routes>

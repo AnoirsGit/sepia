@@ -3,13 +3,14 @@ import { NavLink, useLocation } from 'react-router'
 import { Lightbox } from '@/features/lightbox/ui/Lightbox'
 import { GpuBadge, GpuLine } from '@/widgets/gpu-strip/GpuStrip'
 import { DemoBanner } from '@/widgets/demo-banner/DemoBanner'
-import { IconChevronsLeft, IconChevronsRight, IconClose, IconCompare, IconExternal, IconJournal, IconMap, IconMenu, IconPipeline, IconQueue } from '@/shared/ui/icons'
+import { IconChevronsLeft, IconChevronsRight, IconClose, IconCompare, IconExternal, IconFilm, IconJournal, IconMap, IconMenu, IconPipeline, IconQueue } from '@/shared/ui/icons'
 
 const NAV = [
   { to: '/', label: 'Лента', end: true, icon: <IconQueue /> },
   { to: '/map', label: 'Карта', icon: <IconMap /> },
   { to: '/compare', label: 'Сравнение', icon: <IconCompare /> },
   { to: '/journal', label: 'Журнал', icon: <IconJournal /> },
+  { to: '/videos', label: 'Ролики', icon: <IconFilm /> },
   { to: '/actions', label: 'Все действия', icon: <IconPipeline /> },
 ]
 

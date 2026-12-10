@@ -116,6 +116,9 @@ export function createHttpApi(): Api {
     cancelRun: (id) => call(`/runs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
     approveRun: (id, paramsHash) => call(`/runs/${encodeURIComponent(id)}/approve`, json({ paramsHash })),
     journal: (days) => call(`/journal?days=${days}`),
+    listVideos: () => call('/videos'),
+    videoCheck: (id) => call(`/videos/check?id=${encodeURIComponent(id)}`),
+    videoUrl: (id) => `${BASE}/videos/file?id=${encodeURIComponent(id)}`,
     subscribe(runId, afterId, onEvent, onState) {
       // Браузер сам переподключается и шлёт Last-Event-ID; на самый первый раз номер идёт в адресе.
       const es = new EventSource(`${BASE}/runs/${encodeURIComponent(runId)}/events?afterId=${afterId}`)
