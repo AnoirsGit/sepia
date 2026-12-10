@@ -99,3 +99,22 @@ assert.ok(new FakeGen({ secondsPerJob: 0.05, path: path3 }).totalJobs() <= 7);
 console.log("fakegen.ts: 40 убийств посреди записи — файл состояния ни разу не испорчен");
 
 });
+
+test("fakegen: текстовый выход — готовая задача отдаёт текст, идущая и отменённая — нет", () => {
+  const answer = '{"pass": true, "score": 8, "reasons": ["чисто"]}';
+  const g = new FakeGen({ secondsPerJob: 0.1, text: answer });
+  const a = g.submit({ rubric: "artifacts" }, { idempotencyKey: "judge:1" });
+  assert.equal(g.get(a.job_id).result_text, undefined, "пока идёт — текста нет");
+  const c = g.submit({}, { idempotencyKey: "judge:2" });
+  assert.equal(g.cancel(c.job_id).result_text, undefined, "отменённая — без текста");
+  sleep(150);
+  const done = g.get(a.job_id);
+  assert.equal(done.status, "completed");
+  assert.equal(done.result_text, answer);
+  assert.equal(done.result_url, undefined, "текстовый выход — без файла");
+  // Без text — как раньше: файл по ссылке, текста нет.
+  const f = new FakeGen({ secondsPerJob: 0.05 });
+  const j = f.submit({}, { idempotencyKey: "k" });
+  sleep(80);
+  assert.ok(f.get(j.job_id).result_url); assert.equal(f.get(j.job_id).result_text, undefined);
+});
