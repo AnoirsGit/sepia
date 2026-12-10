@@ -290,6 +290,22 @@ test('ШАГ 9в: воркер берёт прогон-команду, когд�
 /** Строка executors так, как её пишет gate: состояние ComfyUI и память карты по nvidia-smi (МиБ), пульс — сейчас. */
 const gateSays = (name: string, state: Publish['state'], usedMb: number, totalMb = 16_384) =>
   publish(db!.pool, name, { state, reason: '', since: Date.now(), owned: false, vramUsedMb: usedMb, vramTotalMb: totalMb, queue: [] })
+/**
+ * Подставной gate: раз в `everyMs` «спрашивает nvidia-smi» (`usedMb()`) и пишет строку executors, как `tick`. Время снимка
+ * (`at`) — до замера: что случилось после него, снимок не видит. Возвращает функцию «остановить».
+ */
+function fakeGate(name: string, state: Publish['state'], usedMb: () => Promise<number> | number, everyMs: number) {
+  let on = true
+  const loop = (async () => {
+    while (on) {
+      const at = Date.now()
+      const used = await usedMb()
+      await publish(db!.pool, name, { state, reason: '', since: at, owned: false, vramUsedMb: used, vramTotalMb: 16_384, queue: [], at })
+      await sleep(everyMs)
+    }
+  })()
+  return async () => { on = false; await loop }
+}
 /** Типы событий ожидания у прогона: почему его не брали или отпустили. */
 const waits = (d: RunDetail) => d.events.map((e) => e.type).filter((x) => x.startsWith('run.waiting_'))
 /** Папки попыток прогона: `data/work/<прогон>/<шаг>-<n>` — есть папка, значит, программу запускали. */
@@ -458,4 +474,27 @@ test('ШАГ 9в: голова очереди у gate — тот же прого
   assert.equal(load.command?.head, l.runId === say.id, 'gate решал /free по тому же прогону, который взяли')
   // Взятый идёт — голова у gate он же, а не следующий по времени.
   assert.equal((await store.load()).command?.head, l.runId === say.id)
+})
+
+test('ШАГ 9в: перед следующей фразой память — по снимку после конца прошлой: своя программа не считается чужой', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const name = `9в-свой-снимок-${process.pid}`
+  const say = await speech(['Раз.', 'Два слова.'], 1500, 'свой-снимок')
+  // Карта почти полна: ComfyUI владельца (запущен руками) держит 10 ГБ из 16, голосу нужно 4 — свободно 6, хватает. Пока
+  // фраза считается, её программа занимает ещё 4 ГБ: снимок, снятый в это время, видит свободными 2. Gate снимает раз в
+  // секунду (настоящий — раз в 3 с), поэтому к концу первой фразы последний снимок почти наверняка снят во время неё.
+  const running = async () => (await db!.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM steps WHERE run_id = $1 AND status = 'submitted'", [say.id])).rows[0]!.n > 0
+  const stopGate = fakeGate(name, 'external', async () => 10_240 + ((await running()) ? 4096 : 0), 1000)
+  const w = startWorker(env({ EXECUTOR_NAME: name, GATE_STALE_S: '600' }), 'свой-снимок')
+  try {
+    assert.ok(await until(async () => (await seen(say.id)).run.status === 'succeeded', 30_000), `${JSON.stringify((await seen(say.id)).run)}\n${w.log()}`)
+    const r = await seen(say.id)
+    assert.equal(r.run.attempt, 1, 'взят один раз: между фразами прогон не отпускали')
+    assert.deepEqual(waits(r), [], 'памяти ждать не пришлось: занятое своей же программой — не чужое')
+    assert.deepEqual(attemptsOf(say.id), ['1-1', '2-1'])
+  } finally {
+    await stopGate()
+    await w.stop()
+  }
 })
