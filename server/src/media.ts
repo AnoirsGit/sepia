@@ -36,7 +36,11 @@ export async function mediaOf(kind: Media['kind'], abs: string, bytes: Uint8Arra
   if (kind === 'audio') return { kind: 'audio', width: null, height: null, seconds: await probeAudio(abs), bytes: bytes.length }
   if (kind === 'text') {
     // Считаем знаки, а не байты: кириллица в UTF-8 — два байта на букву, и обрезка по байтам рвала бы букву пополам.
-    const chars = [...new TextDecoder().decode(bytes)]
+    // Декодируем только начало: знак в UTF-8 — не больше 4 байт, так что (TEXT_HEAD + 1) × 4 байт хватает на TEXT_HEAD
+    // знаков и ещё один — по нему видно, что текст длиннее. Мегабайтный ответ целиком в строку не превращается.
+    // `stream: true` у обрезанного начала: недорезанный последний знак декодер придержит, а не выдаст «�».
+    const head = bytes.subarray(0, (TEXT_HEAD + 1) * 4)
+    const chars = [...new TextDecoder().decode(head, { stream: head.length < bytes.length })]
     const text = chars.length > TEXT_HEAD ? `${chars.slice(0, TEXT_HEAD).join('')}…` : chars.join('')
     return { kind: 'text', width: null, height: null, seconds: null, bytes: bytes.length, text }
   }

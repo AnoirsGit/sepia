@@ -37,6 +37,8 @@ const voice = {
 /** Эхо-подделка: строка → текстовый файл «эхо: <строка>». Так будет выглядеть языковая модель (шаг 9д). */
 const echo = {
   ...voice, id: 'fake-echo', title: 'Подделка-эхо', description: 'Строка → текст, без карты', kind: 'tool',
+  // Ответы бывают длинными: строка до 3000 знаков — чтобы проверить, как результат держит начало текста.
+  params: [{ ...voice.params[0]!, max: 3000 }],
   runner: { kind: 'command', argv: [process.execPath, FAKE, '--text', '{param:text}', '--txt', '{out}/answer.txt'], ext: 'txt' },
 }
 
@@ -112,6 +114,19 @@ test('результат-текст: вид «текст», начало тек�
   assert.equal(file.body, 'эхо: Привет, очередь')
 })
 
+test('длинный ответ: в результате ровно 500 первых знаков и «…», весь текст — по адресу файла', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  // Кириллица — два байта на знак в UTF-8; «Ж » в начале (пробел — один байт) ставит знаки на нечётные границы байтов.
+  const line = 'Ж ' + 'ж'.repeat(2000)
+  const d = await runThrough({ pipelineId: 'fake-echo', params: {}, items: [line] })
+  assert.equal(d.steps[0]!.status, 'succeeded', d.steps[0]!.error ?? '')
+  const r = d.steps[0]!.result!
+  // Файл — «эхо: » (5 знаков) и строка (2002 знака). Первые 500 знаков — «эхо: », «Ж » и 493 буквы «ж», дальше «…».
+  assert.equal(r.text, 'эхо: Ж ' + 'ж'.repeat(493) + '…')
+  const file = await app.inject({ url: r.url })
+  assert.equal(file.body, 'эхо: ' + line, 'по адресу — весь текст, без обрезки')
+})
+
 test('пустая строка, строка длиннее предела, строк больше each.max — bad_params и в оценке, и в постановке', async (t) => {
   if (!db) return t.skip(SKIP_NO_DB)
   const runs = async () => (await db!.pool.query<{ n: number }>('SELECT count(*)::int AS n FROM runs')).rows[0]!.n
@@ -121,7 +136,7 @@ test('пустая строка, строка длиннее предела, с�
     ['пустая', ['Раз.', ''], /строка 2 пустая/],
     ['из одних пробелов', ['   '], /строка 1 пустая/],
     ['длиннее предела', ['Раз.', 'б'.repeat(41)], /строка 2: знаков 41, а можно не больше 40/],
-    ['строк больше предела', ['1', '2', '3', '4', '5', '6'], /6.*не больше 5/],
+    ['строк больше предела', ['1', '2', '3', '4', '5', '6'], /строк 6, а в этом пайплайне не больше 5/],
   ]
   for (const url of ['/quote', '/runs']) {
     for (const [why, items, message] of bad) {
