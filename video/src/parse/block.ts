@@ -9,14 +9,18 @@ import type { CodeBlock, LessonManifest, ParseVideoBlock, Reel, ReelPart, Scene,
 
 // Строка-метка блока: по ней команда отличает «урока без блока» от «блока с ошибкой».
 export const BLOCK_SUMMARY = '<summary>Для видео: текст и структура</summary>'
-const HEAD = `<!-- private -->\n\n<details>\n${BLOCK_SUMMARY}\n\n`
-const TAIL = '\n\n</details>\n\n<!-- /private -->\n'
+// Обёртка ищется по смыслу, а не байт в байт: пустые строки между её строками и пробелы в конце — дело редактора,
+// а не автора (check.py атласа строже, но разбор не должен падать там, где урок просто пересохранили).
+const HEAD = /<!-- private -->\s*<details>\s*$/
+const TAIL = /^\s*<\/details>\s*<!-- \/private -->\s*$/
 
 const SCENE = /^\*\*Сцена (\d+)\. (.+)\*\* · (\d+) сек · рилс: «(.+)»\s*$/
 const REEL_PART = /^(\d+)(?: \(до слов «(.+)»\))?$/
 const REELS_MARK = '**Нарезка на рилсы.**'
-const SCENE_TABLE = ['| Текст диктора | Иллюстрация |', '|---|---|']
-const REEL_TABLE = ['| Рилс | Сцены | Как назвать (варианты) | Подпись на экране |', '|---|---|---|---|']
+const SCENE_TABLE = ['Текст диктора', 'Иллюстрация']
+const REEL_TABLE = ['Рилс', 'Сцены', 'Как назвать (варианты)', 'Подпись на экране']
+// Разделитель шапки таблицы в любом виде, который пишут люди и форматтеры: `|---|`, `| --- |`, `| :--: |`.
+const SEPARATOR_CELL = /^:?-{3,}:?$/
 const HEADER_LABELS = { about: '**Ролик:**', audience: '**Для кого:**', titles: '**Название (варианты):**', description: '**Описание одной строкой:**' }
 
 // Ошибка всегда начинается с места: по нему автор находит, что чинить.
@@ -42,14 +46,29 @@ function checkAnchors(anchors: string[], narration: string, place: string) {
   }
 }
 
-// Ячейки строки таблицы: `| a | b |` → ['a', 'b']. Число ячеек считается по знакам `|`, как в check.py.
+// Ячейки строки таблицы: `| a | b |` → ['a', 'b']. Число ячеек считается по знакам `|`, как в check.py; `\|` —
+// это знак внутри ячейки (так его экранирует Markdown), он не делит ячейки и в текст идёт как `|`.
 function cells(row: string, count: number, place: string): string[] {
   const line = row.trim()
-  if (!line.startsWith('|') || !line.endsWith('|') || line.split('|').length - 1 !== count + 1) {
-    fail(place, `строка таблицы должна иметь ровно ${count} ячейки: ${row.slice(0, 70)}`)
+  const pieces = line.split(/(?<!\\)\|/)
+  if (!line.startsWith('|') || !line.endsWith('|') || pieces.length - 2 !== count) {
+    fail(place, `строка таблицы должна иметь ровно ${count} ячейки, а их ${Math.max(0, pieces.length - 2)}; знак | внутри ячейки пишется как \\|: ${row.slice(0, 70)}`)
   }
-  return line.slice(1, -1).split('|').map((cell) => cell.trim())
+  return pieces.slice(1, -1).map((cell) => cell.trim().replaceAll('\\|', '|'))
 }
+
+/** Шапка и разделитель таблицы: названия столбцов — как в формате, пробелы и выравнивание `:---` — любые. */
+function isTableHead(head: string | undefined, separator: string | undefined, names: string[]): boolean {
+  if (head === undefined || separator === undefined) return false
+  const split = (row: string) => (row.startsWith('|') && row.endsWith('|') ? row.slice(1, -1).split('|').map((c) => c.trim()) : [])
+  const columns = split(head)
+  const dashes = split(separator)
+  return columns.length === names.length && columns.every((c, k) => c === names[k]) && dashes.length === names.length && dashes.every((d) => SEPARATOR_CELL.test(d))
+}
+
+// Ограда блока кода по CommonMark: три и больше ``` или ~~~. Закрывает её строка из того же знака не короче
+// открывающей — поэтому в блок из ```` можно положить пример с ``` внутри, и он не оборвётся на середине.
+const FENCE = /^(`{3,}|~{3,})(.*)$/
 
 // Названия через « · », каждое в «ёлочках»; в данные идут без них.
 function titles(value: string, place: string): string[] {
@@ -77,11 +96,16 @@ function parseHeader(lines: string[]): VideoHeader {
 export const lessonId = (path: string) => path.split('/').slice(-2).join('/').replace(/\.md$/, '')
 
 export const parseVideoBlock: ParseVideoBlock = (markdown, options) => {
+  // Переводы строк Windows и пробелы в конце строк смысла не несут: убираем до разбора, чтобы сравнения ниже
+  // не зависели от редактора. Отпечаток (sha256) — от файла как он есть.
+  const text = markdown.replace(/\r\n?/g, '\n').split('\n').map((line) => line.trimEnd()).join('\n')
   // Блок — последний в файле: так же ищет check.py, и выше него может быть пример блока в тексте урока.
-  const start = markdown.lastIndexOf(HEAD)
-  if (start === -1) fail('блок', 'нет блока «Для видео» в обёртке <!-- private --> <details> <summary>')
-  if (!markdown.endsWith(TAIL)) fail('блок', 'файл не кончается обёрткой </details> <!-- /private -->')
-  const lines = markdown.slice(start + HEAD.length, markdown.length - TAIL.length).split('\n')
+  const start = text.lastIndexOf(BLOCK_SUMMARY)
+  if (start === -1) fail('блок', `нет блока «Для видео»: строки ${BLOCK_SUMMARY}`)
+  if (!HEAD.test(text.slice(0, start))) fail('блок', `над ${BLOCK_SUMMARY} должны стоять <!-- private --> и <details>`)
+  const end = text.slice(start).search(/<\/details>\s*<!-- \/private -->\s*$/)
+  if (end === -1 || !TAIL.test(text.slice(start + end))) fail('блок', 'файл не кончается обёрткой </details> <!-- /private -->')
+  const lines = text.slice(start + BLOCK_SUMMARY.length, start + end).split('\n')
 
   // Шапка — всё до первой сцены или до нарезки.
   let i = 0
@@ -103,8 +127,10 @@ export const parseVideoBlock: ParseVideoBlock = (markdown, options) => {
       if (!isBlank(lines[i])) table.push(lines[i])
       i++
     }
-    if (table[0] !== SCENE_TABLE[0] || table[1] !== SCENE_TABLE[1]) fail(place, 'под сценой нет таблицы «Текст диктора | Иллюстрация»')
+    if (!isTableHead(table[0], table[1], SCENE_TABLE)) fail(place, 'под сценой нет таблицы «Текст диктора | Иллюстрация»')
     if (table.length < 3) fail(place, 'в таблице сцены нет строки с текстом')
+    // Вторая строка таблицы ушла бы в «прочие строки» и пропала из ролика молча: одна сцена — одна строка.
+    if (lines[i]?.trim().startsWith('|')) fail(place, 'в таблице сцены больше одной строки, а нужна одна: вторую реплику — отдельной сценой')
     const [narration, illustration] = cells(table[2], 2, place)
     // Пустой текст диктора — нечего озвучивать и нечем мерить длину сцены: дальше это упало бы непонятно где.
     if (narration === '') fail(place, 'пустой текст диктора')
@@ -116,12 +142,16 @@ export const parseVideoBlock: ParseVideoBlock = (markdown, options) => {
     while (i < lines.length && !lines[i].startsWith('**Сцена') && !lines[i].startsWith(REELS_MARK)) {
       const line = lines[i]
       i++
-      if (line.startsWith('```')) {
+      const fence = FENCE.exec(line)
+      if (fence) {
+        const [, mark, info] = fence
+        const closing = new RegExp(`^${mark[0]}{${mark.length},}$`)
+        const closes = (l: string) => closing.test(l)
         const body: string[] = []
-        while (i < lines.length && !lines[i].startsWith('```')) body.push(lines[i++])
-        if (i === lines.length) fail(place, 'блок кода ``` не закрыт')
-        i++ // закрывающая ```
-        const block = { lang: line.slice(3).trim() || null, text: body.join('\n') }
+        while (i < lines.length && !closes(lines[i])) body.push(lines[i++])
+        if (i === lines.length) fail(place, `блок кода ${mark} не закрыт`)
+        i++ // закрывающая ограда
+        const block = { lang: info.trim() || null, text: body.join('\n') }
         // Кирпич (```кирпич терминал) проверяется здесь же: ошибка в логе или числах видна при разборе, а не в рендере.
         let brick
         try {
@@ -152,13 +182,17 @@ export const parseVideoBlock: ParseVideoBlock = (markdown, options) => {
     })
   }
   if (scenes.length === 0) fail('блок', 'нет ни одной сцены')
-  if (i === lines.length) fail('рилсы', `нет строки ${REELS_MARK}`)
+  if (i === lines.length) {
+    // Чаще всего метка есть, но написана иначе («:» вместо точки) — тогда показать обе строки рядом.
+    const near = lines.find((line) => line.startsWith('**Нарезка'))
+    fail('рилсы', `нет строки ${REELS_MARK}${near ? `; есть похожая: ${near.slice(0, 40)}` : ''}`)
+  }
 
   // Нарезка: после метки — строки таблицы. Сцена ниже нарезки потерялась бы из ролика молча, поэтому — ошибка.
   const after = lines.slice(i + 1)
   if (after.some((line) => line.startsWith('**Сцена'))) fail('рилсы', 'сцена после нарезки на рилсы')
   const rows = after.filter((line) => line.startsWith('|'))
-  if (rows[0] !== REEL_TABLE[0] || rows[1] !== REEL_TABLE[1]) fail('рилсы', 'шапка таблицы рилсов не по шаблону')
+  if (!isTableHead(rows[0], rows[1], REEL_TABLE)) fail('рилсы', `шапка таблицы рилсов не по шаблону: | ${REEL_TABLE.join(' | ')} |`)
 
   const reels: Reel[] = rows.slice(2).map((row, k) => {
     const number = k + 1
