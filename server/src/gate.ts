@@ -39,10 +39,18 @@ export interface ComfyView {
   foreignBusy: boolean // идёт или ждёт хоть одна чужая задача
 }
 
+/**
+ * Спрос на карту. `demand` — все прогоны, что ждут или идут; `busy` — из них с живой арендой; `inflight` — прогоны с
+ * шагом в ComfyUI (submitting/submitted): история ComfyUI ещё не собрана.
+ * `command` (шаг 9в) — сколько из `demand` прогонов-команд: ComfyUI им не нужен, им нужна свободная память карты.
+ * `head` — команда первая в очереди: её ведут сейчас или возьмут следующей.
+ */
+export interface Load { demand: number; busy: number; inflight?: number; command?: { demand: number; head: boolean } }
+
 export interface Inputs {
   now: number
   control: Control
-  load: { demand: number; busy: number; inflight?: number } // inflight — прогоны с шагами submitting/submitted: история ComfyUI ещё не собрана
+  load: Load
   unit: UnitInfo
   comfy: ComfyView
 }
@@ -93,7 +101,11 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
   // Наш ли ComfyUI: порт слушает ровно тот процесс, который systemd считает главным у нашей службы.
   const owned = c.up && u.mainPid != null && c.listenerPid === u.mainPid
   const inQueue = c.running.length + c.pending.length
-  const busyNow = i.load.demand > 0 || inQueue > 0
+  // Спрос делится по исполнителю (шаг 9в): работа для ComfyUI — только прогоны-графы. Прогон-команда ComfyUI не будит
+  // и простой не останавливает; ей нужно обратное — чтобы свой ComfyUI отдал память.
+  const cmd = i.load.command ?? { demand: 0, head: false }
+  const comfyDemand = Math.max(0, i.load.demand - cmd.demand)
+  const busyNow = comfyDemand > 0 || inQueue > 0
 
   // Активность: работа в очереди sepia, непустая очередь ComfyUI, свежая закончившаяся задача (любая — наша или чужая).
   if (busyNow) next.lastActive = now
@@ -115,6 +127,10 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
       else reason = `${pause} · доделываю шаг`
     } else {
       state = 'ready'; reason = 'работает'
+      // Следующей идёт команда, а свой ComfyUI без работы держит модели прошлой картинки: выгружаем сразу, не ждём простоя.
+      if (cmd.head && inQueue === 0 && (i.load.inflight ?? 0) === 0) {
+        actions.push('free'); next.freed = true; reason = 'выгружаю модели: следующей идёт команда'
+      }
       if (!busyNow && (i.load.inflight ?? 0) === 0) {
         const idle = now - next.lastActive
         const recent = c.lastFinishedMs != null && now - c.lastFinishedMs < t.recentMs
