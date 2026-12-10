@@ -54,6 +54,7 @@ export const pipelineSchema = z.object({
   presets: z.array(presetSchema).optional(),
   lora: z.object({ family: z.string().regex(/^[a-z0-9_-]{1,40}$/), after: z.string().min(1) }).optional(),
   output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
+  runner: z.strictObject({ kind: z.literal('command'), argv: z.array(z.string()).min(1), ext: z.string().regex(/^[a-z0-9]{1,8}$/) }).optional(),
   vramGb: z.number(),
   estSeconds: z.number(),
   models: z.array(z.string()),
@@ -107,6 +108,39 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }
   errors.push(...checkChoices(p))
+  return errors
+}
+
+/** Заголовок единственной «ноды» пайплайна-команды: параметры адресуются `node: "job"`, `input` — имя поля в job.json. */
+export const JOB_NODE = 'job'
+
+/**
+ * Граф-заглушка пайплайна-команды: одна нода `job` со входами — полями job.json. Так все проверки описания (параметры,
+ * наборы, `each`, строки «Модель») работают для команды без второй копии, а параметр с чужой нодой — ошибка описания.
+ */
+export function jobNode(p: Pipeline): Workflow {
+  const inputs: Record<string, unknown> = { [p.output.input]: null }
+  for (const x of p.params) if (x.node === JOB_NODE) inputs[x.input] = null
+  return { [JOB_NODE]: { class_type: 'sepia.job', inputs, _meta: { title: JOB_NODE } } }
+}
+
+/** Подстановки в argv: `{param:имя}`, `{out}`, `{job}`, `{work}`. Одна регулярка — и для проверки, и для подстановки. */
+export const ARGV_SLOT = /\{([^{}]*)\}/g
+
+/** Ошибки описания команды: подстановка, которой нет, или параметр, которого нет. Программа — по полному пути или из PATH. */
+export function checkRunner(p: Pipeline): string[] {
+  const errors: string[] = []
+  const names = new Set(p.params.map((x) => x.name))
+  for (const a of p.runner!.argv) {
+    for (const m of a.matchAll(ARGV_SLOT)) {
+      const slot = m[1]!
+      if (slot === 'out' || slot === 'job' || slot === 'work') continue
+      if (slot.startsWith('param:') && names.has(slot.slice(6))) continue
+      errors.push(`runner.argv: «{${slot}}» — нет такой подстановки${slot.startsWith('param:') ? ` (параметра «${slot.slice(6)}» нет в списке)` : ''}`)
+    }
+  }
+  if (!p.runner!.argv[0] || /\{[^{}]*\}/.test(p.runner!.argv[0])) errors.push('runner.argv: первым идёт сама программа, без подстановок')
+  if (p.lora) errors.push('lora: свои LoRA встраиваются в граф ComfyUI, у команды графа нет')
   return errors
 }
 
@@ -176,8 +210,9 @@ async function loadDir(dir: string, optional: boolean): Promise<Catalog> {
       }
       const pipeline: Pipeline = parsed.data
       if (pipeline.id !== name) throw new Error(`id «${pipeline.id}» не совпадает с именем папки`)
-      const workflow = JSON.parse(await readFile(join(dir, name, 'workflow.api.json'), 'utf8')) as Workflow
-      const errors = checkAgainstWorkflow(pipeline, workflow)
+      // Пайплайн-команда (шаг 9а) графа не имеет: вместо него — `job.json` шага, одна «нода» с заголовком `job`.
+      const workflow = pipeline.runner ? jobNode(pipeline) : JSON.parse(await readFile(join(dir, name, 'workflow.api.json'), 'utf8')) as Workflow
+      const errors = [...checkAgainstWorkflow(pipeline, workflow), ...(pipeline.runner ? checkRunner(pipeline) : [])]
       if (errors.length) throw new Error(errors.join('; '))
       catalog.items.set(name, { pipeline, workflow })
     } catch (e) {

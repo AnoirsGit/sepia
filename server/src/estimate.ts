@@ -24,6 +24,12 @@ const HEAD_BYTES = 256 * 1024 // размер картинки читается 
 /** Отпечаток графа: поменяли ноду или связь — отпечаток другой. */
 export const graphHash = (wf: Workflow): string => createHash('sha256').update(canonical(wf)).digest('hex')
 
+/**
+ * Отпечаток того, что запустится: граф ComfyUI или, у пайплайна-команды (шаг 9а), программа с её argv. Поменяли
+ * программу или аргумент — согласие на прежнюю не подходит, как и с изменённым графом.
+ */
+export const runnableHash = (lp: LoadedPipeline): string => lp.pipeline.runner ? createHash('sha256').update(canonical({ runner: lp.pipeline.runner })).digest('hex') : graphHash(lp.workflow)
+
 /** Запрос, из которого получился этот прогон, — чтобы отпечаток прогона совпадал с отпечатком из `/quote`. */
 function requestOf(input: RunInput): NewRun {
   return {
@@ -35,7 +41,7 @@ function requestOf(input: RunInput): NewRun {
 
 /** Отпечаток прогона, как он запустился бы сейчас: параметры и файлы — из прогона, граф — из каталога этого процесса. */
 export function runHash(lp: LoadedPipeline, input: RunInput): string {
-  return makeQuote(lp.pipeline, requestOf(input), input.fsMeta, graphHash(lp.workflow)).paramsHash
+  return makeQuote(lp.pipeline, requestOf(input), input.fsMeta, runnableHash(lp)).paramsHash
 }
 
 /** Мегапиксели входа: у картинки ширина × высота, у видео — ещё × секунды. null — размер не узнать. */
@@ -135,7 +141,7 @@ export async function estimateSteps(pool: pg.Pool | null, lp: LoadedPipeline, sh
 
 /** Оценка до запуска: секунды карты по шагам и отпечаток того, что будет запущено. */
 export async function quoteRun(pool: pg.Pool | null, config: Config, lp: LoadedPipeline, req: NewRun, fsMeta?: FsMeta): Promise<Price & { perStep: number[] }> {
-  const base = makeQuote(lp.pipeline, req, fsMeta, graphHash(lp.workflow))
+  const base = makeQuote(lp.pipeline, req, fsMeta, runnableHash(lp))
   const input: RunInput = { pipeline: lp.pipeline.id, params: req.params ?? {}, items: req.items ?? [], vary: req.vary ?? null, save: req.save ?? null, ...(fsMeta && Object.keys(fsMeta).length ? { fsMeta } : {}) }
   const est = await estimateSteps(pool, lp, await shapeSteps(config, lp, input))
   const seconds = est.perStep.reduce((a, b) => a + b, 0)
