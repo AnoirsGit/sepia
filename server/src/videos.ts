@@ -152,7 +152,7 @@ export function openVideoLibrary(root: string, runCheck: VideoRunCheck): VideoLi
       if (c?.key !== key) {
         const result = runCheck(entry.lessonDir).then(
           (reports) => ({ reports, error: null, at: new Date().toISOString() }),
-          (e: unknown) => ({ reports: null, error: e instanceof Error ? e.message : String(e), at: new Date().toISOString() }),
+          (e: unknown) => ({ reports: null, error: checkError(e, root), at: new Date().toISOString() }),
         )
         c = { key, result }
         checks.set(entry.lessonDir, c)
@@ -164,6 +164,19 @@ export function openVideoLibrary(root: string, runCheck: VideoRunCheck): VideoLi
       return { id: entry.film.id, verdict: worst(report.findings), findings: report.findings, error: null, checkedAt: at }
     },
   }
+}
+
+/**
+ * Почему проверка не запустилась — словами, без абсолютных путей: экран открывают и с телефона, путь там не нужен.
+ * Самый частый случай — папка без manifest.json: так лежит фильм-курс, его собирает склейка, а не `npm run video`.
+ */
+export function checkError(e: unknown, root: string): string {
+  const err = e as NodeJS.ErrnoException
+  if (err?.code === 'ENOENT' && String(err.path ?? '').endsWith('manifest.json')) {
+    return 'в папке урока нет manifest.json. Проверка перед публикацией знает ролики, собранные `npm run video` по уроку; у склеенного фильма-курса её пока нет.'
+  }
+  const text = e instanceof Error ? e.message : String(e)
+  return text.split(root).join('data/video')
 }
 
 /** Итог — худшая находка: одно красное делает красным весь ролик. */

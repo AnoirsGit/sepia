@@ -15,6 +15,9 @@ export const VERDICT: Record<VideoVerdict, { tone: Tone; label: string; hint: st
 /** Одна строка проверки: тот же цвет, слово короче. */
 export const FINDING: Record<VideoVerdict, string> = { ok: 'в порядке', warn: 'замечание', fail: 'ошибка' }
 
+/** Что писать заголовком: у фильма-курса плана нет, и одно имя файла `youtube-16x9` ничего не говорит. */
+export const displayTitle = (f: VideoFilm) => f.title ?? `${f.lesson.split('/').at(-1)} · ${f.name}`
+
 export const formatLabel = (f: VideoFilm) => (f.format === 'reel' ? 'рилс 9:16' : '16:9')
 
 /** Секунды → «9:48» или «1:02:05» — так пишут время на плеере и главы YouTube. */

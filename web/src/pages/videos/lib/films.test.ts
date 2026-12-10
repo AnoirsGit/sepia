@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { VideoFilm } from '@contract'
-import { chapterAt, clock, formatLabel, groupByLesson, VERDICT } from './films'
+import { chapterAt, clock, displayTitle, formatLabel, groupByLesson, VERDICT } from './films'
 
 const film = (over: Partial<VideoFilm>): VideoFilm => ({
   id: 'k/u/youtube-16x9', lesson: 'k/u', name: 'youtube-16x9', title: null, format: 'video', width: 1920, height: 1080,
@@ -12,6 +12,11 @@ describe('ролики', () => {
     expect(VERDICT.ok).toMatchObject({ tone: 'ok', label: 'можно публиковать' })
     expect(VERDICT.warn).toMatchObject({ tone: 'cancelling', label: 'есть замечания' })
     expect(VERDICT.fail).toMatchObject({ tone: 'fail', label: 'не публиковать' })
+  })
+
+  it('название — из плана; без плана — папка урока и имя файла, а не одно «youtube-16x9»', () => {
+    expect(displayTitle(film({ title: 'Воркер упал' }))).toBe('Воркер упал')
+    expect(displayTitle(film({ lesson: 'agent-execution/film-agent-execution' }))).toBe('film-agent-execution · youtube-16x9')
   })
 
   it('профиль словами: 16:9 и рилс', () => {

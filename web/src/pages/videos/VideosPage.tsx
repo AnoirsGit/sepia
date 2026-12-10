@@ -5,7 +5,7 @@ import { api, errorText } from '@/shared/api'
 import { Notice, Panel, SectionTitle } from '@/shared/ui/Panel'
 import { StateBadge, toneBg, toneText } from '@/shared/ui/StateBadge'
 import { formatBytes, formatDuration, formatShortDate } from '@/shared/lib/format'
-import { chapterAt, clock, FINDING, formatLabel, groupByLesson, VERDICT } from './lib/films'
+import { chapterAt, clock, displayTitle, FINDING, formatLabel, groupByLesson, VERDICT } from './lib/films'
 
 /**
  * Ролики (видеолиния): что собрано в data/video/<курс>/<урок>/out. Слева список по урокам, справа плеер с главами и
@@ -55,7 +55,7 @@ function FilmList({ films, selectedId, onPick }: { films: VideoFilm[]; selectedI
             {g.films.map((f) => (
               <button key={f.id} type="button" onClick={() => onPick(f.id)} aria-current={f.id === selectedId ? 'true' : undefined}
                 className={`block w-full cursor-pointer px-3 py-2.5 text-left ${f.id === selectedId ? 'bg-accent-soft' : 'hover:bg-raise'}`}>
-                <span className={`block truncate ${f.id === selectedId ? 'font-medium text-accent' : ''}`}>{f.title ?? f.name}</span>
+                <span className={`block truncate ${f.id === selectedId ? 'font-medium text-accent' : ''}`}>{displayTitle(f)}</span>
                 <span className="mt-0.5 flex flex-wrap gap-x-3 text-[12px] text-mute">
                   <span>{formatLabel(f)}</span>
                   <span className="num">{f.seconds === null ? '—' : clock(f.seconds)}</span>
@@ -85,7 +85,7 @@ function FilmView({ film }: { film: VideoFilm }) {
 
   return (
     <div className="min-w-0">
-      <h2 className="mb-1 text-[17px] font-semibold">{film.title ?? film.name}</h2>
+      <h2 className="mb-1 text-[17px] font-semibold">{displayTitle(film)}</h2>
       <p className="mb-3 flex flex-wrap gap-x-4 text-[13px] text-mute">
         <span className="font-mono">{film.name}.mp4</span>
         <span>{formatLabel(film)}{film.width && film.height ? `, ${film.width}×${film.height}` : ''}</span>

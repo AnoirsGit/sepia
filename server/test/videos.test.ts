@@ -117,4 +117,5 @@ test('проверка: урок без плана — понятное объя
   const check = res.json() as VideoCheck
   assert.equal(check.verdict, null)
   assert.match(check.error!, /manifest\.json/)
+  assert.ok(!check.error!.includes(dataDir), 'абсолютный путь наружу не идёт')
 })
