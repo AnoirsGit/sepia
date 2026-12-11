@@ -17,7 +17,12 @@ before(async () => {
   db = await testDb()
   if (!db) return
   const dataDir = await mkdtemp(join(tmpdir(), 'sepia-gal-'))
-  const config = loadConfig({ DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9' })
+  // Апскейлеры для vary берутся с диска: своя папка models/ теста, а не ~/Desktop/ComfyUI владельца (на машине без
+  // ComfyUI второй прогон получал 400 «файла нет среди моделей»). Как в testApp из helpers.ts.
+  const modelsRoot = join(dataDir, 'models')
+  await mkdir(join(modelsRoot, 'upscale_models'), { recursive: true })
+  for (const f of ['4xLSDIR.pth', 'RealESRGAN_x4plus.pth']) await writeFile(join(modelsRoot, 'upscale_models', f), 'x')
+  const config = loadConfig({ DATA_DIR: dataDir, PIPELINES_DIR: repoPipelines, COMFY_URL: 'http://127.0.0.1:9', MODELS_ROOT: modelsRoot })
   app = buildApp({ config, catalog: await loadPipelines(repoPipelines), pool: db.pool })
   // Файлы, положенные в uploads мимо POST /uploads: без записи об исходном имени. С 05.12 прогон без файла не создаётся.
   await mkdir(join(dataDir, 'uploads'))
