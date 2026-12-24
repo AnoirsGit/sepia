@@ -530,6 +530,28 @@ test('ПК перезагрузился: номер процесса из про
   foreign.kill('SIGKILL')
 })
 
+test('воркера не было долго, номер процесса достался чужой программе в ту же загрузку — не ждём её и не гасим', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  if (!existsSync('/proc/sys/kernel/random/boot_id')) return t.skip('нет /proc')
+  await clearLive()
+  const { body } = await job()
+  const run = await queued(body)
+  const foreign = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' })
+  children.add(foreign)
+  const old = attemptDir(vars.DATA_DIR!, run.id, 1, 1)
+  await mkdir(old, { recursive: true })
+  await writeFile(join(old, 'pid'), String(foreign.pid))
+  await writeFile(join(old, 'boot'), readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim())
+  await writeFile(join(old, 'done.json'), JSON.stringify({ code: null, signal: null, seconds: 1, abandoned: true }))
+  await db.pool.query("UPDATE steps SET status = 'submitted', submissions = 1, provider_job_id = $2 WHERE run_id = $1 AND seq = 1", [run.id, `cmd:${run.id}:1:1`])
+  const t0 = Date.now()
+  await executeRun(await deps(), await take(), () => true)
+  assert.equal(alive(foreign.pid!) && foreign.signalCode === null, true, 'чужой процесс цел')
+  assert.ok(Date.now() - t0 < 3000, 'чужую группу не ждали')
+  assert.equal((await getRun(db.pool, run.id))!.steps[0]!.status, 'succeeded')
+  foreign.kill('SIGKILL')
+})
+
 // ——— память карты и gate ———
 
 test('vramGb запроса: gate видит в голове команду, воркер ждёт память с причиной, а чужой ComfyUI не мешает маленькой', async (t) => {

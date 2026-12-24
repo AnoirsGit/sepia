@@ -50,7 +50,7 @@ import { stepPromptId } from './stepid.ts'
 import { MemoryShort, RunPaused } from './executor.ts'
 import { inSpan, linkTo, markError, telemetryOn, under, type Verdict } from './telemetry.ts'
 import { recordStep } from './metrics.ts'
-import { argvFor, attemptDir, commandJobId, groupGone, launchWatcher, logTail, outputOf, prepareAttempt, readDone, readPhases, readPid, readStop, sameBoot, signalGroup, stopGroup, type Done } from './command.ts'
+import { argvFor, attemptDir, commandJobId, groupGone, launchWatcher, logTail, outputOf, prepareAttempt, readDone, readPhases, readPid, readStop, sameBoot, signalGroup, stopGroup, takenByStranger, type Done } from './command.ts'
 
 export interface ExecDeps {
   pool: pg.Pool
@@ -803,7 +803,7 @@ type Settled = { done: Done; stop: 'cancel' | 'deadline' | null }
  */
 async function settleOrphan(d: RunDeps, dir: string, runId: string, n: number): Promise<void> {
   const pgid = readPid(dir)
-  if (pgid === null || !sameBoot(dir)) return // после перезагрузки ПК этот номер может быть уже чужим
+  if (pgid === null || !sameBoot(dir) || takenByStranger(pgid, dir)) return // номер мог достаться чужой программе
   if (!(await groupGone(pgid, d.config.cancelTimeoutMs * 2 + 2000))) {
     d.log?.(`попытка ${dir}: группа ${pgid} не гаснет сама — гашу`)
     await stopGroup(pgid, d.config.cancelTimeoutMs)

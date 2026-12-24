@@ -45,6 +45,17 @@ export function sameBoot(dir: string): boolean {
   try { return readFileSync(join(dir, 'boot'), 'utf8') === readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() } catch { return true }
 }
 
+/**
+ * Достался ли номер группы чужой программе в ту же загрузку: воркера не было долго, номера пошли по кругу. Пока в группе
+ * есть хоть один наш процесс, ядро её номер никому не отдаёт, поэтому чужая она, только если сам её лидер — не сторож
+ * этой папки. Лидера нет, он зомби или нет /proc — считаем группу своей.
+ */
+export function takenByStranger(pgid: number, dir: string): boolean {
+  let argv: string[]
+  try { argv = readFileSync(`/proc/${pgid}/cmdline`, 'utf8').split('\0') } catch { return false }
+  return argv[0] !== '' && !argv.includes(dir)
+}
+
 export interface Phase { phase: 'lock' | 'cooling' | 'cooled' | 'started'; at: number; reason?: string; pauseSeconds?: number }
 /** Что сторож успел записать; недописанная последняя строка — на следующий раз. */
 export function readPhases(dir: string): Phase[] {
