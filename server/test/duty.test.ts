@@ -87,3 +87,25 @@ test('«halt» прерывает паузу сразу', async () => {
   await coolFor(f, { halt: () => Date.now() - t0 > 100, pollMs: 20 })
   assert.ok(Date.now() - t0 < 2000)
 })
+
+test('настройка читается так же, как её читают программы мимо очереди: пробелы вокруг «=» и кавычки можно, число — только цифрами', async () => {
+  const f = join(at, 'same.env')
+  for (const [text, duty] of [['GPU_DUTY = 100\n', 100], ['  GPU_DUTY= "60" # тише\n', 60], ['GPU_DUTY=1e2\n', 80], ['GPU_DUTY=0x32\n', 80], ['GPU_DUTY=\nGPU_TEMP_MAX=60\n', 80]] as const) {
+    await writeFile(f, text)
+    assert.equal(readDuty(f).duty, duty, text)
+  }
+})
+
+test('владелец поставил 100 %, пока карта отдыхала или остывала, — ждать больше нечего', async () => {
+  const off = async (f: DutyFiles) => {
+    await writeFile(f.settings, 'GPU_DUTY=80\n')
+    const t0 = Date.now()
+    setTimeout(() => { void writeFile(f.settings, 'GPU_DUTY=100\n') }, 150)
+    await coolFor(f, { halt: () => Date.now() - t0 > 3000, pollMs: 20 })
+    return Date.now() - t0
+  }
+  const rest = files({ cooldown: join(at, 'c7'), settings: join(at, 'mid.env') })
+  await writeFile(rest.cooldown, String(Date.now() / 1000 + 60))
+  assert.ok(await off(rest) < 1500, 'отдых')
+  assert.ok(await off(files({ cooldown: join(at, 'c8'), settings: join(at, 'mid.env'), smi: await smi('smi4', [99]) })) < 1500, 'температура')
+})

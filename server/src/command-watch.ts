@@ -13,7 +13,7 @@
 //   2б. взять общий замок карты и под ним дождаться её отдыха (шаг 9д) — это время не считается и не списывается;
 //   3. запустить программу (`job.json` → argv, без оболочки) в той же группе, вывод — в `log.txt`;
 //   4. программа вышла → `done.json` (код, сигнал, стенные секунды) атомарной переименовкой → SIGKILL остатку
-//      группы (внуки программы, которых она бросила) — вместе с собой;
+//      группы (внуки программы, которых она бросила) — вместе с собой, и потомкам в чужих группах (leftovers.ts);
 //   5. конец трубы посреди счёта → `abandoned`: SIGTERM группе, через `killAfterMs` — SIGKILL.
 //
 // SIGTERM самому сторожу, пока программа идёт, ничего не делает: «Стоп» воркер шлёт всей группе, программа выходит, а сторож дописывает
@@ -22,6 +22,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { appendFileSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { coolFor, restAfter, takeLock, type DutyFiles } from './duty.ts'
+import { killLeftovers } from './leftovers.ts'
 
 /** job.json: `cwd` и `env` — у команды клиента (шаг 9д); без них — папка попытки и окружение воркера. */
 interface Job { argv: string[]; killAfterMs: number; cwd?: string; env?: Record<string, string>; marks?: Record<string, string>; lock?: string | null; duty?: DutyFiles | null }
@@ -60,6 +61,7 @@ function finish(code: number | null, signal: string | null, error?: string): voi
   // Отдых — до выхода, то есть ещё под общим замком: следующий, кто его возьмёт, уже увидит «не раньше».
   if (seconds && job.duty) restAfter(job.duty, seconds, endedAt)
   writeDone({ code, signal, startedAt, endedAt, seconds, ...(abandoned ? { abandoned: true } : {}), ...(error ? { error } : {}) })
+  if (startedAt) killLeftovers(job.marks) // и тех, кто ушёл в свою группу, — пока замок ещё наш
   try { process.kill(-process.pid, 'SIGKILL') } catch { /* группы уже нет */ }
   process.exit(0)
 }
@@ -73,7 +75,7 @@ async function start(): Promise<void> {
     if (paused && !finished) phase('cooled', { pauseSeconds: Math.round(paused * 10) / 10 })
   }
   if (finished) return
-  const log = openSync(join(dir, 'log.txt'), 'a')
+  const log = openSync(join(dir, 'log.txt'), 'a', 0o600)
   startedAt = Date.now()
   child = spawn(job.argv[0]!, job.argv.slice(1), { cwd: job.cwd ?? dir, env: { ...(job.env ?? process.env), ...job.marks }, stdio: ['ignore', log, log] })
   child.once('error', (e) => finish(null, null, e.message)) // программы нет или не запускается

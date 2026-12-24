@@ -5,7 +5,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, stat, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -546,4 +546,96 @@ test('vramGb запроса: gate видит в голове команду, в�
   assert.match(wait.reason, /нужно 8 ГБ, свободно 4.*его не трогаю/)
   assert.equal((await commandReadiness(db.pool, vars.EXECUTOR_NAME!, 15_000, 3)).ok, true)
   await requestCancel(db.pool, run.id)
+})
+
+// ——— ревью 24.12: что нашлось опытом ———
+
+for (const [how, args] of [['«Стоп»', ['--ms', '30000']], ['обычный выход', ['--ms', '200']]] as const) {
+  test(`внук в своей группе процессов не остаётся на карте: ${how}`, async (t) => {
+    if (!db) return t.skip(SKIP_NO_DB)
+    await clearLive()
+    const { at, body } = await job([...args, '--away'])
+    await queued(body)
+    let stop = false
+    const going = executeRun({ ...(await deps()), stop: () => stop }, await take(), () => true).catch(() => {})
+    await until('пошла', () => pids(at).length === 2)
+    if (how === '«Стоп»') stop = true
+    await going
+    try { await until('внук погашен', () => !pids(at).some(alive), 2000) } finally { for (const p of pids(at)) if (alive(p)) process.kill(p, 'SIGKILL') }
+  })
+}
+
+test('kill -9 воркера: внук в своей группе тоже гаснет', { timeout: 60_000 }, async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const { at, body } = await job(['--ms', '30000', '--away'])
+  await queued(body)
+  const a = worker('жертва-2')
+  await until('пошла', () => pids(at).length === 2)
+  await a.exit('SIGKILL')
+  try { await until('внук погашен', () => !pids(at).some(alive), 5000) } finally { for (const p of pids(at)) if (alive(p)) process.kill(p, 'SIGKILL') }
+  await clearLive()
+})
+
+test('программа не слушает SIGTERM и убита: отдых записан раньше, чем замок достался соседу', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  await writeFile(vars.GPU_DUTY_FILE!, 'GPU_DUTY=20\n')
+  await writeFile(vars.GPU_COOLDOWN_FILE!, '0')
+  try {
+    const { at, body } = await job(['--ms', '30000', '--deaf'])
+    await queued(body)
+    let stop = false
+    const going = executeRun({ ...(await deps()), stop: () => stop }, await take(), () => true).catch(() => {})
+    await until('пошла', () => pids(at).length === 1)
+    const next = spawn('flock', [vars.GPU_LOCK_FILE!, 'cat', vars.GPU_COOLDOWN_FILE!], { stdio: ['ignore', 'pipe', 'ignore'] })
+    let saw = ''
+    next.stdout!.on('data', (b) => { saw += b })
+    const over = new Promise((r) => next.once('close', r))
+    await sleep(300)
+    stop = true
+    await going
+    await over
+    assert.ok(Number(saw) * 1000 > Date.now(), `сосед под замком увидел отдых «${saw.trim()}»`)
+  } finally { await writeFile(vars.GPU_DUTY_FILE!, 'GPU_DUTY=100\n'); await writeFile(vars.GPU_COOLDOWN_FILE!, '0') }
+})
+
+test('вывод программы не уходит в сеть с ошибкой шага: он только в журнале, а журнал — этому ПК', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const { body } = await job(['--code', '7'])
+  const run = await queued(body)
+  await assert.rejects(executeRun(await deps(), await take(), () => true))
+  const r = await (await makeApp()).inject({ url: `/api/runs/${run.id}`, remoteAddress: '100.64.0.7' })
+  assert.equal(r.statusCode, 200)
+  assert.match(r.json().steps[0].error, /кодом 7/)
+  assert.doesNotMatch(r.body, /строка в stderr/)
+})
+
+test('служба воркера: systemd шлёт сигнал только воркеру — иначе перезапуск службы гасил бы идущую программу', () => {
+  assert.match(readFileSync(new URL('../../ops/sepia-worker.service', import.meta.url), 'utf8'), /^KillMode=process$/m)
+})
+
+for (const [who, status] of [['только воркеру (KillMode=process)', 'succeeded'], ['всей службе (как было)', 'failed']] as const) {
+  test(`SIGTERM ${who}: идущая команда — ${status}`, { timeout: 60_000 }, async (t) => {
+    if (!db) return t.skip(SKIP_NO_DB)
+    await clearLive()
+    const { at, body } = await job(['--ms', '1200'])
+    const run = await queued(body)
+    const a = worker(`служба-${status}`)
+    await until('пошла', () => pids(at).length === 1)
+    if (status === 'failed') process.kill(pids(at)[0]!, 'SIGTERM')
+    await a.exit('SIGTERM')
+    assert.equal((await getRun(db.pool, run.id))!.run.status, status)
+  })
+}
+
+test('нулевой байт в подписи — 400, а не 500 от базы; журнал читает только владелец', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const { body } = await job()
+  assert.equal((await post({ ...body, label: 'а\0б' })).statusCode, 400)
+  const run = await queued(body)
+  await executeRun(await deps(), await take(), () => true)
+  assert.equal((await stat(join(attemptDir(vars.DATA_DIR!, run.id, 1, 1), 'log.txt'))).mode & 0o077, 0)
 })

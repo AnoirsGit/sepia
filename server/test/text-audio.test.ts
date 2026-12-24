@@ -168,3 +168,15 @@ test('обычный параметр-текст: без max не режется
   const exact = await quote({ title: 'т'.repeat(20) })
   assert.equal(exact.statusCode, 200, exact.body)
 })
+
+test('/fs/file: текст из своего корня отдаётся, только если это результат шага, — чужие .json и .md в сеть не уходят', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const own = await mkdtemp(join(tmpdir(), 'sepia-own-'))
+  await writeFile(join(own, 'token.json'), '{"secret":1}')
+  config.roots.push({ ...config.roots[0]!, id: 'own', path: own, mode: 'rw' })
+  const d = await runThrough({ pipelineId: 'fake-echo', params: {}, items: ['раз'], save: { root: 'own' } })
+  const url = d.steps[0]!.result!.url
+  assert.match(url, /\/fs\/file\?root=own/)
+  assert.equal((await app.inject({ url })).statusCode, 200, 'результат открывается')
+  assert.equal((await app.inject({ url: '/fs/file?root=own&path=token.json' })).statusCode, 404)
+})

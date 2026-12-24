@@ -102,11 +102,13 @@ export async function groupGone(pgid: number, ms: number): Promise<boolean> {
 
 /**
  * Погасить группу: SIGTERM, ждать `graceMs`, потом SIGKILL. Только по номеру группы из папки этой попытки —
- * чужие процессы на ПК так не задеть (правило 8 в словах команды).
+ * чужие процессы на ПК так не задеть (правило 8 в словах команды). `beforeKill` — последнее дело до SIGKILL: он убьёт и
+ * сторожа, а с ним отпустится общий замок карты.
  */
-export async function stopGroup(pgid: number, graceMs: number): Promise<void> {
+export async function stopGroup(pgid: number, graceMs: number, beforeKill?: () => void): Promise<void> {
   signalGroup(pgid, 'SIGTERM')
   if (await groupGone(pgid, graceMs)) return
+  beforeKill?.()
   signalGroup(pgid, 'SIGKILL')
   await groupGone(pgid, 5000)
 }

@@ -298,6 +298,12 @@ export async function hideRun(pool: pg.Pool, runId: string): Promise<boolean> {
   return r.rowCount === 1
 }
 
+/** Лежит ли по этому пути результат какого-нибудь шага (у корня `outputs` поле `root` в результате не пишется). */
+export async function isResult(pool: pg.Pool, root: string, path: string): Promise<boolean> {
+  const { rows } = await pool.query("SELECT 1 FROM steps WHERE result->>'path' = $1 AND COALESCE(result->>'root', 'outputs') = $2 LIMIT 1", [path, root])
+  return rows.length > 0
+}
+
 /** Почему прогон ждёт: ComfyUI не готов или пауза (`run.waiting_comfy`) — или память карты (`run.waiting_memory`, шаг 9в). */
 export type WaitingEvent = 'run.waiting_comfy' | 'run.waiting_memory'
 

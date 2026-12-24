@@ -21,9 +21,9 @@ export function readDuty(file: string): Duty {
   let text = ''
   try { text = readFileSync(file, 'utf8') } catch { return { ...DEFAULT } }
   const num = (name: string, min: number, max: number, d: number) => {
-    const m = [...text.matchAll(new RegExp(`^\\s*(?:export\\s+)?${name}=["']?([^"'#\\s]*)["']?\\s*(?:#.*)?$`, 'gm'))].at(-1)
-    const n = m ? Number(m[1]) : NaN
-    return Number.isInteger(n) && n >= min && n <= max ? n : d
+    const m = [...text.matchAll(new RegExp(`^\\s*(?:export\\s+)?${name}[ \\t]*=[ \\t]*["']?([^"'#\\s]*)["']?[ \\t]*(?:#.*)?$`, 'gm'))].at(-1)
+    const n = m && /^\d{1,3}$/.test(m[1]!) ? Number(m[1]) : NaN // «1e2» и «0x50» — не числа: соседи по карте прочтут их так же
+    return n >= min && n <= max ? n : d
   }
   return { duty: num('GPU_DUTY', 1, 100, DEFAULT.duty), tempMax: num('GPU_TEMP_MAX', 50, 100, DEFAULT.tempMax) }
 }
@@ -72,24 +72,25 @@ function temperature(smi: string): Promise<number | null> {
  * сколько секунд ждали. `waiting` — фраза для человека при начале каждого ожидания; `halt()` прерывает сразу.
  */
 export async function coolFor(f: DutyFiles, o: { halt: () => boolean; waiting?: (reason: string) => void | Promise<void>; pollMs?: number }): Promise<number> {
-  if (readDuty(f.settings).duty === 100) return 0
+  const off = () => readDuty(f.settings).duty === 100 // спрашиваем и во время ожидания: владелец мог выключить регулятор
+  if (off()) return 0
   const poll = o.pollMs ?? 500
   const t0 = Date.now()
   let waited = false
   const nap = (ms: number) => new Promise((r) => setTimeout(r, ms))
-  for (let told = false; !o.halt();) {
+  for (let told = false; !o.halt() && !off();) {
     const left = cooldownUntil(f.cooldown) - Date.now() // читаем каждый круг: отдых могли продлить
     if (left <= 0) break
     if (!told) { told = waited = true; await o.waiting?.(`карта отдыхает ещё ${Math.ceil(left / 1000)} с: работает не больше ${readDuty(f.settings).duty} % времени`) }
     await nap(Math.min(left, poll))
   }
   const { tempMax } = readDuty(f.settings)
-  let t = o.halt() ? null : await temperature(f.smi)
+  let t = o.halt() || off() ? null : await temperature(f.smi)
   if (t !== null && t > tempMax) {
     waited = true
     await o.waiting?.(`карта горячая: ${t} °C — жду, пока остынет до ${tempMax - HYSTERESIS}`)
-    while (t !== null && t > tempMax - HYSTERESIS && !o.halt()) {
-      for (const end = Date.now() + poll * 6; Date.now() < end && !o.halt();) await nap(Math.min(poll, end - Date.now()))
+    while (t !== null && t > tempMax - HYSTERESIS && !o.halt() && !off()) {
+      for (const end = Date.now() + poll * 6; Date.now() < end && !o.halt() && !off();) await nap(Math.min(poll, end - Date.now()))
       t = await temperature(f.smi)
     }
   }

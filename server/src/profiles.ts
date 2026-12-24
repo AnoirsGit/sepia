@@ -84,7 +84,7 @@ const requestSchema = z.strictObject({
   argv: z.array(text).min(1).max(256),
   cwd: text,
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), text).optional(),
-  label: z.string().max(200).optional(),
+  label: text.max(200).optional(),
   timeoutSeconds: z.number().int().positive().optional(),
   estSeconds: z.number().int().positive().optional(),
   vramGb: z.number().nonnegative().optional(),

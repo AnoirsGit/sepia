@@ -11,6 +11,10 @@ PartOf=sepia.target
 After=network-online.target
 
 [Service]
+# Сигнал остановки — только воркеру. По умолчанию systemd шлёт его всем процессам службы: идущая программа шага-команды
+# погибла бы от перезапуска службы, и её прогон стал бы failed. Так воркер доводит шаг; не успел за срок остановки —
+# его убивают, а программу гасит её сторож (command-watch.ts), и следующий воркер запускает её заново.
+KillMode=process
 Environment=COMFY_INPUT_DIR=%h/Desktop/ComfyUI/input
 ExecStart=/usr/bin/env node @REPO@/server/src/worker-main.ts
 WorkingDirectory=@REPO@

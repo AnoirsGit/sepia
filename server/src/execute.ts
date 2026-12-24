@@ -45,6 +45,7 @@ import { mediaOf, resultKind } from './media.ts'
 import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { childEnv, notAllowed, runnableOf } from './profiles.ts'
 import { coolFor, restAfter, takeLock } from './duty.ts'
+import { killLeftovers } from './leftovers.ts'
 import { stepPromptId } from './stepid.ts'
 import { MemoryShort, RunPaused } from './executor.ts'
 import { inSpan, linkTo, markError, telemetryOn, under, type Verdict } from './telemetry.ts'
@@ -800,13 +801,18 @@ type Settled = { done: Done; stop: 'cancel' | 'deadline' | null }
  * срок отмены SIGKILL). Не погасла и за двойной срок (сторожа убили вместе с воркером) — гасим сами по номеру группы
  * из папки этой попытки.
  */
-async function settleOrphan(d: RunDeps, dir: string): Promise<void> {
+async function settleOrphan(d: RunDeps, dir: string, runId: string, n: number): Promise<void> {
   const pgid = readPid(dir)
   if (pgid === null || !sameBoot(dir)) return // после перезагрузки ПК этот номер может быть уже чужим
-  if (await groupGone(pgid, d.config.cancelTimeoutMs * 2 + 2000)) return
-  d.log?.(`попытка ${dir}: группа ${pgid} не гаснет сама — гашу`)
-  await stopGroup(pgid, d.config.cancelTimeoutMs)
+  if (!(await groupGone(pgid, d.config.cancelTimeoutMs * 2 + 2000))) {
+    d.log?.(`попытка ${dir}: группа ${pgid} не гаснет сама — гашу`)
+    await stopGroup(pgid, d.config.cancelTimeoutMs)
+  }
+  killLeftovers(marksOf(runId, n)) // сторожа могли убить раньше, чем он погасил тех, кто ушёл в свою группу
 }
+
+/** Метки попытки в окружении программы: по ним она знает себя, а мы — её потомков. */
+const marksOf = (runId: string, n: number) => ({ SEPIA_RUN_ID: runId, SEPIA_ATTEMPT: String(n) })
 
 /** Итог программы клиента — в `result` её шага (шаг 9д): наружу он идёт полем `exit`. У пайплайна-команды — ничего. */
 const exitOf = (lp: LoadedPipeline, done: Done, attempt: number): { result?: { exit: StepExit } } =>
@@ -840,7 +846,8 @@ async function settleCommand(d: RunDeps, lp: LoadedPipeline, lease: Lease, seq: 
     throw new StepOverdue(why)
   }
   const how = done.error ? `не запустилась: ${done.error}` : done.signal ? `убита сигналом ${done.signal}` : `вышла с кодом ${done.code}`
-  const tail = logTail(dir)
+  // Ошибку шага видно всем, кому видна очередь, в том числе из тейлнета, а вывод команды клиента — только этому ПК.
+  const tail = lp.command ? 'что она вывела — в журнале шага' : logTail(dir)
   const why = `программа ${how}${tail ? `: ${tail}` : ''}`
   if (lp.command) {
     await mustWrite(d, lease, seq, { status: 'failed', error: why, failure: 'execution_error', ...exit }, { type: 'step.failed', payload: { error: why, failure: 'execution_error', gpuSeconds: secs, code: done.code } }, done.seconds)
@@ -881,7 +888,7 @@ async function doCommandStep(
   if (row.provider_job_id) {
     // Шаг уже запускали (прошлый воркер умер или отпустил прогон). Сначала — чем кончилась та попытка.
     const dir = attemptDir(d.config.dataDir, lease.runId, seq, row.submissions)
-    await settleOrphan(d, dir)
+    await settleOrphan(d, dir, lease.runId, row.submissions)
     const done = readDone(dir)
     if (done && !done.abandoned) {
       log(`шаг ${seq}: попытка ${row.submissions} уже закончилась (код ${done.code}) — не запускаю заново`)
@@ -918,7 +925,7 @@ async function doCommandStep(
   await prepareAttempt(dir, { argv, killAfterMs: d.config.cancelTimeoutMs, run: lease.runId, seq, attempt: n, params: values,
     lock: d.config.gpuLockFile, duty: d.config.gpuDuty,
     ...(lp.command ? { cwd: lp.command.cwd, env: childEnv(lp.command) } : {}),
-    marks: { SEPIA_RUN_ID: lease.runId, SEPIA_ATTEMPT: String(n), ...(d.config.gpuLockFile ? { SEPIA_GPU_LOCK: d.config.gpuLockFile } : {}) },
+    marks: { ...marksOf(lease.runId, n), ...(d.config.gpuLockFile ? { SEPIA_GPU_LOCK: d.config.gpuLockFile } : {}) },
   })
   const w = launchWatcher(dir)
   let startedAt: number | null = null // когда пошла сама программа: до того — замок и отдых карты, они не в счёт
@@ -961,7 +968,8 @@ async function doCommandStep(
     if (stop) {
       log(`шаг ${seq}: ${stop === 'cancel' ? '«Стоп»' : 'срок вышел'} — гашу группу ${w.pgid}`)
       await writeFile(join(dir, 'stop.json'), JSON.stringify({ reason: stop }))
-      await stopGroup(w.pgid, d.config.cancelTimeoutMs)
+      // Не слушает SIGTERM — SIGKILL заберёт и сторожа, а с ним замок: отдых надо записать до этого, иначе сосед его не увидит.
+      await stopGroup(w.pgid, d.config.cancelTimeoutMs, () => { if (d.config.gpuDuty && startedAt !== null) restAfter(d.config.gpuDuty, (Date.now() - startedAt) / 1000) })
       while (!w.exited()) await new Promise((r) => setTimeout(r, 20))
       break
     }
@@ -972,6 +980,7 @@ async function doCommandStep(
   let done = readDone(dir)
   if (!done) {
     signalGroup(w.pgid, 'SIGKILL') // сторожа могли убить и отдельно от программы: без присмотра она не остаётся
+    killLeftovers(marksOf(lease.runId, n))
     done = { code: null, signal: 'SIGKILL', seconds: startedAt === null ? 0 : (Date.now() - startedAt) / 1000 }
     if (d.config.gpuDuty) restAfter(d.config.gpuDuty, done.seconds)
   }
@@ -986,7 +995,7 @@ async function doCommandStep(
 async function stopCommandStep(d: RunDeps, lp: LoadedPipeline, lease: Lease, seq: number, jobId: string | null): Promise<Produced | null> {
   const n = jobId ? Number(jobId.split(':').pop()) : NaN
   const dir = Number.isInteger(n) ? attemptDir(d.config.dataDir, lease.runId, seq, n) : null
-  if (dir) await settleOrphan(d, dir)
+  if (dir) await settleOrphan(d, dir, lease.runId, n)
   const done = dir ? readDone(dir) : null
   if (dir && done && done.code === 0 && !done.abandoned) {
     if (lp.command) return settleCommand(d, lp, lease, seq, dir, { done, stop: null }, 0, n)

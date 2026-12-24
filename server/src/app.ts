@@ -10,7 +10,7 @@ import { expandFsItems, fsBase, FsItemError, isFsItem, parseFsItem, stampParams,
 import { listDir, makeDir, thumbFor, THUMB_SIZES } from './browse.ts'
 import { addFavourite, deleteFavourite, listPlaces } from './places.ts'
 import { IDEMPOTENCY_HEADER, parseKey, requestHash } from './idempotency.ts'
-import { createRunOnce, findByKey, getRun, hideRun, listRuns, recentRuns, approveRun, requestCancel, resultsFor, starStep } from './runs.ts'
+import { createRunOnce, findByKey, getRun, hideRun, isResult, listRuns, recentRuns, approveRun, requestCancel, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { COMFY_ROOT, comfyMeta, comfyPage, parseCursor } from './comfyfeed.ts'
@@ -446,8 +446,9 @@ export function buildApp(deps: Deps): FastifyInstance {
     r.get<{ Querystring: { root?: string; path?: string } }>('/fs/file', async (req, reply) => {
       const root = rootById(req.query.root)
       const rel = req.query.path
-      // Картинки и видео — и входы, и результаты; звук и текст — только результаты команды (шаг 9б), лёгшие в свой корень.
-      if (!root || !rel || !(mediaKindOf(rel) || isSoundOrText(rel))) return fail(reply, 404, 'not_found', 'Файла нет.')
+      // Картинки и видео — и входы, и результаты; звук и текст — только результаты команды (шаг 9б), лёгшие в свой корень:
+      // остальные .json и .md в папках владельца — не медиа, и очередь их наружу не отдаёт.
+      if (!root || !rel || !(mediaKindOf(rel) || (isSoundOrText(rel) && pool && (await isResult(pool, root.id, rel).catch(() => false))))) return fail(reply, 404, 'not_found', 'Файла нет.')
       try {
         if (await sendFile(req, reply, await readablePath(root.path, rel))) return reply
         return fail(reply, 404, 'not_found', 'Файла нет.')
