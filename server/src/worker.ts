@@ -97,8 +97,11 @@ export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void>
       let ok = false
       let why: string | undefined
       let event: WaitingEvent | undefined
+      let head: string | null = null
       try {
-        const r = await o.ready(await peekNext(pool).catch(() => null))
+        const next = await peekNext(pool).catch(() => null)
+        head = next?.runId ?? null
+        const r = await o.ready(next)
         ok = typeof r === 'boolean' ? r : r.ok
         if (typeof r !== 'boolean') { why = r.reason; event = r.event }
       } catch { /* проверка упала — считаем, что карта не готова */ }
@@ -111,7 +114,13 @@ export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void>
         } catch (e) {
           log(`не смог записать причину ожидания: ${e instanceof Error ? e.message : e}`)
         }
-        await sleep(pause, o.stop)
+        // Растёт пауза между проверками карты, а очередь смотрим каждый оборот: первым мог встать прогон, которому хватает
+        // того, что есть, — команде спящий ComfyUI не нужен, и ждать за него до 15 с ей незачем (шаг 9д).
+        for (const end = Date.now() + pause; Date.now() < end && !o.stop?.aborted;) {
+          await sleep(Math.min(o.idleMs, end - Date.now()), o.stop)
+          const next = await peekNext(pool).catch(() => null)
+          if (next && next.runId !== head) break
+        }
         pause = Math.min(pause * 2, 15_000)
         continue
       }

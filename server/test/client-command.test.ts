@@ -10,6 +10,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { testDb, SKIP_NO_DB, type TestDb } from './db-helpers.ts'
+import { workerLoop } from '../src/worker.ts'
 import { buildApp } from '../src/app.ts'
 import { loadConfig } from '../src/config.ts'
 import { claim, peekNext, release } from '../src/lease.ts'
@@ -437,6 +438,25 @@ test('оценка времени — с отдыхом карты: wallSeconds 
     const half = await ask()
     assert.deepEqual([half.credits, half.wallSeconds], [full.credits, full.seconds * 2])
   } finally { await writeFile(vars.GPU_DUTY_FILE!, 'GPU_DUTY=100\n'); await app.close() }
+})
+
+test('ComfyUI спит, пауза воркера уже выросла — новая команда её прерывает, а не ждёт до 15 с', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const stop = new AbortController()
+  let tookAt = 0
+  const loop = workerLoop(db.pool, {
+    owner: 'w-wake', leaseSeconds: 30, idleMs: 50, stop: stop.signal,
+    ready: async (next) => next?.pipelineId === 'command',
+    work: async () => { tookAt = Date.now() },
+  })
+  await sleep(1700) // паузы 50, 100, … 800 позади, идёт 1600
+  const at = Date.now()
+  await queued((await job()).body)
+  await until('команда взята', () => tookAt > 0)
+  stop.abort()
+  await loop
+  assert.ok(tookAt - at < 500, `ждали ${tookAt - at} мс`)
 })
 
 // ——— падения ———
