@@ -3,6 +3,9 @@ import { fileURLToPath } from 'node:url'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 import { loadRoots, type Root } from './roots.ts'
+import { loadProfiles } from './profiles.ts'
+import type { DutyFiles } from './duty.ts'
+import type { CommandProfile } from '../../shared/types.ts'
 
 // Корень репозитория: server/src/config.ts → на два уровня выше папки src.
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
@@ -44,6 +47,11 @@ export interface Config {
   loraRoot: string // папка LoRA у ComfyUI; `~` раскрыт
   outputRoot: string // куда кладём результаты: путь корня `outputs`; `~` в начале раскрыт
   roots: Root[] // корни из roots.json (шаг 1г); пути абсолютные, наружу по API не отдаются
+  commands: CommandProfile[] // профили команд клиента (шаг 9д); пусто — команды выключены
+  /** Общий замок карты с программами мимо очереди (шаг 9д): его берут шаги-команды. null — выключен. */
+  gpuLockFile: string | null
+  /** Регулятор карты (шаг 9д): файлы настройки и общего отдыха — одни на все программы этого ПК. null — выключен. */
+  gpuDuty: DutyFiles | null
   webDist: string // собранный интерфейс; если index.html там нет — сервер отдаёт только API
   leaseSeconds: number // сколько живёт аренда прогона без пульса воркера
   defaultBudget: number // секунд карты на прогон, если в запросе не сказано (проверяется с шага 5)
@@ -56,6 +64,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const dataDir = env.DATA_DIR ?? join(repoRoot, 'data')
   // Корень `outputs` — OUTPUT_ROOT, пока roots.json не назвал его иначе. Плохой корень (`~`, `/`) — ошибка старта.
   const roots = loadRoots(env, expandHome(env.OUTPUT_ROOT ?? join(dataDir, 'outputs')))
+  // Умолчания — общие файлы этого ПК: ими уже пользуются программы мимо очереди. Пустая строка выключает. Спрашиваем и
+  // окружение процесса: набор переменных, собранный руками (тесты), не должен нечаянно взять настоящий замок карты.
+  const shared = (name: string, d: string) => { const v = env[name] ?? process.env[name] ?? d; return v === '' ? null : expandHome(v) }
+  const cooldown = shared('GPU_COOLDOWN_FILE', '~/.cache/gpu.cooldown')
   const min = (v: string | undefined, d: number) => Number(v ?? d) * 60_000
   return {
     executorName: env.EXECUTOR_NAME ?? hostname(),
@@ -70,6 +82,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       retryMs: min(env.GATE_RETRY_MIN, 5),
     },
     roots,
+    commands: loadProfiles(env),
+    gpuLockFile: shared('GPU_LOCK_FILE', '~/.cache/gpu.lock'),
+    gpuDuty: cooldown === null ? null : { settings: expandHome(env.GPU_DUTY_FILE ?? '~/.config/lantern/gpu.env'), cooldown, smi: env.NVIDIA_SMI ?? 'nvidia-smi' },
     port: Number(env.PORT ?? 8801),
     host,
     hosts: host.split(',').map((h) => h.trim()).filter(Boolean),

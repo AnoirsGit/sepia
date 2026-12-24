@@ -4,7 +4,7 @@
 // попытки (attempt). Если прогон уже забрал другой воркер, условие не совпадёт, запрос изменит 0 строк — и
 // опоздавший узнает об этом из rowCount, ничего не испортив. Это «ограждающий номер» (fencing token).
 import type pg from 'pg'
-import { addEvent } from './runs.ts'
+import { addEvent, type WaitingEvent } from './runs.ts'
 import type { Failure } from '../../shared/types.ts'
 
 /** Что воркер держит на руках, пока ведёт прогон. Без attempt нельзя отличить себя от себя же прошлого. */
@@ -19,6 +19,39 @@ export interface Lease {
 /** Работа остановлена по «Стоп», и провайдер это подтвердил: воркер заканчивает прогон как `cancelled`, а не `failed`. */
 export class RunCancelled extends Error {
   constructor() { super('прогон остановлен по «Стоп»') }
+}
+
+/**
+ * Порядок очереди — один на всех: кто раньше поставлен, а при равном времени (двое из одной транзакции) — меньший id.
+ * По нему берёт `claim`, смотрит `peekNext`, gate находит голову очереди (`HEAD_ID`, executor.ts) и считается место в
+ * очереди для людей (`position`, runs.ts). Без id в конце порядок равных база выбирает сама — и у каждого запроса свой.
+ */
+export const QUEUE_ORDER = 'created_at, id'
+
+/** Прогон идёт: аренда жива. В exclusive-режиме такой один — он и занимает карту. */
+export const LIVE = `(status IN ('running', 'cancelling') AND lease_until >= now())`
+
+/** Какие прогоны может взять воркер: свободный или брошенный. Один отбор на всех — у `claim`, `peekNext` и `HEAD_ID`. */
+export const CLAIMABLE = `(status = 'queued' OR (status = 'running' AND lease_until < now())
+                OR (status = 'cancelling' AND (lease_until IS NULL OR lease_until < now())))`
+
+/**
+ * Голова очереди (шаг 9в): прогон, который идёт сейчас, а если никто не идёт — тот, кого `claim` возьмёт следующим. Выражение
+ * SQL, отдаёт id или NULL. По нему gate решает, кому карта нужна первой (`readLoad`): от этого зависит `/free`, и он должен
+ * смотреть на тот же прогон, который возьмёт воркер.
+ */
+export const HEAD_ID = `COALESCE((SELECT id FROM runs WHERE ${LIVE} ORDER BY ${QUEUE_ORDER} LIMIT 1),
+                         (SELECT id FROM runs WHERE ${CLAIMABLE} ORDER BY ${QUEUE_ORDER} LIMIT 1))`
+
+/**
+ * Какой прогон `claim` взял бы сейчас — без захвата и без замка (шаг 9в). Воркеру нужно знать вид исполнителя прогона
+ * до того, как брать: графу нужен ComfyUI, команде — память карты. Ответ может устареть к `claim` (прогон отменили,
+ * взял другой воркер) — не страшно: взятый прогон проверяется ещё раз (ComfyUI — при отправке, память — перед шагом).
+ */
+export async function peekNext(pool: pg.Pool): Promise<{ runId: string; pipelineId: string; vramGb?: number } | null> {
+  const { rows } = await pool.query<{ id: string; pipeline: string; vram: number | null }>(
+    `SELECT id, input->>'pipeline' AS pipeline, (input->'command'->>'vramGb')::float8 AS vram FROM runs WHERE ${CLAIMABLE} ORDER BY ${QUEUE_ORDER} LIMIT 1`)
+  return rows[0] ? { runId: rows[0].id, pipelineId: rows[0].pipeline, ...(rows[0].vram === null ? {} : { vramGb: rows[0].vram }) } : null
 }
 
 /**
@@ -45,11 +78,9 @@ export async function claim(pool: pg.Pool, owner: string, leaseSeconds: number, 
     const { rows } = await c.query<{ id: string; attempt: number; was: string; owned: boolean }>(
       `WITH picked AS (
          SELECT id, status AS was, lease_owner IS NOT NULL AS owned FROM runs
-         WHERE (status = 'queued' OR (status = 'running' AND lease_until < now())
-                OR (status = 'cancelling' AND (lease_until IS NULL OR lease_until < now())))
-           AND ($3::boolean IS NOT TRUE OR NOT EXISTS (
-             SELECT 1 FROM runs live WHERE live.status IN ('running', 'cancelling') AND live.lease_until >= now()))
-         ORDER BY created_at
+         WHERE ${CLAIMABLE}
+           AND ($3::boolean IS NOT TRUE OR NOT EXISTS (SELECT 1 FROM runs live WHERE ${LIVE}))
+         ORDER BY ${QUEUE_ORDER}
          FOR UPDATE SKIP LOCKED
          LIMIT 1)
        UPDATE runs r SET
@@ -123,12 +154,13 @@ export async function finish(pool: pg.Pool, lease: Lease, outcome: { status: 'su
  * Отпустить прогон, не закончив: назад в очередь, аренда снята. Тот же ограждающий номер, что у finish
  * (id, владелец, попытка, статус running) — опоздавший отпустить чужой прогон не может.
  *
- * Для случая «нет связи с ComfyUI»: это не провал. Номер попытки НЕ откатываем: он и есть ограждающий —
+ * Для случая «нет связи с ComfyUI» (и паузы, и — шаг 9в — нехватки памяти карты, событие `run.waiting_memory`): это не
+ * провал. Номер попытки НЕ откатываем: он и есть ограждающий —
  * вернув его назад, мы дали бы следующему владельцу номер, который уже носил опоздавший. Лимита попыток в sepia
  * нет, так что отпущенное «не сгорает»: счётчик только растёт и считает, сколько раз прогон брали.
  * Событие пишется в той же транзакции; не совпало условие — события нет.
  */
-export async function release(pool: pg.Pool, lease: Lease, reason: string): Promise<boolean> {
+export async function release(pool: pg.Pool, lease: Lease, reason: string, event: WaitingEvent = 'run.waiting_comfy'): Promise<boolean> {
   const c = await pool.connect()
   try {
     await c.query('BEGIN')
@@ -137,7 +169,7 @@ export async function release(pool: pg.Pool, lease: Lease, reason: string): Prom
        WHERE id = $1 AND lease_owner = $2 AND attempt = $3 AND status = 'running'`,
       [lease.runId, lease.owner, lease.attempt],
     )
-    if (r.rowCount === 1) await addEvent(c, lease.runId, 'run.waiting_comfy', { owner: lease.owner, attempt: lease.attempt, reason, since: new Date().toISOString() })
+    if (r.rowCount === 1) await addEvent(c, lease.runId, event, { owner: lease.owner, attempt: lease.attempt, reason, since: new Date().toISOString() })
     await c.query('COMMIT')
     return r.rowCount === 1
   } catch (e) {

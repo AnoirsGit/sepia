@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { validateLoras } from './loras.ts'
 import { validateSave } from './naming.ts'
+import { MAX_TEXT } from './nodes.ts'
 import type { FsMeta } from './fsitems.ts'
 import type { Root } from './roots.ts'
 import type { NewRun, Pipeline, PipelineParam, Quote, Vary } from '../../shared/types.ts'
@@ -31,6 +32,8 @@ export function checkValue(spec: PipelineParam, value: unknown, label: string, m
     return null
   }
   if (typeof value !== 'string') return `${label} должно быть строкой`
+  // Предел — только явный `max` описания: промпты графов до шага 9б длины не знали, и без слова владельца это не меняется.
+  if (spec.type === 'text') return spec.max === undefined ? null : tooLong(value, spec.max, label)
   if (spec.type === 'model') return models ? models(spec, value, label) : null // файл на диске: проверка у слоя с диском
   if (spec.type === 'lora') return loras ? loras(spec, value, label) : null
   if (spec.type === 'select' && !spec.options?.includes(value)) return `${label}: значение «${value}» не из списка (${spec.options?.join(', ')})`
@@ -76,6 +79,31 @@ function validateVary(p: Pipeline, vary: Vary, models?: ModelCheck, loras?: Mode
   return errors
 }
 
+/** Длина в знаках, а не в единицах UTF-16: эмодзи — один знак, как его видит человек (шаг 9б). */
+function tooLong(value: string, max: number, label: string): string | null {
+  const n = [...value].length
+  return n > max ? `${label}: знаков ${n}, а можно не больше ${max}` : null
+}
+
+/**
+ * Строки текста (шаг 9б): у `each` по параметру `text` элементы `items` — сами строки. Каждая — текст, не пустой и не
+ * длиннее предела параметра; номер — с единицы, как его видит человек. Сколько строк можно — `each.max`, ниже.
+ */
+function checkLines(spec: PipelineParam, items: unknown[]): string[] {
+  const errors: string[] = []
+  items.forEach((v, i) => {
+    const label = `строка ${i + 1}`
+    if (typeof v !== 'string') errors.push(`${label} — не текст`)
+    else if (v.trim() === '') errors.push(`${label} пустая`)
+    else {
+      // Строка шага — новый вход, у неё предел есть всегда: без `max` — MAX_TEXT, как у правок нод.
+      const err = tooLong(v, spec.max ?? MAX_TEXT, label)
+      if (err) errors.push(err)
+    }
+  })
+  return errors
+}
+
 /** Список ошибок проверки параметров по описанию пайплайна; пусто — параметры годны. */
 export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (name: string) => string | undefined; models?: ModelCheck; loras?: ModelCheck; roots?: Root[] } = {}): string[] {
   const errors: string[] = []
@@ -103,12 +131,14 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (n
     const err = checkValue(spec, value, `«${spec.name}»`, opts.models, opts.loras)
     if (err) errors.push(err)
   }
-  if (p.each && items.length > p.each.max) errors.push(`шагов ${items.length}, а в этом пайплайне не больше ${p.each.max}`)
+  const each = p.each ? p.params.find((x) => x.name === p.each!.param) : undefined
+  if (each?.type === 'text') errors.push(...checkLines(each, items))
+  if (p.each && items.length > p.each.max) errors.push(`${each?.type === 'text' ? 'строк' : 'шагов'} ${items.length}, а в этом пайплайне не больше ${p.each.max}`)
   return errors
 }
 
 /** Оценка без лимита: цену считает этот файл, а с каким лимитом её сравнивать, знает тот, кто отвечает на запрос. */
-export type Price = Omit<Quote, 'budget'>
+export type Price = Omit<Quote, 'budget' | 'wallSeconds'>
 
 /**
  * `fsMeta` — размер и время правки входов с этого ПК: заменили файл — хеш другой, и согласие на цену не подойдёт.

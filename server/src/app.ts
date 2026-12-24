@@ -9,7 +9,8 @@ import { planZip, zipStream } from './zip.ts'
 import { expandFsItems, fsBase, FsItemError, isFsItem, parseFsItem, stampParams, type FsMeta } from './fsitems.ts'
 import { listDir, makeDir, thumbFor, THUMB_SIZES } from './browse.ts'
 import { addFavourite, deleteFavourite, listPlaces } from './places.ts'
-import { createRun, getRun, hideRun, listRuns, recentRuns, approveRun, requestCancel, resultsFor, starStep } from './runs.ts'
+import { IDEMPOTENCY_HEADER, parseKey, requestHash } from './idempotency.ts'
+import { createRunOnce, findByKey, getRun, hideRun, isResult, listRuns, recentRuns, approveRun, requestCancel, resultsFor, starStep } from './runs.ts'
 import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { COMFY_ROOT, comfyMeta, comfyPage, parseCursor } from './comfyfeed.ts'
@@ -18,21 +19,25 @@ import { join, relative } from 'node:path'
 import Fastify from 'fastify'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
-import type { ApiError, NewRun, OutputPlan, PipelineParam, Run } from '../../shared/types.ts'
+import type { ApiError, CommandsInfo, NewRun, Quote, OutputPlan, PipelineParam, Run } from '../../shared/types.ts'
 import type { Config } from './config.ts'
-import type { Catalog } from './pipelines.ts'
+import { eachIsText, type Catalog } from './pipelines.ts'
+import { isSoundOrText } from './media.ts'
 import { buildTasks, diskKinds } from '../../shared/tasks.ts'
 import { sendFile } from './files.ts'
 import { GuardError, readablePath, resolveIn, takenIn } from './guard.ts'
 import { publicRoots, type Root } from './roots.ts'
-import { hostAllowed } from './hosts.ts'
+import { fromBrowser, fromThisPc, hostAllowed } from './hosts.ts'
 import { gpuStatus } from './comfy.ts'
 import { clockOf, executorView, readRow, setDesired, setHold, viewOf } from './executor.ts'
 import type { LiveHub } from './live.ts'
 import { eventCursor, runExists, streamRunEvents, type EventBell } from './eventstream.ts'
-import { ping, schemaReady } from './db.ts'
+import { ping, schemaReady, workerOnline } from './db.ts'
 import { planOutputs } from './naming.ts'
 import { validateParams } from './quote.ts'
+import { COMMAND_ID, parseCommand, runnableOf } from './profiles.ts'
+import { attemptDir, readLogChunk } from './command.ts'
+import { readDuty } from './duty.ts'
 import { quoteRun, runHash } from './estimate.ts'
 import { journal } from './journal.ts'
 import { context, propagation, SpanKind } from '@opentelemetry/api'
@@ -182,7 +187,9 @@ export function buildApp(deps: Deps): FastifyInstance {
     let req = body
     let meta: FsMeta = {}
     try {
-      if (body && typeof body === 'object' && Array.isArray(body.items) && body.items.some(isFsItem)) {
+      // Строки текста (шаг 9б) — не файлы: строка «fs:…» остаётся строкой, а не раскрывается в файлы с диска.
+      const lines = body && typeof body === 'object' && typeof body.pipelineId === 'string' && eachIsText(catalog.items.get(body.pipelineId)?.pipeline)
+      if (body && typeof body === 'object' && Array.isArray(body.items) && !lines && body.items.some(isFsItem)) {
         const x = await expandFsItems(config.roots, body.items)
         req = { ...body, items: x.items }
         meta = x.meta
@@ -439,7 +446,9 @@ export function buildApp(deps: Deps): FastifyInstance {
     r.get<{ Querystring: { root?: string; path?: string } }>('/fs/file', async (req, reply) => {
       const root = rootById(req.query.root)
       const rel = req.query.path
-      if (!root || !rel || !mediaKindOf(rel)) return fail(reply, 404, 'not_found', 'Файла нет.')
+      // Картинки и видео — и входы, и результаты; звук и текст — только результаты команды (шаг 9б), лёгшие в свой корень:
+      // остальные .json и .md в папках владельца — не медиа, и очередь их наружу не отдаёт.
+      if (!root || !rel || !(mediaKindOf(rel) || (isSoundOrText(rel) && pool && (await isResult(pool, root.id, rel).catch(() => false))))) return fail(reply, 404, 'not_found', 'Файла нет.')
       try {
         if (await sendFile(req, reply, await readablePath(root.path, rel))) return reply
         return fail(reply, 404, 'not_found', 'Файла нет.')
@@ -499,9 +508,22 @@ export function buildApp(deps: Deps): FastifyInstance {
     /** Имена загрузок («cafe.png» вместо uuid) — во все прогоны, которые отдаёт API. */
     async function withNames<T extends Run>(runs: T[]): Promise<T[]> {
       for (const run of runs) {
+        if (eachIsText(catalog.items.get(run.pipelineId)?.pipeline)) continue // строки текста (шаг 9б) — сами себе имя
         for (const it of run.items) if (typeof it === 'string') run.itemNames[it] = isFsItem(it) ? fsBase(it) : (await readOriginal(config.dataDir, it)) ?? it
       }
       return runs
+    }
+
+    /**
+     * Ответ на повтор постановки (шаг 9-0). Тот же ключ и то же тело — 200 и прогон как он есть сейчас (не снимок
+     * первого ответа: состояние прогона клиенту полезнее, а второго `run.queued` не будет). Тот же ключ, другое тело —
+     * 422: клиент взял старый ключ для новой просьбы; молча отдать старый прогон значило бы потерять новую.
+     */
+    async function replay(reply: FastifyReply, runKey: { key: string; hash: string }, prior: { id: string; hash: string }) {
+      if (prior.hash !== runKey.hash) {
+        return fail(reply, 422, 'idempotency_mismatch', `Ключ «${runKey.key}» уже поставил прогон ${prior.id} с другим телом запроса. Новая просьба — новый ключ.`)
+      }
+      return reply.code(200).send((await withNames([(await getRun(pool!, prior.id))!.run]))[0])
     }
 
     // Шаг 8: спан запроса — по конвенциям HTTP-сервера (`{метод} {маршрут}`, SERVER). Прислал зовущий (агент, скрипт)
@@ -512,6 +534,15 @@ export function buildApp(deps: Deps): FastifyInstance {
       return inSpan(`POST ${route}`, { 'http.request.method': 'POST', 'http.route': route }, async (span) => {
         const out = await (async () => {
           if (needDb(reply)) return reply
+          // Шаг 9-0: ключ постановки. Повтор узнаём до проверок: прогон уже стоит, а файлы с тех пор могли убрать —
+          // клиенту, у которого потерялся ответ, нужен его прогон, а не 400 на запрос, который уже исполнен.
+          const parsed = parseKey(req.headers[IDEMPOTENCY_HEADER])
+          if ('error' in parsed) return fail(reply, 400, 'bad_params', parsed.error)
+          const runKey = parsed.key === null ? undefined : { key: parsed.key, hash: requestHash(req.body) }
+          if (runKey) {
+            const prior = await findByKey(pool!, runKey.key)
+            if (prior) return replay(reply, runKey, prior)
+          }
           const p = await prep(req.body, reply)
           if (!p) return reply
           const gone = await missingUpload(p.found, p.req)
@@ -522,12 +553,67 @@ export function buildApp(deps: Deps): FastifyInstance {
             q.setAttributes({ 'sepia.quote.credits': got.credits, 'sepia.quote.basis': got.basis })
             return got
           })
-          return reply.code(201).send((await withNames([await createRun(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote)]))[0])
+          const run = await createRunOnce(pool!, p.found.pipeline, p.req, config.defaultBudget, p.meta, quote, runKey)
+          // null — параллельный запрос с тем же ключом успел первым (его INSERT закоммичен): отвечаем его прогоном.
+          if (!run) return replay(reply, runKey!, (await findByKey(pool!, runKey!.key))!)
+          return reply.code(201).send((await withNames([run]))[0])
         })()
         span.setAttribute('http.response.status_code', reply.statusCode)
         if (reply.statusCode >= 500) markError(span, String(reply.statusCode)) // 4xx — ошибка зовущего, не сервера (конвенции HTTP)
         return out
       }, { kind: SpanKind.SERVER, parent: propagation.extract(context.active(), req.headers) })
+    })
+
+    // ——— Команда от клиента (шаг 9д): только программам этого ПК. Что можно запускать — профили (profiles.ts). ———
+    const localOnly = (req: FastifyRequest, reply: FastifyReply, browser: boolean): boolean => {
+      if (fromThisPc(req.socket.remoteAddress ?? req.ip, req.headers) && (browser || !fromBrowser(req.headers))) return false
+      fail(reply, 403, 'local_only', 'Команды — только для программ этого компьютера: не из сети, не через прокси и не из браузера.')
+      return true
+    }
+
+    r.get('/commands', async (req, reply) => {
+      if (localOnly(req, reply, true)) return reply
+      const up = !!pool && (await ping(pool))
+      const worker = up && (await workerOnline(pool!))
+      const view = up ? viewOf(await readRow(pool!, config.executorName), config.executorName, Date.now(), config.gate.staleMs) : null
+      const reason = !config.commands.length ? 'профили команд не заданы (~/.config/sepia/commands.json)' : !up ? 'база не отвечает' : !worker ? 'воркер не запущен' : null
+      return {
+        ready: reason === null, reason, worker, gate: view?.gate ?? 'absent', holdUntil: view?.holdUntil ?? null,
+        lock: config.gpuLockFile, duty: config.gpuDuty && readDuty(config.gpuDuty.settings), profiles: config.commands,
+      } satisfies CommandsInfo
+    })
+
+    r.post('/commands', async (req, reply) => {
+      if (localOnly(req, reply, false)) return reply
+      if (!config.commands.length) return fail(reply, 403, 'commands_off', 'Команды выключены: владелец не задал профили (~/.config/sepia/commands.json).')
+      if (needDb(reply)) return reply
+      const key = parseKey(req.headers[IDEMPOTENCY_HEADER])
+      if ('error' in key) return fail(reply, 400, 'bad_params', key.error)
+      // Отпечаток — с именем адреса: тот же ключ у POST /runs и здесь — разные просьбы, даже если тела вдруг совпали.
+      const runKey = key.key === null ? undefined : { key: key.key, hash: requestHash({ command: req.body }) }
+      const prior = runKey && (await findByKey(pool!, runKey.key))
+      if (prior) return replay(reply, runKey!, prior)
+      const got = parseCommand(config.commands, req.body)
+      if ('error' in got) return fail(reply, got.error === 'bad_params' ? 400 : 403, got.error, got.message)
+      const lp = runnableOf(catalog, { pipeline: COMMAND_ID, command: got.spec })!
+      const ask: NewRun = { pipelineId: COMMAND_ID, params: {}, items: [], ...(got.budgetCredits === undefined ? {} : { budgetCredits: got.budgetCredits }) }
+      const quote = await quoteRun(pool, config, lp, ask)
+      const run = await createRunOnce(pool!, lp.pipeline, ask, config.defaultBudget, undefined, quote, runKey, got.spec)
+      if (!run) return replay(reply, runKey!, (await findByKey(pool!, runKey!.key))!)
+      return reply.code(201).send(run)
+    })
+
+    // Вывод программы последней попытки. Клиент называет попытку, которую читал: началась новая — отдаём её с начала.
+    r.get<{ Params: { id: string; seq: string }; Querystring: { attempt?: string; from?: string } }>('/runs/:id/steps/:seq/log', async (req, reply) => {
+      if (localOnly(req, reply, true)) return reply
+      if (needDb(reply)) return reply
+      const { attempt, from } = req.query
+      if ([attempt, from].some((x) => x !== undefined && !/^\d{1,15}$/.test(x))) return fail(reply, 400, 'bad_params', 'attempt и from — целые числа от нуля.')
+      const { rows } = /^[0-9a-f-]{36}$/.test(req.params.id) && /^\d{1,6}$/.test(req.params.seq)
+        ? await pool!.query<{ submissions: number }>('SELECT submissions FROM steps WHERE run_id = $1 AND seq = $2', [req.params.id, Number(req.params.seq)]) : { rows: [] }
+      const n = rows[0]?.submissions ?? 0
+      const chunk = n > 0 ? await readLogChunk(attemptDir(config.dataDir, req.params.id, Number(req.params.seq), n), attempt === undefined || Number(attempt) === n ? Number(from ?? 0) : 0) : null
+      return chunk ? { attempt: n, ...chunk } : fail(reply, 404, 'not_found', 'Вывода нет: программа ещё не запускалась.')
     })
 
     r.get('/runs', async (_req, reply) => (needDb(reply) ? reply : withNames(await listRuns(pool!))))
@@ -660,7 +746,7 @@ export function buildApp(deps: Deps): FastifyInstance {
       if (!p) return reply
       const { perStep: _perStep, ...quote } = await quoteRun(pool, config, p.found, p.req, p.meta)
       // Лимит называем здесь же: форма сравнивает оценку с тем же числом, что и сервер при постановке (`createRun`).
-      return { ...quote, budget: p.req.budgetCredits ?? config.defaultBudget }
+      return { ...quote, wallSeconds: Math.ceil((quote.seconds * 100) / (config.gpuDuty ? readDuty(config.gpuDuty.settings).duty : 100)), budget: p.req.budgetCredits ?? config.defaultBudget } satisfies Quote
     })
 
     // Согласие на цену (шаг 5). Тело — отпечаток, на который человек отвечает «да» (`paramsHash` из вопроса).
@@ -673,8 +759,8 @@ export function buildApp(deps: Deps): FastifyInstance {
       const before = await getRun(pool!, req.params.id)
       if (!before) return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
       // Отпечаток прогона, как он запустился бы сейчас: граф берётся из каталога, а не из того, что было при вопросе.
-      const lp = catalog.items.get(before.run.pipelineId)
       const input = (await pool!.query('SELECT input FROM runs WHERE id = $1', [req.params.id])).rows[0]!.input
+      const lp = runnableOf(catalog, input)
       const out = await approveRun(pool!, req.params.id, hash, lp ? runHash(lp, input) : null, config.approvalTtlMs)
       if (out.kind === 'not_found') return fail(reply, 404, 'not_found', `Нет прогона «${req.params.id}».`)
       if (out.kind === 'not_waiting') return fail(reply, 409, 'not_waiting', `Этому прогону согласие не нужно (${out.status}).`)

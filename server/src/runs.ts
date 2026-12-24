@@ -5,7 +5,7 @@ import { SpanKind, type Span } from '@opentelemetry/api'
 import { EVENTS_CHANNEL } from './eventstream.ts'
 import { inSpan, traceCarrier } from './telemetry.ts'
 import type { FsMeta } from './fsitems.ts'
-import type { NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
+import type { CommandSpec, NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepExit, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
 
 /** Учётных записей нет (docs/contract.md): все прогоны — владельца. Колонки tenant/user есть в схеме курса. */
 export const OWNER = '00000000-0000-0000-0000-000000000001'
@@ -19,6 +19,7 @@ export interface RunInput {
   save: SaveOptions | null
   loras?: LoraUse[] // у старых прогонов поля нет
   nodes?: NodeEdits // и этого тоже
+  command?: CommandSpec // команда клиента (шаг 9д): только из POST /commands, поле запроса POST /runs сюда не попадает
   fsMeta?: FsMeta // размер и время правки входов `fs:` на момент постановки; у старых прогонов нет
 }
 
@@ -73,11 +74,29 @@ async function ring(pool: pg.Pool, runIds: string[]) {
  * пишется в событие `run.queued`: воркер возьмёт прогон позже, в другом процессе, и поставит на него ссылку. Это
  * «контекст в заголовках сообщения» из урока 07 — только сообщение здесь строка таблицы. Без телеметрии поля нет.
  */
-export function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
-  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote), { kind: SpanKind.PRODUCER })
+export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
+  return (await createRunOnce(pool, pipeline, req, defaultBudget, fsMeta, quote))!
 }
 
-async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
+/** Ключ постановки (шаг 9-0): что прислал клиент в `Idempotency-Key` и отпечаток тела запроса. */
+export interface RunKey { key: string; hash: string }
+
+/**
+ * То же, что `createRun`, но с ключом постановки. `null` — прогон с этим ключом уже есть: его вставил параллельный
+ * запрос, пока этот шёл через проверки. Ничего не записано; кто это и с тем ли телом — пусть смотрит `findByKey`.
+ */
+export function createRunOnce(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey, command?: CommandSpec): Promise<Run | null> {
+  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote, runKey, command), { kind: SpanKind.PRODUCER })
+}
+
+/** Прогон, поставленный с этим ключом, и отпечаток тела, с которым его ставили. Ключи — внутри арендатора. */
+export async function findByKey(pool: pg.Pool, key: string): Promise<{ id: string; hash: string } | null> {
+  const { rows } = await pool.query<{ id: string; request_hash: string }>(
+    'SELECT id, request_hash FROM runs WHERE tenant_id = $1 AND idempotency_key = $2', [OWNER, key])
+  return rows[0] ? { id: rows[0].id, hash: rows[0].request_hash } : null
+}
+
+async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey, command?: CommandSpec): Promise<Run | null> {
   const input: RunInput = {
     pipeline: pipeline.id,
     params: req.params ?? {},
@@ -87,16 +106,25 @@ async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: New
     loras: req.loras ?? [],
     nodes: req.nodes ?? {},
     ...(fsMeta && Object.keys(fsMeta).length ? { fsMeta } : {}),
+    ...(command ? { command } : {}),
   }
   const c = await pool.connect()
   try {
     await c.query('BEGIN')
     const budget = req.budgetCredits ?? defaultBudget
     const over = quote !== undefined && quote.credits > budget
+    // Шаг 9-0: ключ занят — строка не вставляется, `rows` пуст. Если параллельный запрос с тем же ключом ещё не
+    // закоммитился, база ждёт его исхода на уникальном индексе: закоммитил — здесь «занято», откатил — вставляем мы.
     const { rows } = await c.query(
-      `INSERT INTO runs (tenant_id, user_id, input, budget_credits, status) VALUES ($1, $1, $2, $3, $4) RETURNING id`,
-      [OWNER, input, budget, over ? 'waiting_approval' : 'queued'],
+      `INSERT INTO runs (tenant_id, user_id, input, budget_credits, status, idempotency_key, request_hash) VALUES ($1, $1, $2, $3, $4, $5, $6)
+       ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id`,
+      [OWNER, input, budget, over ? 'waiting_approval' : 'queued', runKey?.key ?? null, runKey?.hash ?? null],
     )
+    if (!rows[0]) {
+      await c.query('ROLLBACK')
+      span.setAttribute('sepia.run.replayed', true)
+      return null
+    }
     const runId: string = rows[0].id
     const n = stepCount(input)
     for (let seq = 1; seq <= n; seq++) {
@@ -123,6 +151,7 @@ const RUN_SELECT = `
     (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.seq > 0)::int AS steps_total,
     (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.seq > 0 AND s.status IN ('succeeded', 'failed', 'cancelled', 'skipped'))::int AS steps_done,
     (SELECT count(*) FROM events e WHERE e.run_id = r.id AND e.type = 'run.reclaimed')::int AS reclaims,
+    (SELECT COALESCE(sum((e.payload->>'pauseSeconds')::float8), 0) FROM events e WHERE e.run_id = r.id AND e.type = 'step.cooled')::float8 AS pause_seconds,
     CASE WHEN r.status = 'queued' THEN
       (SELECT count(*) FROM runs q WHERE q.status = 'queued' AND (q.created_at, q.id) <= (r.created_at, r.id))::int
     END AS position,
@@ -132,7 +161,7 @@ const RUN_SELECT = `
   FROM runs r`
 
 interface RunRow {
-  id: string; status: RunStatus; input: RunInput; budget_credits: number; spent_credits: number; attempt: number; reclaims: number
+  id: string; status: RunStatus; input: RunInput; budget_credits: number; spent_credits: number; pause_seconds: number; attempt: number; reclaims: number
   cancel_requested: boolean; error: string | null; created_at: Date; updated_at: Date
   steps_total: number; steps_done: number; position: number | null; last_event: string | null
 }
@@ -149,7 +178,13 @@ export function reasonOf(r: Pick<RunRow, 'status' | 'position' | 'last_event'>):
     const clock = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' }) : null
     return clock ? `жду ComfyUI: не отвечает с ${clock}` : 'жду ComfyUI: не отвечает'
   }
+  if (type === 'run.waiting_memory') return rest.join('|') || 'жду память карты' // фраза воркера: сколько нужно и сколько свободно
   return (r.position ?? 1) > 1 ? `жду очереди: впереди ${r.position! - 1}` : 'жду свободную карту'
+}
+
+/** Команда для показа: значения переменных наружу не идут — очередь видна и из тейлнета. */
+function shownCommand({ profile, label, argv, cwd, env, timeoutSeconds, vramGb }: CommandSpec): Run['command'] {
+  return { profile, label, argv, cwd, env: Object.keys(env), timeoutSeconds, vramGb }
 }
 
 function toRun(r: RunRow): Run {
@@ -161,6 +196,7 @@ function toRun(r: RunRow): Run {
     items: r.input.items,
     vary: r.input.vary,
     save: r.input.save,
+    ...(r.input.command ? { command: shownCommand(r.input.command) } : {}),
     loras: r.input.loras ?? [],
     nodes: r.input.nodes ?? {},
     itemNames: {}, // имена заполняет слой API: диск и базу тут не мешаем (app.ts, withNames)
@@ -168,6 +204,7 @@ function toRun(r: RunRow): Run {
     doneSteps: r.steps_done,
     budgetCredits: r.budget_credits,
     spentCredits: r.spent_credits,
+    pauseSeconds: Math.round(r.pause_seconds * 10) / 10,
     attempt: r.attempt,
     reclaims: r.reclaims,
     cancelRequested: r.cancel_requested,
@@ -206,9 +243,11 @@ interface StepRow {
 }
 
 function toStep(runId: string, input: RunInput, s: StepRow): Step {
+  // У команды клиента в result лежит только итог программы (`exit`): файла-результата sepia о ней не знает.
+  const own = input.command ? { result: null, exit: (s.result as { exit?: StepExit } | null)?.exit ?? null } : { result: s.result }
   return {
     runId, seq: s.seq, kind: s.kind, status: s.status, idempotencyKey: s.idempotency_key,
-    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, failure: s.failure, starred: s.starred, updatedAt: s.updated_at.toISOString(),
+    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), ...own, error: s.error, failure: s.failure, starred: s.starred, updatedAt: s.updated_at.toISOString(),
   }
 }
 
@@ -259,37 +298,51 @@ export async function hideRun(pool: pg.Pool, runId: string): Promise<boolean> {
   return r.rowCount === 1
 }
 
+/** Лежит ли по этому пути результат какого-нибудь шага (у корня `outputs` поле `root` в результате не пишется). */
+export async function isResult(pool: pg.Pool, root: string, path: string): Promise<boolean> {
+  const { rows } = await pool.query("SELECT 1 FROM steps WHERE result->>'path' = $1 AND COALESCE(result->>'root', 'outputs') = $2 LIMIT 1", [path, root])
+  return rows.length > 0
+}
+
+/** Почему прогон ждёт: ComfyUI не готов или пауза (`run.waiting_comfy`) — или память карты (`run.waiting_memory`, шаг 9в). */
+export type WaitingEvent = 'run.waiting_comfy' | 'run.waiting_memory'
+
 /**
- * Воркер увидел, что ComfyUI не отвечает: всем, кто стоит в очереди, ставится причина (событие). Тем, у кого она
- * уже последняя, — не повторяется. Одна запись на прогон за простой, не одна на каждый тик.
+ * Воркер прогоны не берёт (ComfyUI не готов, пауза, нет памяти карты): всем, кто стоит в очереди, ставится причина
+ * (событие `event`). Тем, у кого она уже последняя, — не повторяется. Одна запись на прогон за простой, не одна на каждый тик.
  */
-export async function markWaitingComfy(pool: pg.Pool, since: Date, reason = 'не отвечает'): Promise<number> {
+export async function markWaiting(pool: pg.Pool, since: Date, reason = 'не отвечает', event: WaitingEvent = 'run.waiting_comfy'): Promise<number> {
   // Строки прогонов берутся под замок, как в addEvent: эти события пишет воркер или gate, а сервер в тот же миг может
   // писать «Стоп» тому же прогону. ORDER BY — чтобы два таких запроса брали замки в одном порядке и не зашли в тупик.
   const r = await pool.query<{ run_id: string }>(
     `WITH q AS (
        SELECT q.id FROM runs q WHERE q.status = 'queued'
-         AND (COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> 'run.waiting_comfy'
+         AND (COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> $3::text
            -- причина сменилась (пауза → запуск): новая строка. Прежнее «не отвечает» не повторяется — одна запись на простой.
            OR ($2::text <> 'не отвечает' AND COALESCE((SELECT e.payload->>'reason' FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> $2::text))
        ORDER BY q.id FOR UPDATE)
      INSERT INTO events (run_id, type, payload)
-     SELECT q.id, 'run.waiting_comfy', jsonb_build_object('since', $1::text, 'reason', $2::text) FROM q
+     SELECT q.id, $3::text, jsonb_build_object('since', $1::text, 'reason', $2::text) FROM q
      RETURNING run_id`,
-    [since.toISOString(), reason],
+    [since.toISOString(), reason, event],
   )
   await ring(pool, r.rows.map((x) => x.run_id))
   return r.rowCount ?? 0
 }
 
-/** ComfyUI вернулся: у тех, кто ждал «из-за него», причина снимается (последнее событие перестаёт быть waiting_comfy). */
-export async function markComfyBack(pool: pg.Pool): Promise<number> {
+/**
+ * Ждать больше нечего: у тех, кто ждал, причина снимается — последнее событие перестаёт быть ожиданием. Каждому — своим
+ * словом: ждал ComfyUI — `run.comfy_back`, ждал память карты — `run.memory_back`.
+ */
+export async function markBack(pool: pg.Pool): Promise<number> {
   const r = await pool.query<{ run_id: string }>(
     `WITH q AS (
-       SELECT q.id FROM runs q WHERE q.status = 'queued'
-         AND (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) = 'run.waiting_comfy'
+       SELECT q.id, (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) AS last FROM runs q
+       WHERE q.status = 'queued'
+         AND (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) IN ('run.waiting_comfy', 'run.waiting_memory')
        ORDER BY q.id FOR UPDATE)
-     INSERT INTO events (run_id, type, payload) SELECT q.id, 'run.comfy_back', '{}'::jsonb FROM q
+     INSERT INTO events (run_id, type, payload)
+     SELECT q.id, CASE q.last WHEN 'run.waiting_memory' THEN 'run.memory_back' ELSE 'run.comfy_back' END, '{}'::jsonb FROM q
      RETURNING run_id`,
   )
   await ring(pool, r.rows.map((x) => x.run_id))

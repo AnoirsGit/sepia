@@ -1,8 +1,11 @@
 // Воркер: бесконечный цикл «взять прогон → вести его под пульсом → закончить».
 // Сам прогон ведёт `work` — на шаге 1 это заглушка (прогон сразу завершается), на шаге 1б — апскейл.
 import type pg from 'pg'
-import { claim, finish, finishCancelled, heartbeat, NeedsApproval, release, RunCancelled, type Lease } from './lease.ts'
-import { markComfyBack, markWaitingComfy } from './runs.ts'
+import { claim, finish, finishCancelled, heartbeat, NeedsApproval, peekNext, release, RunCancelled, type Lease } from './lease.ts'
+import { markBack, markWaiting, type WaitingEvent } from './runs.ts'
+
+/** Почему прогон ждёт: фраза для человека и событие — ComfyUI или пауза (по умолчанию) либо память карты (шаг 9в). */
+export interface Waiting { reason: string; event?: WaitingEvent }
 
 export interface WorkerOptions {
   owner: string // имя воркера: видно в базе в lease_owner и в событиях
@@ -10,10 +13,14 @@ export interface WorkerOptions {
   idleMs: number // пауза, когда брать нечего
   exclusive?: boolean // одна карта — один прогон: не брать новый, пока жив другой
   /** Работа над прогоном. `alive()` — не забрали ли аренду: долгая работа проверяет её между кусками. */
-  /** Готова ли карта принять работу. Нет — прогон не берётся, воркер ждёт с нарастающей паузой. */
-  ready?: () => Promise<boolean | { ok: boolean; reason?: string }>
-  /** Ошибка работы — «нет связи»? Тогда причина (текст), и прогон отпускается назад в очередь, а не падает. */
-  waiting?: (e: unknown) => string | null
+  /**
+   * Готова ли карта принять работу. Нет — прогон не берётся, воркер ждёт с нарастающей паузой. `next` — прогон, который
+   * воркер возьмёт следующим (null — брать нечего): готовность зависит от вида его исполнителя (шаг 9в) — графу нужен
+   * ComfyUI, команде — нет.
+   */
+  ready?: (next: { runId: string; pipelineId: string; vramGb?: number } | null) => Promise<boolean | ({ ok: boolean } & Partial<Waiting>)>
+  /** Ошибка работы — «нет связи», пауза, нет памяти? Тогда причина (текст или с событием), и прогон отпускается назад в очередь, а не падает. */
+  waiting?: (e: unknown) => string | Waiting | null
   /** Как часто смотреть в базу, не нажат ли «Стоп» (шаг 4). Флаг лежит в строке прогона и переживает смерть воркера. */
   stopPollMs?: number
   /** `stopping()` — нажат ли «Стоп»: работа проверяет его в безопасных точках и, остановившись, бросает RunCancelled. */
@@ -65,11 +72,12 @@ export async function runOne(pool: pg.Pool, lease: Lease, o: WorkerOptions): Pro
     // Прогон ждёт согласия человека (шаг 5): исполнитель уже поставил его в waiting_approval и снял аренду.
     if (e instanceof NeedsApproval) return 'waiting'
     const msg = e instanceof Error ? e.message : String(e)
-    const why = o.waiting?.(e) ?? null
-    if (why !== null) {
+    const w = o.waiting?.(e) ?? null
+    if (w !== null) {
       // Связи нет — не провал. Отпускаем под тем же ограждением, что finish; опоздавший отпустить не сможет.
-      log(`прогон ${lease.runId}: ${why} — отпускаю в очередь`)
-      return (await release(pool, lease, why)) ? 'waiting' : 'lost'
+      const why: Waiting = typeof w === 'string' ? { reason: w } : w
+      log(`прогон ${lease.runId}: ${why.reason} — отпускаю в очередь`)
+      return (await release(pool, lease, why.reason, why.event)) ? 'waiting' : 'lost'
     }
     log(`прогон ${lease.runId} упал: ${msg}`)
     return (await finish(pool, lease, { status: 'failed', error: msg })) ? 'done' : 'lost'
@@ -88,30 +96,40 @@ export async function workerLoop(pool: pg.Pool, o: WorkerOptions): Promise<void>
     if (o.ready) {
       let ok = false
       let why: string | undefined
+      let event: WaitingEvent | undefined
+      let head: string | null = null
       try {
-        const r = await o.ready()
+        const next = await peekNext(pool).catch(() => null)
+        head = next?.runId ?? null
+        const r = await o.ready(next)
         ok = typeof r === 'boolean' ? r : r.ok
-        why = typeof r === 'boolean' ? undefined : r.reason
+        if (typeof r !== 'boolean') { why = r.reason; event = r.event }
       } catch { /* проверка упала — считаем, что карта не готова */ }
       if (!ok) {
         try {
           if (!downSince) downSince = new Date()
           const reason = why || 'не отвечает'
           if (reason !== downReason) { downReason = reason; log(reason === 'не отвечает' ? 'ComfyUI не отвечает — прогоны не беру, жду' : `прогоны не беру: ${reason}`) }
-          await markWaitingComfy(pool, downSince, reason)
+          await markWaiting(pool, downSince, reason, event)
         } catch (e) {
           log(`не смог записать причину ожидания: ${e instanceof Error ? e.message : e}`)
         }
-        await sleep(pause, o.stop)
+        // Растёт пауза между проверками карты, а очередь смотрим каждый оборот: первым мог встать прогон, которому хватает
+        // того, что есть, — команде спящий ComfyUI не нужен, и ждать за него до 15 с ей незачем (шаг 9д).
+        for (const end = Date.now() + pause; Date.now() < end && !o.stop?.aborted;) {
+          await sleep(Math.min(o.idleMs, end - Date.now()), o.stop)
+          const next = await peekNext(pool).catch(() => null)
+          if (next && next.runId !== head) break
+        }
         pause = Math.min(pause * 2, 15_000)
         continue
       }
       pause = o.idleMs
       if (downSince) {
-        log('ComfyUI снова отвечает')
+        log(downReason === 'не отвечает' ? 'ComfyUI снова отвечает' : `дождался (${downReason}) — беру прогоны`) // причина бывает и не про ComfyUI: память карты, шаг 9в
         downSince = null
         downReason = ''
-        try { await markComfyBack(pool) } catch (e) { log(`не смог снять причину ожидания: ${e instanceof Error ? e.message : e}`) }
+        try { await markBack(pool) } catch (e) { log(`не смог снять причину ожидания: ${e instanceof Error ? e.message : e}`) }
       }
     }
     let lease: Lease | null = null

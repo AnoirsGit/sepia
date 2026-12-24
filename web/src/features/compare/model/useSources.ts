@@ -23,7 +23,8 @@ export function useSources(enabled: boolean) {
         if (each?.type !== 'image' && each?.type !== 'video') continue
         const d = await api.getRun(run.id)
         for (const s of d.steps) {
-          if (!s.result || s.item == null) continue
+          // Звук и текст (шаг 9б) окну сравнения не по силам: сравниваются картинки и ролики.
+          if (!s.result || s.item == null || (s.result.kind !== 'image' && s.result.kind !== 'video')) continue
           const name = String(s.item)
           const cur = byName.get(name) ?? { name, title: itemLabel(run.itemNames, name), kind: s.result.kind, url: originalUrl(name), results: 0, runs: 0, runIds: new Set<string>() }
           cur.results += 1

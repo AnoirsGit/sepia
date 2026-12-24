@@ -54,6 +54,7 @@ export interface PipelineParam {
   required?: boolean
   default?: string | number
   min?: number
+  /** У `int` и `seed` — наибольшее значение; у `text` — предел длины в знаках (шаг 9б): нет его — у строк `each` 10 000, у обычного текста предела нет. */
   max?: number
   options?: string[] // для select
   /** Для `model`: какой вид файла и (необязательно) какого семейства. Список — файлы на диске (`GET /models`), не `options`. */
@@ -128,7 +129,8 @@ export interface Pipeline {
   id: string // имя папки в pipelines/
   title: string
   description: string
-  kind: 'image' | 'video' | 'tool'
+  /** Что получается: картинки, ролики, звук (шаг 9б — только у пайплайна-команды) или «файл» (`tool`). */
+  kind: 'image' | 'video' | 'audio' | 'tool'
   /** Задача, в которой пайплайн виден в форме (шаг 6в). Нет — попадает в «Другое» (`other`) одной строкой. */
   task?: TaskId
   /** Строки списка «Модель», которые даёт этот пайплайн в своей задаче. */
@@ -149,7 +151,8 @@ export interface Pipeline {
   params: PipelineParam[]
   /**
    * По значениям какого параметра прогон делится на шаги: по одному шагу на значение.
-   * `image` — «в архиве двадцать картинок — двадцать шагов»; `seed` — «три сида — три генерации».
+   * `image` — «в архиве двадцать картинок — двадцать шагов»; `seed` — «три сида — три генерации»;
+   * `text` (шаг 9б, только у пайплайна-команды) — «три строки — три шага», значения — сами строки.
    */
   each?: { param: string; max: number }
   /**
@@ -165,17 +168,87 @@ export interface Pipeline {
   lora?: { family: string; after: string }
   /** В какую ноду провайдер подставляет префикс имени результата, чтобы потом найти файл шага. */
   output: { node: string; input: string }
+  /**
+   * Исполнитель (шаг 9а). Нет поля — граф ComfyUI, как раньше. `command` — шаг запускает программу на этом ПК:
+   * графа нет, параметры (`node: "job"`, `input` — имя поля) уходят в аргументы и в `job.json` папки шага.
+   */
+  runner?: CommandRunner
   vramGb: number // сколько памяти карты нужно — по замеру владельца
   estSeconds: number // оценка одной генерации, пока нет своей истории
+  /**
+   * Секунды карты на знак строки (шаг 9г), пока нет своей истории: у пайплайна со строками (`each` по `text`) оценка
+   * шага — знаки строки × это число, а не `estSeconds`. Только у строк: у картинки знаков нет.
+   */
+  estPerChar?: number
   models: string[] // файлы моделей, без которых граф не запустится
   /** Проверка «ноды и модели на месте»; null — ещё не проверяли (ComfyUI был выключен). */
   check?: { ok: boolean; missing: string[]; at: string } | null
 }
 
+/**
+ * Исполнитель «команда» (шаг 9а): какую программу запускает шаг. Программа и аргументы — здесь, в описании пайплайна,
+ * а не в запросе: запрос даёт только значения параметров. Оболочки нет: `argv` уходит в exec массивом, значение
+ * параметра — всегда один аргумент, сколько бы в нём ни было пробелов и `;`.
+ *
+ * Подстановки в элементах `argv`: `{param:имя}` — значение параметра (файл-вход — путь к нему), `{out}` — папка
+ * результата, `{job}` — путь к `job.json`, `{work}` — папка шага. `ext` — расширение файла результата в `{out}`.
+ * `{dir}` (шаг 9г) — абсолютный путь папки самого пайплайна; раскрывается при загрузке каталога, можно и в `argv[0]`
+ * (`"{dir}/../bin/программа"`), в других полях описания — ошибка. Каталог отдаёт `argv` уже раскрытым.
+ */
+export interface CommandRunner {
+  kind: 'command'
+  argv: string[]
+  ext: string
+}
+
+/** Профиль команд (шаг 9д): что владелец разрешил просить по HTTP. Описание полей — docs/contract.md. */
+export interface CommandProfile {
+  id: string
+  label: string
+  programs: string[] // файл или папка (со «/» на конце)
+  cwd: string[]
+  env: string[] // имя или начало имени со «*»
+  maxSeconds: number
+  maxVramGb: number
+  maxCredits: number
+}
+
+/** Команда клиента, проверенная и с подставленными умолчаниями: так она лежит в прогоне. */
+export interface CommandSpec {
+  profile: string
+  argv: string[] // без оболочки и без подстановок: каждый элемент — ровно один аргумент
+  cwd: string
+  env: Record<string, string>
+  label: string
+  timeoutSeconds: number
+  estSeconds: number
+  vramGb: number
+}
+
+/** Тело `POST /commands`. */
+export type NewCommand = Pick<CommandSpec, 'profile' | 'argv' | 'cwd'> & Partial<CommandSpec> & { budgetCredits?: number }
+
+/** Ответ `GET /commands`: можно ли сейчас ставить команды. */
+export interface CommandsInfo {
+  ready: boolean
+  reason: string | null
+  worker: boolean
+  gate: 'alive' | 'absent'
+  holdUntil: string | null
+  lock: string | null
+  duty: { duty: number; tempMax: number } | null // регулятор карты; null — выключен
+  profiles: CommandProfile[]
+}
+
+/** Кусок вывода программы: `GET /runs/:id/steps/:seq/log`. */
+export interface LogChunk { attempt: number; from: number; next: number; size: number; done: boolean; text: string }
+
 /** Оценка до запуска. 1 кредит = 1 секунда работы видеокарты. */
 export interface Quote {
   credits: number
   seconds: number
+  /** Сколько это займёт на часах, если карта свободна: секунды карты вместе с её отдыхом (регулятор, шаг 9д). На цену не влияет. */
+  wallSeconds: number
   steps: number
   basis: 'manifest' | 'history' // из описания пайплайна или из своих прошлых прогонов
   samples: number // сколько прошлых прогонов в оценке
@@ -190,17 +263,20 @@ export interface Run {
   pipelineId: string
   status: RunStatus
   params: Record<string, string | number>
-  items: Array<string | number> // значения параметра `each`
+  items: Array<string | number> // значения параметра `each`: имена файлов, сиды или (шаг 9б) сами строки текста
   vary: Vary | null // сравнение вариантов, если прогон его просил
   loras: LoraUse[]
   nodes: NodeEdits // правки литералов графа; у прогонов без них — {}
   /** Имя на диске → как файл назывался у человека. Чтобы показывать «cafe.png», а не uuid. */
   itemNames: Record<string, string>
   save: SaveOptions | null
+  /** Только у команды клиента (шаг 9д): что запускаем. Значений переменных здесь нет, только имена. */
+  command?: Omit<CommandSpec, 'env' | 'estSeconds'> & { env: string[] }
   steps: number // сколько шагов в прогоне
   doneSteps: number // сколько из них закончено — чтобы список очереди не запрашивал каждый прогон отдельно
   budgetCredits: number
   spentCredits: number
+  pauseSeconds: number // сколько прогон ждал отдыха карты (регулятор, шаг 9д); в `spentCredits` не входит
   attempt: number // сколько раз прогон брали в работу: ограждающий номер аренды, растёт и при «ComfyUI не отвечает»; человеку не показывается
   reclaims: number // сколько раз прогон подобрали после падения воркера (события `run.reclaimed`): «попытка» в интерфейсе = это + 1
   cancelRequested: boolean
@@ -220,7 +296,7 @@ export interface Step {
   providerJobId: string | null
   item: string | number | null // какой файл или сид обрабатывает шаг; считается из `seq`, колонки в базе нет
   variant: string | number | null // значение параметра сравнения у этого шага; null — сравнения нет
-  /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика. */
+  /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика или звука. */
   /** `path` — где файл лежит, от корня `root` (нет поля — корень `outputs`). */
   result: ({ url: string; path: string; root?: string; gpuSeconds: number } & Media) | null
   /** Почему шаг упал; у `skipped` — почему пропущен («имя занято, save.onTaken = skip»). */
@@ -229,7 +305,11 @@ export interface Step {
   failure: Failure | null
   updatedAt: string
   starred: boolean // отмечен владельцем как лучший; хранится на сервере, чтобы телефон и компьютер видели одно
+  exit?: StepExit | null // чем кончилась программа; только у команды клиента (шаг 9д), null — итога ещё нет
 }
+
+/** Итог последней попытки программы (шаг 9д): код выхода или сигнал и стенные секунды от её запуска. */
+export interface StepExit { code: number | null; signal: string | null; seconds: number; attempt: number }
 
 /**
  * Журнал (шаг 6) — числа урока `agent-execution/06-failed-runs` по своим прогонам за период. Секунды — секунды карты
@@ -268,11 +348,17 @@ export interface RunEvent {
   type:
     | 'run.queued' // payload.steps; с телеметрией ещё payload.traceparent — контекст спана создания по W3C (шаг 8)
     | 'run.claimed'
-    | 'run.waiting_comfy' // нет связи с ComfyUI: прогон отпущен назад в очередь, не провален (payload.since — с какого часа)
+    | 'run.waiting_comfy' // ComfyUI не готов (нет связи, запускается) или пауза «Играю до …»: прогон в очереди, не провален (payload.reason, payload.since — с какого часа)
     | 'run.comfy_back' // ComfyUI снова отвечает: прежняя причина ожидания снята
+    | 'run.waiting_memory' // прогону-команде не хватает памяти карты или она неизвестна (шаг 9в): прогон в очереди, не провален; payload.reason — «жду память карты: нужно N ГБ, свободно M из T ГБ», payload.since. В телеметрии — событие sepia.run.waiting_memory, исход waiting_memory
+    | 'run.memory_back' // памяти карты снова хватает: прежняя причина ожидания снята
     | 'run.reclaimed' // прогон подобрал другой воркер после смерти прежнего
     | 'run.planned' // имена файлов результата посчитаны и записаны в журнал (шаг 0): при продолжении берутся оттуда
     | 'step.submitted'
+    | 'step.waiting_lock' // команда ждёт общий замок карты (шаг 9д): время не списывается; payload.reason
+    | 'step.cooling' // карта отдыхает или остывает (регулятор, шаг 9д): шаг ждёт, время не списывается; payload.reason
+    | 'step.cooled' // отдых кончился; payload.pauseSeconds — сколько ждали
+    | 'step.started' // программа команды пошла: отсюда считаются её секунды и срок
     | 'step.progress' // в базу не пишется: идёт в поток напрямую, после обрыва не догоняется
     | 'step.succeeded'
     | 'step.failed'
@@ -352,7 +438,10 @@ export interface ComfyQueue {
 export interface NewRun {
   pipelineId: string
   params: Record<string, string | number> // общие для всех шагов
-  /** Значения параметра `each`: имена загруженных файлов или сиды. Сколько значений — столько шагов. */
+  /**
+   * Значения параметра `each`: имена загруженных файлов, сиды или (у `each` по параметру `text`, шаг 9б) сами строки —
+   * непустые и не длиннее `max` параметра. Сколько значений — столько шагов.
+   */
   items?: Array<string | number>
   /**
    * Сравнение вариантов: каждый файл прогоняется с каждым значением этого параметра.
@@ -545,18 +634,24 @@ export interface Vary {
   values: Array<string | number>
 }
 
-/** Что лежит в файле: нужно экрану сравнения, чтобы показать «было 768×768 — стало 3072×3072». */
+/**
+ * Что лежит в файле: нужно экрану сравнения, чтобы показать «было 768×768 — стало 3072×3072». Звук и текст (шаг 9б)
+ * бывают только результатом пайплайна-команды; загрузки и входы `fs:` — по-прежнему картинки и видео.
+ */
 export interface Media {
-  kind: 'image' | 'video'
-  width: number | null // null — не смогли прочитать
+  kind: 'image' | 'video' | 'audio' | 'text'
+  width: number | null // null — не смогли прочитать; у звука и текста null
   height: number | null
-  seconds: number | null // длина видео; у картинки null
+  seconds: number | null // длина видео или звука (ffprobe); у картинки и текста null, null и когда ffprobe не смог
   fps?: number | null // частота кадров видео, если удалось прочитать: нужна шагу «кадр вперёд»
   bytes: number | null
+  /** Только у текста (шаг 9б): начало файла, до 500 знаков, с «…», если обрезано. Ленте хватает; файл целиком — по `url`. */
+  text?: string
 }
 
 /** Загруженный файл. Архив с картинками сервер распаковывает и отдаёт по записи на каждую. */
 export interface Upload extends Media {
+  kind: 'image' | 'video' // на вход — только картинки и видео: звук и текст бывают лишь результатом (шаг 9б)
   name: string // имя, под которым файл лежит у нас; его и передают в `items` или в параметр-файл
   original: string // как файл назывался у человека
   bytes: number

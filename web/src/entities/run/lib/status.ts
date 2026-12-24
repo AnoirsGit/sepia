@@ -56,9 +56,17 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
       return !why || why === 'не отвечает' || why.startsWith('ComfyUI не отвечает') ? `жду ComfyUI: ${why || 'не отвечает'}` : why
     }
     case 'run.comfy_back': return 'ComfyUI снова отвечает'
+    // Шаг 9в: прогону-команде не хватает памяти карты — фраза воркера («жду память карты: нужно …») как есть.
+    case 'run.waiting_memory': return typeof payload.reason === 'string' && payload.reason ? payload.reason : 'жду память карты'
+    case 'run.memory_back': return 'памяти карты хватает — причина ожидания снята'
     case 'run.reclaimed': return 'воркер упал, прогон подобрал другой'
     case 'run.planned': return `имена файлов записаны в журнал${typeof payload.files === 'number' ? `: ${payload.files}` : ''}`
     case 'step.submitted': return `шаг ${seq} отправлен`
+    // Шаг 9д: до программы — общий замок и отдых карты; фраза причины готова у воркера.
+    case 'step.waiting_lock': return `шаг ${seq}: ${payload.reason ?? 'жду общий замок карты'}`
+    case 'step.cooling': return `шаг ${seq}: ${payload.reason ?? 'карта отдыхает'}`
+    case 'step.cooled': return `шаг ${seq}: карта отдохнула, ждали ${payload.pauseSeconds} с`
+    case 'step.started': return `шаг ${seq}: программа пошла`
     case 'step.progress': return `шаг ${seq}: ${payload.progress}%`
     case 'step.succeeded': return `шаг ${seq} готов${payload.seconds ? ` за ${payload.seconds} с` : ''}`
     case 'step.failed': return `шаг ${seq} упал${payload.error ? `: ${payload.error}` : ''}`

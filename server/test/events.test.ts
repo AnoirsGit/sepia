@@ -6,7 +6,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildApp } from '../src/app.ts'
-import { addEvent, createRun, markComfyBack, markWaitingComfy } from '../src/runs.ts'
+import { addEvent, createRun, markBack, markWaiting } from '../src/runs.ts'
 import { loadPipelines, type Catalog } from '../src/pipelines.ts'
 import { loadConfig } from '../src/config.ts'
 import { LiveHub } from '../src/live.ts'
@@ -159,7 +159,7 @@ test('массовая запись «ComfyUI не отвечает» тоже �
   let b: Promise<void> = Promise.resolve()
   await inTx(async (a, commit) => {
     await addEvent(a, run.id, 'run.cancel_requested', { from: 'А' })
-    b = markWaitingComfy(db!.pool, new Date()).then(() => { done = true })
+    b = markWaiting(db!.pool, new Date()).then(() => { done = true })
     await sleep(150)
     waited = !done
     await commit()
@@ -173,7 +173,7 @@ test('массовая запись «ComfyUI не отвечает» тоже �
   let d: Promise<void> = Promise.resolve()
   await inTx(async (c, commit) => {
     await c.query('UPDATE runs SET updated_at = now() WHERE id = $1', [run.id])
-    d = markComfyBack(db!.pool).then(() => { back = true })
+    d = markBack(db!.pool).then(() => { back = true })
     await sleep(100)
     waited = !back
     await commit()
@@ -210,7 +210,7 @@ test('поток: события из двух мест сразу и обрыв
     for (let i = 0; i < 30; i++) { await addEvent(db!.pool, run.id, 'run.claimed', { n: i, from: 'воркер' }); await jitter() }
   })()
   const bulkWrites = (async () => {
-    for (let i = 0; i < 10; i++) { await markWaitingComfy(db!.pool, new Date()); await jitter(); await markComfyBack(db!.pool); await jitter() }
+    for (let i = 0; i < 10; i++) { await markWaiting(db!.pool, new Date()); await jitter(); await markBack(db!.pool); await jitter() }
   })()
 
   // Связь рвётся посреди записи.

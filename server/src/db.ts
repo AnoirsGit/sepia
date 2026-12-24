@@ -5,9 +5,12 @@ import pg from 'pg'
 const schemaPath = new URL('../../db/schema.sql', import.meta.url)
 const migrationsDir = new URL('../../db/migrations/', import.meta.url)
 
-export function createPool(url: string): pg.Pool {
+/** Имя соединений воркера в базе: по нему сервер видит, жив ли хоть один (шаг 9д). */
+export const WORKER_APP = 'sepia-worker'
+
+export function createPool(url: string, name?: string): pg.Pool {
   // Короткий таймаут: недоступная база должна давать быстрый отказ, а не зависание /health.
-  return new pg.Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 2000 })
+  return new pg.Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 2000, ...(name ? { application_name: name, idleTimeoutMillis: 0 } : {}) })
 }
 
 /**
@@ -58,6 +61,15 @@ export async function migrateUntilReady(
     }
   }
   return false
+}
+
+/**
+ * На связи ли хоть один воркер (шаг 9д): есть ли в этой базе соединение с его именем. Отдельного пульса нет нарочно —
+ * убитый `kill -9` воркер теряет соединение в тот же миг, а пульс в таблице ещё жил бы до своего срока.
+ */
+export async function workerOnline(pool: pg.Pool): Promise<boolean> {
+  const { rows } = await pool.query('SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1 LIMIT 1', [WORKER_APP])
+  return rows.length > 0
 }
 
 export async function ping(pool: pg.Pool): Promise<boolean> {

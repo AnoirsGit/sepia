@@ -39,10 +39,18 @@ export interface ComfyView {
   foreignBusy: boolean // идёт или ждёт хоть одна чужая задача
 }
 
+/**
+ * Спрос на карту. `demand` — все прогоны, что ждут или идут; `busy` — из них с живой арендой; `inflight` — прогоны с
+ * шагом в ComfyUI (submitting/submitted): история ComfyUI ещё не собрана.
+ * `command` (шаг 9в) — сколько из `demand` прогонов-команд: ComfyUI им не нужен, им нужна свободная память карты.
+ * `head` — команда первая в очереди: её ведут сейчас или возьмут следующей.
+ */
+export interface Load { demand: number; busy: number; inflight?: number; command?: { demand: number; head: boolean } }
+
 export interface Inputs {
   now: number
   control: Control
-  load: { demand: number; busy: number; inflight?: number } // inflight — прогоны с шагами submitting/submitted: история ComfyUI ещё не собрана
+  load: Load
   unit: UnitInfo
   comfy: ComfyView
 }
@@ -60,12 +68,14 @@ export interface Memory {
   failedAt: number | null
   stopIssuedAt: number | null
   lastResetAt: number | null // когда последний раз сбрасывали «failed» (start-limit): не чаще раза в RESET_MIN_MS
+  cmdFreedAt: number | null // когда выгрузили свой ComfyUI ради команды (шаг 9в): снова — только если он с тех пор считал
 }
 
 export const newMemory = (now: number): Memory => ({
   state: null, since: now,
   lastActive: now, // gate только что встал: считаем, что карта была нужна сейчас, — не гасим с порога чужое ожидание
   freed: false, startedAt: null, startPending: false, startError: null, failedAt: null, stopIssuedAt: null, lastResetAt: null,
+  cmdFreedAt: null,
 })
 
 export interface Decision { state: ExecutorState; reason: string; owned: boolean; actions: Action[]; next: Memory }
@@ -93,7 +103,11 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
   // Наш ли ComfyUI: порт слушает ровно тот процесс, который systemd считает главным у нашей службы.
   const owned = c.up && u.mainPid != null && c.listenerPid === u.mainPid
   const inQueue = c.running.length + c.pending.length
-  const busyNow = i.load.demand > 0 || inQueue > 0
+  // Спрос делится по исполнителю (шаг 9в): работа для ComfyUI — только прогоны-графы. Прогон-команда ComfyUI не будит
+  // и простой не останавливает; ей нужно обратное — чтобы свой ComfyUI отдал память.
+  const cmd = i.load.command ?? { demand: 0, head: false }
+  const comfyDemand = Math.max(0, i.load.demand - cmd.demand)
+  const busyNow = comfyDemand > 0 || inQueue > 0
 
   // Активность: работа в очереди sepia, непустая очередь ComfyUI, свежая закончившаяся задача (любая — наша или чужая).
   if (busyNow) next.lastActive = now
@@ -115,6 +129,12 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
       else reason = `${pause} · доделываю шаг`
     } else {
       state = 'ready'; reason = 'работает'
+      // Следующей идёт команда, а свой ComfyUI без работы держит модели прошлой картинки: выгружаем сразу, не ждём простоя.
+      // Один раз: после /free моделей нет, пока ComfyUI снова что-то не посчитает (задача закончилась позже выгрузки).
+      const loaded = m.cmdFreedAt == null || (c.lastFinishedMs != null && c.lastFinishedMs > m.cmdFreedAt)
+      if (cmd.head && loaded && inQueue === 0 && (i.load.inflight ?? 0) === 0) {
+        actions.push('free'); next.freed = true; next.cmdFreedAt = now; reason = 'выгружаю модели: следующей идёт команда'
+      }
       if (!busyNow && (i.load.inflight ?? 0) === 0) {
         const idle = now - next.lastActive
         const recent = c.lastFinishedMs != null && now - c.lastFinishedMs < t.recentMs
@@ -124,7 +144,7 @@ export function decide(i: Inputs, m: Memory, t: GateTimes): Decision {
     }
   } else {
     next.freed = false
-    const wanted = i.load.demand > 0 || up
+    const wanted = comfyDemand > 0 || up // одна команда в очереди ComfyUI не будит: он отнял бы у неё память
     const foreign = (c.listenerPid != null && c.listenerPid !== u.mainPid) || (c.starterPids ?? []).some((p) => p !== u.mainPid)
     const alive = u.active === 'activating' || u.active === 'active' || m.startPending // вызов start ещё не вернулся — службу уже просили
     if (!u.installed) {
@@ -192,7 +212,7 @@ export interface GateIO {
   log(m: string): void
   store: {
     control(): Promise<Control>
-    load(): Promise<{ demand: number; busy: number; inflight?: number }>
+    load(): Promise<Load>
     ourJobs(ids: string[]): Promise<Map<string, { runId: string; seq: number }>>
     publish(p: Publish): Promise<void>
     clearUp(): Promise<void>
@@ -200,6 +220,8 @@ export interface GateIO {
   }
   /** Чтение ComfyUI и единственная запись — /free. Вызывается только для своего ComfyUI. */
   comfy: { probe(): Promise<Omit<ComfyView, 'foreignBusy'>>; free(): Promise<void> }
+  /** Память всей карты (nvidia-smi, шаг 9в); null — неизвестна. Нет шва — память, как раньше, только от ComfyUI. */
+  gpu?: { memory(): Promise<{ usedMb: number; totalMb: number } | null> }
   unit: {
     show(): Promise<UnitInfo>
     start(): Promise<void> // возвращается, когда ComfyUI ответил (ExecStartPost), или отказом с причиной
@@ -213,11 +235,12 @@ const STOP_REPEAT_MS = 90_000 // повторно просить службу о
 /** Один оборот: собрать снимок, решить, исполнить, записать. Ошибки швов не роняют gate, а становятся состоянием. */
 export async function tick(io: GateIO, mem: Memory, t: GateTimes): Promise<Decision> {
   const now = io.now()
-  const [control, load, unit, comfy] = await Promise.all([
+  const [control, load, unit, comfy, gpu] = await Promise.all([
     io.store.control(),
     io.store.load(),
     io.unit.show().catch((e): UnitInfo => ({ installed: false, active: 'inactive', mainPid: null, detail: `systemctl: ${e instanceof Error ? e.message : e}` })),
     io.comfy.probe().catch((): Omit<ComfyView, 'foreignBusy'> => ({ up: false, vramUsedMb: null, vramTotalMb: null, running: [], pending: [], lastFinishedMs: null, listenerPid: null, starterPids: [] })),
+    io.gpu?.memory().catch(() => null) ?? null,
   ])
   const ours = await io.store.ourJobs([...comfy.running, ...comfy.pending].map((j) => j.id)).catch(() => new Map<string, { runId: string; seq: number }>())
   const queue = tagJobs(comfy.running, comfy.pending, ours)
@@ -231,7 +254,11 @@ export async function tick(io: GateIO, mem: Memory, t: GateTimes): Promise<Decis
     if (a === 'free' && !d.owned) continue
     if (a === 'stop' && comfy.up && !d.owned) continue
     try {
-      if (a === 'free') { io.log('простой: выгружаю модели (/free)'); await io.comfy.free() }
+      if (a === 'free') {
+        // Ради команды выгружаем не от простоя: в журнале — зачем, иначе «простой» при полной очереди сбивает с толку.
+        io.log(d.next.cmdFreedAt === now ? 'выгружаю модели (/free): следующей идёт команда' : 'простой: выгружаю модели (/free)')
+        await io.comfy.free()
+      }
       else if (a === 'stop') {
         if (mem.stopIssuedAt != null && now - mem.stopIssuedAt < STOP_REPEAT_MS) continue
         mem.stopIssuedAt = now
@@ -254,9 +281,12 @@ export async function tick(io: GateIO, mem: Memory, t: GateTimes): Promise<Decis
     }
   }
 
+  // Память — по драйверу (вся карта, и когда ComfyUI спит); nvidia-smi молчит — что сказал ComfyUI, как до шага 9в.
+  // По ней воркер решает, хватит ли памяти прогону-команде (executor.ts, memoryWait).
+  // Время снимка — начало оборота, до замера: /free может задержать запись на секунды, а снимок к тому времени устарел.
   await io.store.publish({
     state: d.state, reason: d.reason, since: mem.since, owned: d.owned,
-    vramUsedMb: comfy.vramUsedMb, vramTotalMb: comfy.vramTotalMb, queue,
+    vramUsedMb: gpu?.usedMb ?? comfy.vramUsedMb, vramTotalMb: gpu?.totalMb ?? comfy.vramTotalMb, queue, at: now,
   })
   return d
 }

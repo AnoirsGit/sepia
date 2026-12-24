@@ -3,6 +3,10 @@
 import pg from 'pg'
 import { createPool, migrate } from '../src/db.ts'
 
+// Тесты не берут настоящий замок карты и не ждут её отдыха (шаг 9д): кому они нужны, задаёт свои файлы сам.
+process.env.GPU_LOCK_FILE ??= ''
+process.env.GPU_COOLDOWN_FILE ??= ''
+
 const ADMIN_URL = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? 'postgres://sepia:sepia@127.0.0.1:55432/sepia'
 
 export interface TestDb {

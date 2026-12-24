@@ -1,13 +1,15 @@
 // Каталог пайплайнов: читаем pipelines/<id>/pipeline.json и сверяем с графом workflow.api.json.
 // Сломанный пайплайн не роняет сервер: он попадает в `problems`, остальные работают.
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { TASKS, type Pipeline } from '../../shared/types.ts'
+import { TASKS, type CommandSpec, type Pipeline } from '../../shared/types.ts'
 import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
 import { familyFromName } from './families.ts'
 import { NO_FAMILY_KINDS } from './models.ts'
+import { AUDIO_EXT } from './media.ts'
+import { COMMAND_ID } from './profiles.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
@@ -43,7 +45,7 @@ export const pipelineSchema = z.object({
   id: z.string().min(1),
   title: z.string(),
   description: z.string(),
-  kind: z.enum(['image', 'video', 'tool']),
+  kind: z.enum(['image', 'video', 'audio', 'tool']),
   task: z.enum(TASKS).optional(),
   choices: z.array(z.union([diskChoiceSchema, modelChoiceSchema])).min(1).optional(),
   toggle: z.strictObject({ id: slug, label: z.string().min(1), hint: z.string().optional() }).optional(),
@@ -54,8 +56,10 @@ export const pipelineSchema = z.object({
   presets: z.array(presetSchema).optional(),
   lora: z.object({ family: z.string().regex(/^[a-z0-9_-]{1,40}$/), after: z.string().min(1) }).optional(),
   output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
+  runner: z.strictObject({ kind: z.literal('command'), argv: z.array(z.string()).min(1), ext: z.string().regex(/^[a-z0-9]{1,8}$/) }).optional(),
   vramGb: z.number(),
   estSeconds: z.number(),
+  estPerChar: z.number().positive().optional(),
   models: z.array(z.string()),
 })
 
@@ -65,6 +69,7 @@ export type Workflow = Record<string, { class_type: string; inputs: Record<strin
 export interface LoadedPipeline {
   pipeline: Pipeline
   workflow: Workflow
+  command?: CommandSpec // прогон-команда клиента (шаг 9д): не из каталога, собран из самого прогона (profiles.ts)
 }
 
 export interface Catalog {
@@ -106,7 +111,79 @@ export function checkAgainstWorkflow(p: Pipeline, wf: Workflow): string[] {
   if (p.each && !p.params.some((x) => x.name === p.each!.param)) {
     errors.push(`each: параметра «${p.each.param}» нет в списке параметров`)
   }
+  // Шаг 9б: строки и звук — только у команды. В граф ComfyUI строка шага не подставляется, а звук его нодами sepia не собирает.
+  if (eachIsText(p) && !p.runner) errors.push('each: строки текста подставляет в шаг только исполнитель «команда» (runner), граф ComfyUI их не получит')
+  if (p.kind === 'audio' && !p.runner) errors.push('kind audio: звук делает только исполнитель «команда» (runner)')
+  // Шаг 9г: секунды на знак — только у строк; у картинки знаков нет, и число молча пропало бы.
+  if (p.estPerChar !== undefined && !eachIsText(p)) errors.push('estPerChar: секунды на знак — только у пайплайна со строками (each по параметру text)')
   errors.push(...checkChoices(p))
+  return errors
+}
+
+/** Шаги — строки текста (шаг 9б): `each` по параметру `text`, элементы `items` — сами строки, а не имена файлов. */
+export const eachIsText = (p: Pipeline | undefined): boolean => !!p?.each && p.params.find((x) => x.name === p.each!.param)?.type === 'text'
+
+/** Заголовок единственной «ноды» пайплайна-команды: параметры адресуются `node: "job"`, `input` — имя поля в job.json. */
+export const JOB_NODE = 'job'
+
+/**
+ * Граф-заглушка пайплайна-команды: одна нода `job` со входами — полями job.json. Так все проверки описания (параметры,
+ * наборы, `each`, строки «Модель») работают для команды без второй копии, а параметр с чужой нодой — ошибка описания.
+ */
+export function jobNode(p: Pipeline): Workflow {
+  const inputs: Record<string, unknown> = { [p.output.input]: null }
+  for (const x of p.params) if (x.node === JOB_NODE) inputs[x.input] = null
+  return { [JOB_NODE]: { class_type: 'sepia.job', inputs, _meta: { title: JOB_NODE } } }
+}
+
+/** Подстановки в argv: `{param:имя}`, `{out}`, `{job}`, `{work}`. Одна регулярка — и для проверки, и для подстановки. */
+export const ARGV_SLOT = /\{([^{}]*)\}/g
+
+/**
+ * `{dir}` (шаг 9г) — абсолютный путь папки самого пайплайна. Пайплайн-команда из чужой папки (`MINE_PIPELINES_DIR`)
+ * зовёт программу и свои файлы рядом с собой, не зная, где эта папка лежит на диске. Раскрывается один раз, при
+ * загрузке, и только в `runner.argv`: остальные подстановки — дело шага, а `{dir}` от шага не зависит.
+ */
+export const DIR_SLOT = '{dir}'
+
+/** Где в описании `{dir}` стоит не в argv: путь к полю, как в ошибках схемы (`params.1.default`). */
+function dirOutsideArgv(value: unknown, path: string[] = []): string[] {
+  if (typeof value === 'string') return value.includes(DIR_SLOT) ? [path.join('.') || 'корень'] : []
+  if (Array.isArray(value)) return value.flatMap((v, i) => dirOutsideArgv(v, [...path, String(i)]))
+  if (value && typeof value === 'object') {
+    return Object.entries(value).flatMap(([k, v]) => (path.join('.') === 'runner' && k === 'argv' ? [] : dirOutsideArgv(v, [...path, k])))
+  }
+  return []
+}
+
+/**
+ * Раскрыть `{dir}` в argv. `{dir}` вне argv — ошибка описания: путь папки — дело программы, а не значение параметра,
+ * которое попало бы в запрос, в отпечаток и в форму. Папка с фигурными скобками в пути — тоже ошибка: после подстановки
+ * скобки читались бы шагом как ещё одна подстановка, а она у шага — за один проход.
+ */
+export function withDir(p: Pipeline, dir: string): { pipeline: Pipeline; errors: string[] } {
+  const errors = dirOutsideArgv(p).map((where) => `${where}: «${DIR_SLOT}» — только в runner.argv`)
+  if (!p.runner || !p.runner.argv.some((a) => a.includes(DIR_SLOT))) return { pipeline: p, errors }
+  if (/[{}]/.test(dir)) errors.push(`runner.argv: путь папки «${dir}» с фигурными скобками — «${DIR_SLOT}» раскрыть нельзя`)
+  const argv = p.runner.argv.map((a) => a.replaceAll(DIR_SLOT, dir))
+  return { pipeline: { ...p, runner: { ...p.runner, argv } }, errors }
+}
+
+/** Ошибки описания команды: подстановка, которой нет, или параметр, которого нет. Программа — по полному пути или из PATH. */
+export function checkRunner(p: Pipeline): string[] {
+  const errors: string[] = []
+  const names = new Set(p.params.map((x) => x.name))
+  for (const a of p.runner!.argv) {
+    for (const m of a.matchAll(ARGV_SLOT)) {
+      const slot = m[1]!
+      if (slot === 'out' || slot === 'job' || slot === 'work') continue
+      if (slot.startsWith('param:') && names.has(slot.slice(6))) continue
+      errors.push(`runner.argv: «{${slot}}» — нет такой подстановки${slot.startsWith('param:') ? ` (параметра «${slot.slice(6)}» нет в списке)` : ''}`)
+    }
+  }
+  if (!p.runner!.argv[0] || /\{[^{}]*\}/.test(p.runner!.argv[0])) errors.push('runner.argv: первым идёт сама программа, без подстановок')
+  if (p.lora) errors.push('lora: свои LoRA встраиваются в граф ComfyUI, у команды графа нет')
+  if (p.kind === 'audio' && !AUDIO_EXT.has(p.runner!.ext)) errors.push(`runner.ext: пайплайн звука пишет звук (${[...AUDIO_EXT].join(', ')}), а не «.${p.runner!.ext}»`)
   return errors
 }
 
@@ -174,10 +251,14 @@ async function loadDir(dir: string, optional: boolean): Promise<Catalog> {
         const why = parsed.error.issues.map((i) => `${i.path.join('.') || 'корень'}: ${i.message}`).join('; ')
         throw new Error(`описание не подходит под тип Pipeline (${why})`)
       }
-      const pipeline: Pipeline = parsed.data
-      if (pipeline.id !== name) throw new Error(`id «${pipeline.id}» не совпадает с именем папки`)
-      const workflow = JSON.parse(await readFile(join(dir, name, 'workflow.api.json'), 'utf8')) as Workflow
-      const errors = checkAgainstWorkflow(pipeline, workflow)
+      if (name === COMMAND_ID) throw new Error('это имя занято командами клиента (POST /commands)')
+      if (parsed.data.id !== name) throw new Error(`id «${parsed.data.id}» не совпадает с именем папки`)
+      // `{dir}` (шаг 9г) — настоящий путь папки: абсолютный, даже если папка своих задана относительно, и без ссылок —
+      // `..` в argv тогда ведёт туда же, куда его поведёт ядро.
+      const { pipeline, errors: dirErrors } = withDir(parsed.data, await realpath(join(dir, name)))
+      // Пайплайн-команда (шаг 9а) графа не имеет: вместо него — `job.json` шага, одна «нода» с заголовком `job`.
+      const workflow = pipeline.runner ? jobNode(pipeline) : JSON.parse(await readFile(join(dir, name, 'workflow.api.json'), 'utf8')) as Workflow
+      const errors = [...dirErrors, ...checkAgainstWorkflow(pipeline, workflow), ...(pipeline.runner ? checkRunner(pipeline) : [])]
       if (errors.length) throw new Error(errors.join('; '))
       catalog.items.set(name, { pipeline, workflow })
     } catch (e) {
