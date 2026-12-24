@@ -484,7 +484,8 @@ test('kill -9 воркера посреди счёта: сирот нет, за�
   await a.exit('SIGKILL')
   const first = pids(at)
   await until('сироты погасли', () => !first.some(alive), 5000)
-  assert.equal((await info()).ready, false, 'воркера нет — очередь не готова')
+  // воркера сервер узнаёт по соединению с базой, а Postgres убирает соединение убитого процесса не мгновенно
+  await until('воркера нет — очередь не готова', async () => !(await info()).ready, 5000)
   const b = worker('второй')
   await until(`прогон готов\n${b.log()}`, async () => (await getRun(db!.pool, run.id))!.run.status === 'succeeded', 30_000)
   await b.exit('SIGTERM')
