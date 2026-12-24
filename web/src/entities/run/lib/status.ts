@@ -56,6 +56,9 @@ export function eventText(type: string, payload: Record<string, unknown>): strin
       return !why || why === 'не отвечает' || why.startsWith('ComfyUI не отвечает') ? `жду ComfyUI: ${why || 'не отвечает'}` : why
     }
     case 'run.comfy_back': return 'ComfyUI снова отвечает'
+    // Шаг 9в: прогону-команде не хватает памяти карты — фраза воркера («жду память карты: нужно …») как есть.
+    case 'run.waiting_memory': return typeof payload.reason === 'string' && payload.reason ? payload.reason : 'жду память карты'
+    case 'run.memory_back': return 'памяти карты хватает — причина ожидания снята'
     case 'run.reclaimed': return 'воркер упал, прогон подобрал другой'
     case 'run.planned': return `имена файлов записаны в журнал${typeof payload.files === 'number' ? `: ${payload.files}` : ''}`
     case 'step.submitted': return `шаг ${seq} отправлен`

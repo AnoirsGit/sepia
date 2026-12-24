@@ -73,11 +73,29 @@ async function ring(pool: pg.Pool, runIds: string[]) {
  * пишется в событие `run.queued`: воркер возьмёт прогон позже, в другом процессе, и поставит на него ссылку. Это
  * «контекст в заголовках сообщения» из урока 07 — только сообщение здесь строка таблицы. Без телеметрии поля нет.
  */
-export function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
-  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote), { kind: SpanKind.PRODUCER })
+export async function createRun(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
+  return (await createRunOnce(pool, pipeline, req, defaultBudget, fsMeta, quote))!
 }
 
-async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }): Promise<Run> {
+/** Ключ постановки (шаг 9-0): что прислал клиент в `Idempotency-Key` и отпечаток тела запроса. */
+export interface RunKey { key: string; hash: string }
+
+/**
+ * То же, что `createRun`, но с ключом постановки. `null` — прогон с этим ключом уже есть: его вставил параллельный
+ * запрос, пока этот шёл через проверки. Ничего не записано; кто это и с тем ли телом — пусть смотрит `findByKey`.
+ */
+export function createRunOnce(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey): Promise<Run | null> {
+  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote, runKey), { kind: SpanKind.PRODUCER })
+}
+
+/** Прогон, поставленный с этим ключом, и отпечаток тела, с которым его ставили. Ключи — внутри арендатора. */
+export async function findByKey(pool: pg.Pool, key: string): Promise<{ id: string; hash: string } | null> {
+  const { rows } = await pool.query<{ id: string; request_hash: string }>(
+    'SELECT id, request_hash FROM runs WHERE tenant_id = $1 AND idempotency_key = $2', [OWNER, key])
+  return rows[0] ? { id: rows[0].id, hash: rows[0].request_hash } : null
+}
+
+async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey): Promise<Run | null> {
   const input: RunInput = {
     pipeline: pipeline.id,
     params: req.params ?? {},
@@ -93,10 +111,18 @@ async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: New
     await c.query('BEGIN')
     const budget = req.budgetCredits ?? defaultBudget
     const over = quote !== undefined && quote.credits > budget
+    // Шаг 9-0: ключ занят — строка не вставляется, `rows` пуст. Если параллельный запрос с тем же ключом ещё не
+    // закоммитился, база ждёт его исхода на уникальном индексе: закоммитил — здесь «занято», откатил — вставляем мы.
     const { rows } = await c.query(
-      `INSERT INTO runs (tenant_id, user_id, input, budget_credits, status) VALUES ($1, $1, $2, $3, $4) RETURNING id`,
-      [OWNER, input, budget, over ? 'waiting_approval' : 'queued'],
+      `INSERT INTO runs (tenant_id, user_id, input, budget_credits, status, idempotency_key, request_hash) VALUES ($1, $1, $2, $3, $4, $5, $6)
+       ON CONFLICT (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id`,
+      [OWNER, input, budget, over ? 'waiting_approval' : 'queued', runKey?.key ?? null, runKey?.hash ?? null],
     )
+    if (!rows[0]) {
+      await c.query('ROLLBACK')
+      span.setAttribute('sepia.run.replayed', true)
+      return null
+    }
     const runId: string = rows[0].id
     const n = stepCount(input)
     for (let seq = 1; seq <= n; seq++) {
@@ -149,6 +175,7 @@ export function reasonOf(r: Pick<RunRow, 'status' | 'position' | 'last_event'>):
     const clock = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' }) : null
     return clock ? `жду ComfyUI: не отвечает с ${clock}` : 'жду ComfyUI: не отвечает'
   }
+  if (type === 'run.waiting_memory') return rest.join('|') || 'жду память карты' // фраза воркера: сколько нужно и сколько свободно
   return (r.position ?? 1) > 1 ? `жду очереди: впереди ${r.position! - 1}` : 'жду свободную карту'
 }
 
@@ -259,37 +286,45 @@ export async function hideRun(pool: pg.Pool, runId: string): Promise<boolean> {
   return r.rowCount === 1
 }
 
+/** Почему прогон ждёт: ComfyUI не готов или пауза (`run.waiting_comfy`) — или память карты (`run.waiting_memory`, шаг 9в). */
+export type WaitingEvent = 'run.waiting_comfy' | 'run.waiting_memory'
+
 /**
- * Воркер увидел, что ComfyUI не отвечает: всем, кто стоит в очереди, ставится причина (событие). Тем, у кого она
- * уже последняя, — не повторяется. Одна запись на прогон за простой, не одна на каждый тик.
+ * Воркер прогоны не берёт (ComfyUI не готов, пауза, нет памяти карты): всем, кто стоит в очереди, ставится причина
+ * (событие `event`). Тем, у кого она уже последняя, — не повторяется. Одна запись на прогон за простой, не одна на каждый тик.
  */
-export async function markWaitingComfy(pool: pg.Pool, since: Date, reason = 'не отвечает'): Promise<number> {
+export async function markWaiting(pool: pg.Pool, since: Date, reason = 'не отвечает', event: WaitingEvent = 'run.waiting_comfy'): Promise<number> {
   // Строки прогонов берутся под замок, как в addEvent: эти события пишет воркер или gate, а сервер в тот же миг может
   // писать «Стоп» тому же прогону. ORDER BY — чтобы два таких запроса брали замки в одном порядке и не зашли в тупик.
   const r = await pool.query<{ run_id: string }>(
     `WITH q AS (
        SELECT q.id FROM runs q WHERE q.status = 'queued'
-         AND (COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> 'run.waiting_comfy'
+         AND (COALESCE((SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> $3::text
            -- причина сменилась (пауза → запуск): новая строка. Прежнее «не отвечает» не повторяется — одна запись на простой.
            OR ($2::text <> 'не отвечает' AND COALESCE((SELECT e.payload->>'reason' FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1), '') <> $2::text))
        ORDER BY q.id FOR UPDATE)
      INSERT INTO events (run_id, type, payload)
-     SELECT q.id, 'run.waiting_comfy', jsonb_build_object('since', $1::text, 'reason', $2::text) FROM q
+     SELECT q.id, $3::text, jsonb_build_object('since', $1::text, 'reason', $2::text) FROM q
      RETURNING run_id`,
-    [since.toISOString(), reason],
+    [since.toISOString(), reason, event],
   )
   await ring(pool, r.rows.map((x) => x.run_id))
   return r.rowCount ?? 0
 }
 
-/** ComfyUI вернулся: у тех, кто ждал «из-за него», причина снимается (последнее событие перестаёт быть waiting_comfy). */
-export async function markComfyBack(pool: pg.Pool): Promise<number> {
+/**
+ * Ждать больше нечего: у тех, кто ждал, причина снимается — последнее событие перестаёт быть ожиданием. Каждому — своим
+ * словом: ждал ComfyUI — `run.comfy_back`, ждал память карты — `run.memory_back`.
+ */
+export async function markBack(pool: pg.Pool): Promise<number> {
   const r = await pool.query<{ run_id: string }>(
     `WITH q AS (
-       SELECT q.id FROM runs q WHERE q.status = 'queued'
-         AND (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) = 'run.waiting_comfy'
+       SELECT q.id, (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) AS last FROM runs q
+       WHERE q.status = 'queued'
+         AND (SELECT e.type FROM events e WHERE e.run_id = q.id ORDER BY e.id DESC LIMIT 1) IN ('run.waiting_comfy', 'run.waiting_memory')
        ORDER BY q.id FOR UPDATE)
-     INSERT INTO events (run_id, type, payload) SELECT q.id, 'run.comfy_back', '{}'::jsonb FROM q
+     INSERT INTO events (run_id, type, payload)
+     SELECT q.id, CASE q.last WHEN 'run.waiting_memory' THEN 'run.memory_back' ELSE 'run.comfy_back' END, '{}'::jsonb FROM q
      RETURNING run_id`,
   )
   await ring(pool, r.rows.map((x) => x.run_id))

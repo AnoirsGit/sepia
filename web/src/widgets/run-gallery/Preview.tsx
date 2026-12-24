@@ -4,6 +4,7 @@ import { TILE_WORD } from '@/entities/run/lib/rows'
 import { formatDuration } from '@/shared/lib/format'
 import { IconStar } from '@/shared/ui/icons'
 import { SafeImg, SafeVideo } from '@/shared/ui/SafeMedia'
+import { SoundOrText } from './SoundOrText'
 
 export type PreviewSize = 'feed' | 'page'
 
@@ -21,6 +22,7 @@ const clampAspect = (a: number) => Math.max(0.5, Math.min(2.2, a))
  * Неготовая — тихая заглушка с состоянием; сломанная ссылка — заглушка «файл не найден». Клик — просмотр на весь экран.
  */
 export function Preview({ tile, aspect, size, count, onOpen, onStar }: { tile: Tile; aspect: number; size: PreviewSize; count: number; onOpen: () => void; onStar?: () => void }) {
+  if (tile.kind === 'audio' || tile.kind === 'text') return <SoundOrText tile={tile} onStar={onStar} /> // шаг 9б: плеер или текст
   const ready = tile.state === 'ready' && tile.url
   const own = tile.media?.width && tile.media.height ? tile.media.width / tile.media.height : aspect
   const wrap = `relative ${heightClass(size, count)} overflow-hidden rounded-md border border-line bg-raise`

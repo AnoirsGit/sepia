@@ -19,13 +19,14 @@
 // отправка, ожидание, остановка, сбор, расчёт по факту. Итог шага (статус, секунды карты, вид сбоя) пишет в его спан и в
 // метрики `mustWrite` — то единственное место, где шаг записывается с итогом. Без телеметрии всё это — пустой API.
 import { openAsBlob } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
 import { SpanKind, type Attributes, type Span } from '@opentelemetry/api'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type pg from 'pg'
-import type { Failure, Media, NewRun } from '../../shared/types.ts'
+import type { Failure, NewRun } from '../../shared/types.ts'
 import type { Config } from './config.ts'
-import type { Catalog, LoadedPipeline, Workflow } from './pipelines.ts'
+import { eachIsText, type Catalog, type LoadedPipeline, type Workflow } from './pipelines.ts'
 import { journalPlan, NeedsApproval, parkForApproval, reserve, RunCancelled, SETTLED, useApproval, writeStep, type Lease } from './lease.ts'
 import { estimateSteps, runHash, shapeSteps, type StepShape } from './estimate.ts'
 import { itemOf, type RunInput } from './runs.ts'
@@ -40,12 +41,13 @@ import type { Root } from './roots.ts'
 import { planOutputs } from './naming.ts'
 import { readOriginal } from './uploads.ts'
 import { imageSize } from './imagesize.ts'
-import { probeVideo } from './probe.ts'
+import { mediaOf, resultKind } from './media.ts'
 import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { stepPromptId } from './stepid.ts'
-import { RunPaused } from './executor.ts'
+import { MemoryShort, RunPaused } from './executor.ts'
 import { inSpan, linkTo, markError, telemetryOn, under, type Verdict } from './telemetry.ts'
 import { recordStep } from './metrics.ts'
+import { argvFor, attemptDir, commandJobId, groupGone, launchWatcher, logTail, outputOf, prepareAttempt, readDone, readPid, readStop, stopGroup, type Done } from './command.ts'
 
 export interface ExecDeps {
   pool: pg.Pool
@@ -55,6 +57,15 @@ export interface ExecDeps {
   log?: (m: string) => void
   /** Проверка на границе шагов: фраза — владелец играет, прогон надо отпустить; null — работаем дальше. */
   pause?: () => Promise<string | null>
+  /**
+   * Шаг 9в: хватит ли памяти карты шагу-команде, которому нужно `needGb`: фраза — не хватает (или неизвестно), прогон
+   * отпустить; null — хватает. `after` — когда кончился прошлый шаг этого прогона в этом захвате: снимок памяти должен быть
+   * снят позже, иначе в нём ещё сидит своя программа. `halt()` — ждать дальше незачем («Стоп», аренда ушла, воркер
+   * останавливается): ответить сразу.
+   */
+  memory?: (needGb: number, after: number | null, halt: () => boolean) => Promise<string | null>
+  /** Воркер останавливается (SIGTERM): ожидание памяти перед шагом не тянется до конца, прогон отпускается. */
+  shutdown?: AbortSignal
   /** Который час (для {date} и {time} в именах). Свои часы нужны только тестам. */
   now?: () => Date
   /** Нажат ли «Стоп» (шаг 4): воркер читает флаг `cancel_requested` из базы и отдаёт его сюда. */
@@ -93,7 +104,8 @@ async function planOnce(d: ExecDeps, lease: Lease, lp: LoadedPipeline, input: Ru
   let row: { kind: string; result: unknown } | undefined = seen.rows[0]
   if (!row) {
     const originals = new Map<string, string>()
-    for (const it of input.items) if (typeof it === 'string') originals.set(it, isFsItem(it) ? fsBase(it) : (await readOriginal(d.config.dataDir, it)) ?? it)
+    // Строки текста (шаг 9б) — не имена файлов: искать их среди загрузок незачем, имя файла план даёт по номеру строки.
+    if (!eachIsText(lp.pipeline)) for (const it of input.items) if (typeof it === 'string') originals.set(it, isFsItem(it) ? fsBase(it) : (await readOriginal(d.config.dataDir, it)) ?? it)
     const req: NewRun = { pipelineId: input.pipeline, params: input.params, items: input.items, ...(input.vary ? { vary: input.vary } : {}), ...(input.save ? { save: input.save } : {}) }
     const plan = planOutputs({
       pipeline: lp.pipeline, req, runId: lease.runId, now: d.now?.() ?? new Date(), root: '',
@@ -168,6 +180,7 @@ function verdictOf(e: unknown): Verdict {
   if (e instanceof NeedsApproval) return { event: 'sepia.run.waiting_approval', attributes: { 'sepia.reason': e.message } }
   if (e instanceof ComfyUnreachable) return { event: 'sepia.comfy.unreachable' }
   if (e instanceof RunPaused) return { event: 'sepia.run.paused' }
+  if (e instanceof MemoryShort) return { event: 'sepia.run.waiting_memory', attributes: { 'sepia.reason': e.message } }
   if (e instanceof LeaseLost) return { event: 'sepia.lease.lost' }
   if (e instanceof ComfyJobLost) return { event: 'sepia.comfy.job_lost' }
   if (e instanceof StepDeadline || e instanceof StepOverdue) return { event: 'sepia.step.deadline' }
@@ -188,6 +201,7 @@ function outcomeOf(e: unknown): string {
   if (e instanceof NeedsApproval) return 'waiting_approval'
   if (e instanceof ComfyUnreachable) return 'waiting_comfy'
   if (e instanceof RunPaused) return 'paused'
+  if (e instanceof MemoryShort) return 'waiting_memory'
   if (e instanceof LeaseLost) return 'lease_lost'
   return 'failed'
 }
@@ -282,6 +296,7 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
   let unknown = 0
   let stopped = false
   let before = 0 // шагов, готовых до этого захвата (продолжение после падения, шаг 3)
+  let ranAt: number | null = null // когда кончился прошлый шаг-команда в этом захвате (шаг 9в): его программа держала память
   for (const s0 of steps.rows) {
     if (!alive()) return
     // Список шагов мог устареть, пока шёл прошлый шаг: статус читаем заново, готовое и неясное не трогаем.
@@ -290,6 +305,12 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
     if (s.status === 'succeeded' || s.status === 'skipped' || s.status === 'cancelled') { before++; continue } // готовое не трогаем; остальное — через сверку в doStep
     if (s.status === 'unknown') { unknown++; before++; continue } // исход не выяснен: сам не решаю, решает человек (правило 2)
     if (!alive()) return
+    // Шаг 9в: программе нужна свободная память карты — сверяем перед каждым шагом, до брони. Сверка может ждать свежий
+    // снимок gate (до оборота, а если gate затих — до GATE_STALE_S), поэтому стоит до «Стоп» и прерывается сразу: «Стоп»,
+    // ушедшую аренду и остановку воркера разбирает код ниже. Ответ используется после паузы — пауза важнее памяти.
+    const halt = () => !alive() || !!d.stop?.() || !!d.shutdown?.aborted
+    const short = lp.pipeline.runner && !stopped && !d.stop?.() ? (await d.memory?.(lp.pipeline.vramGb, ranAt, halt)) ?? null : null
+    if (!alive()) return
     // «Стоп» (безопасная точка — граница шага): новые шаги не начинаем. Если задача шага уже у ComfyUI — её надо погасить
     // и записать, чем кончилось; шаги, до которых не дошли, получат `cancelled` вместе с прогоном (finishCancelled).
     if (stopped || d.stop?.()) {
@@ -297,6 +318,11 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
       if (s.status !== 'submitting' && s.status !== 'submitted') continue
       await inStep(d, s.seq, {}, async () => {
         try {
+          if (lp.pipeline.runner) {
+            const got = await stopCommandStep(d, lease, s.seq, fresh.rows[0]?.provider_job_id ?? null)
+            if (got) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, got, alive)
+            return
+          }
           const settled = await stopAtProvider(d, lease, s.seq, fresh.rows[0]?.provider_job_id ?? null, alive)
           if (settled) await collect(d, lp, lease, root, s.seq, files[s.seq - 1]!.path, settled, alive) // успела досчитаться — результат не теряем
         } catch (e) {
@@ -311,6 +337,9 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
     // «Играю до …»: текущий шаг дошёл до конца, новый не начинаем. RunPaused воркер превращает в release с этой причиной.
     const why = await d.pause?.()
     if (why) throw new RunPaused(why)
+    // Памяти не хватает (владелец открыл игру, ComfyUI руками держит модели), она неизвестна или воркер останавливается, не
+    // дождавшись снимка, — прогон отпускается с причиной; готовые шаги остаются готовыми.
+    if (short) throw new MemoryShort(short)
     const { item, variant } = itemOf(input, s.seq)
     const est = plan.est[s.seq - 1]!
     // Тело шага — в спане шага. `return` здесь — переход к следующему шагу, 'abandon' — аренды нет, выходим совсем.
@@ -331,7 +360,7 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
         }, { judge: verdictOf })
         if (booked === 'lost') throw new LeaseLost()
         if (booked === 'over') await park('бюджет кончился посреди прогона')
-        await doStep(d, lp, input, lease, root, s.seq, item, variant, planned.path, alive, { limitMs: stepLimitMs(est, plan.fromHistory, d.config.stepDeadline), est, shape: plan.shapes[s.seq - 1] ?? null })
+        await (lp.pipeline.runner ? doCommandStep : doStep)(d, lp, input, lease, root, s.seq, item, variant, planned.path, alive, { limitMs: stepLimitMs(est, plan.fromHistory, d.config.stepDeadline), est, shape: plan.shapes[s.seq - 1] ?? null })
       } catch (e) {
         // Связи нет — это не провал шага: шаг остаётся как был, прогон отпускает воркер (worker.ts → release).
         if (e instanceof LeaseLost) throw e // тихая остановка — в executeRun
@@ -355,6 +384,7 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
       }
     })
     if (next === 'abandon') return
+    if (lp.pipeline.runner) ranAt = Date.now()
   }
   run.setAttribute('sepia.run.resumed_steps', before)
   // «Стоп» мог прийти и после последнего шага: человеку обещали остановку — итог `cancelled`, готовое остаётся готовым.
@@ -669,13 +699,17 @@ async function doStep(
  */
 async function collect(
   d: RunDeps, lp: LoadedPipeline, lease: Lease, root: Root, seq: number, outPath: string,
-  tracked: Tracked | { recovered: ComfyFile }, alive: () => boolean, shape: StepShape | null = null,
+  tracked: Tracked | { recovered: ComfyFile } | Produced, alive: () => boolean, shape: StepShape | null = null,
 ) {
   const p = lp.pipeline
   let file: ComfyFile | undefined
   let gpuSeconds = 0
   let recovered = false
-  if ('recovered' in tracked) {
+  let local: string | null = null // результат команды: файл уже на этом диске, качать неоткуда
+  if ('local' in tracked) {
+    local = tracked.local
+    gpuSeconds = tracked.gpuSeconds
+  } else if ('recovered' in tracked) {
     file = tracked.recovered
     recovered = true // время карты неизвестно: история пропала вместе с отметками ComfyUI
   } else {
@@ -684,10 +718,10 @@ async function collect(
   }
   const done = { gpuSeconds }
   const { placed, media } = await inSpan('sepia.step.collect', {}, async (span) => {
-    if (!file) throw new StepFailure('no_result', 'ComfyUI закончил, но файла результата нет')
-    const bytes = await d.comfy.download(file)
+    if (!file && !local) throw new StepFailure('no_result', 'ComfyUI закончил, но файла результата нет')
+    const bytes = local ? new Uint8Array(await readFile(local)) : await d.comfy.download(file!)
     // Подобранный файл мог дописаться не до конца (карту выключили посреди записи): картинку проверяем, не берём битую.
-    if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)
+    if (recovered && p.kind !== 'video' && !imageSize(bytes)) throw new StepUnknown(`файл ${file!.filename} лежит в output ComfyUI, но не открывается как картинка — возможно, запись оборвалась; проверьте вручную`)
     // Через guard: готовое не затирается (имя занял чужой файл — станет -2), симлинк наружу не пройдёт. Между этой
     // записью и записью «шаг готов» ниже — щель: умри воркер здесь, следующий придёт сюда же с теми же байтами, и
     // placeOnce узнает свой файл по содержимому, а не положит рядом второй (урок 03, п. 3).
@@ -695,7 +729,7 @@ async function collect(
     const placed = await placeOnce(root.path, outPath, bytes)
     if (placed.reused) d.log?.(`шаг ${seq}: файл ${placed.rel} уже лежит с прошлой попытки — второй раз не пишу`)
     span.setAttributes({ 'sepia.output.bytes': bytes.length, 'sepia.output.reused': placed.reused })
-    return { placed, media: await mediaOf(p.kind, placed.real, bytes) }
+    return { placed, media: await mediaOf(resultKind(p, placed.real), placed.real, bytes) }
   }, { judge: verdictOf })
   outPath = placed.rel
 
@@ -706,11 +740,169 @@ async function collect(
   await mustWrite(d, lease, seq, { status: 'succeeded', result }, { type: 'step.succeeded', payload: { gpuSeconds: result.gpuSeconds, path: outPath.replace(homedir(), '~'), ...(recovered ? { recovered: true } : {}) } }, done.gpuSeconds)
 }
 
-async function mediaOf(kind: string, abs: string, bytes: Uint8Array): Promise<Media> {
-  if (kind === 'video') {
-    const v = await probeVideo(abs)
-    return { kind: 'video', width: v.width, height: v.height, seconds: v.seconds, bytes: bytes.length }
+// ——— Исполнитель «команда» (шаг 9а) ———
+//
+// Тот же шаг, что у ComfyUI, другим исполнителем: вместо графа — программа из `pipeline.runner`, вместо `prompt_id` —
+// `cmd:<ключ шага>:<n>`, вместо истории ComfyUI — папка попытки с `done.json` (command.ts). Защита от дубля та же по
+// смыслу: номер попытки пишется в базу ДО запуска, а следующий воркер сначала смотрит, чем кончилась прошлая попытка.
+//
+// Главное отличие: задача ComfyUI переживает смерть воркера, а программа — нет. Умер воркер — сторож погасил её группу
+// и записал `abandoned`. Поэтому брошенная попытка — не загадка («куда делась задача»), а известный исход: её секунды
+// списываются (карта работала), шаг запускается заново, и в счётчик «пропала без следа» она не идёт.
+
+/** Результат команды: файл уже на этом диске и сколько стенных секунд шла программа. */
+type Produced = { local: string; gpuSeconds: number }
+
+/** Чем кончилась попытка, по её папке: итог сторожа и, если воркер гасил её сам, почему. */
+type Settled = { done: Done; stop: 'cancel' | 'deadline' | null }
+
+/**
+ * Дождаться, пока группа прошлой попытки погаснет. Воркер, который её вёл, мёртв — сторож гасит её сам (SIGTERM, через
+ * срок отмены SIGKILL). Не погасла и за двойной срок (сторожа убили вместе с воркером) — гасим сами по номеру группы
+ * из папки этой попытки.
+ */
+async function settleOrphan(d: RunDeps, dir: string): Promise<void> {
+  const pgid = readPid(dir)
+  if (pgid === null) return
+  if (await groupGone(pgid, d.config.cancelTimeoutMs * 2 + 2000)) return
+  d.log?.(`попытка ${dir}: группа ${pgid} не гаснет сама — гашу`)
+  await stopGroup(pgid, d.config.cancelTimeoutMs)
+}
+
+/**
+ * Итог законченной попытки → запись шага. Код 0 — результат из out/ (досчиталась, даже если «Стоп» опоздал); погашена
+ * по «Стоп» — `cancelled`, по сроку — `failed`/`deadline`; иначе — `failed`/`execution_error` с хвостом вывода.
+ * Секунды карты — стенные секунды программы в любом исходе.
+ */
+async function settleCommand(d: RunDeps, lp: LoadedPipeline, lease: Lease, seq: number, dir: string, got: Settled, est: number): Promise<Produced> {
+  const { done, stop } = got
+  if (done.code === 0 && !done.abandoned) {
+    const file = outputOf(dir, lp.pipeline.runner!.ext)
+    if (!file) throw new StepFailure('no_result', `программа вышла с кодом 0, а файла .${lp.pipeline.runner!.ext} в out/ нет`, done.seconds)
+    return { local: file, gpuSeconds: done.seconds }
   }
-  const s = imageSize(bytes)
-  return { kind: 'image', width: s?.width ?? null, height: s?.height ?? null, seconds: null, bytes: bytes.length }
+  const secs = Math.round(done.seconds * 10) / 10
+  if (stop === 'cancel') {
+    await mustWrite(d, lease, seq, { status: 'cancelled', error: STOPPED }, { type: 'step.cancelled', payload: { gpuSeconds: secs } }, done.seconds)
+    throw new StepStopped()
+  }
+  if (stop === 'deadline') {
+    const why = `срок шага вышел: программа шла дольше срока при оценке ${est} с`
+    await mustWrite(d, lease, seq, { status: 'failed', error: why, failure: 'deadline' }, { type: 'step.failed', payload: { error: why, failure: 'deadline', gpuSeconds: secs } }, done.seconds)
+    throw new StepOverdue(why)
+  }
+  const how = done.error ? `не запустилась: ${done.error}` : done.signal ? `убита сигналом ${done.signal}` : `вышла с кодом ${done.code}`
+  const tail = logTail(dir)
+  throw new StepFailure('execution_error', `программа ${how}${tail ? `: ${tail}` : ''}`, done.seconds)
+}
+
+async function doCommandStep(
+  d: RunDeps, lp: LoadedPipeline, input: RunInput, lease: Lease, root: Root, seq: number,
+  item: string | number | null, variant: string | number | null, outPath: string, alive: () => boolean,
+  budget: { limitMs: number; est: number; shape: StepShape | null },
+) {
+  const p = lp.pipeline
+  const log = d.log ?? (() => {})
+  const stepValues: Record<string, string | number> = {}
+  if (input.vary && variant !== null) stepValues[input.vary.param] = variant
+  if (p.each && item !== null) stepValues[p.each.param] = item
+  const values = mergeValues(p, input.params, stepValues)
+  // Файлы-входы — путями, а не содержимым: программа на этом же ПК читает их сама. Путь — тот, что прошёл guard
+  // (загрузка — из uploads, fs: — сверен с тем, что видели при постановке), а не строка из запроса.
+  for (const fp of p.params.filter((x) => x.type === 'image' || x.type === 'video')) {
+    const ours = values[fp.name]
+    if (typeof ours !== 'string' || ours === '') continue
+    try {
+      values[fp.name] = isFsItem(ours)
+        ? (await openFsInput(d.config.roots, ours, input.fsMeta?.[ours])).real
+        : await readablePath(join(d.config.dataDir, 'uploads'), ours)
+    } catch (e) {
+      throw new StepFailure('input_changed', `входной файл «${isFsItem(ours) ? fsBase(ours) : ours}»: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  const { rows } = await d.pool.query<{ provider_job_id: string | null; submissions: number; idempotency_key: string }>(
+    'SELECT provider_job_id, submissions, idempotency_key FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, seq])
+  const row = rows[0]!
+  let charge = 0 // секунды брошенной попытки: карта работала, списываем вместе с записью новой попытки
+  if (row.provider_job_id) {
+    // Шаг уже запускали (прошлый воркер умер или отпустил прогон). Сначала — чем кончилась та попытка.
+    const dir = attemptDir(d.config.dataDir, lease.runId, seq, row.submissions)
+    await settleOrphan(d, dir)
+    const done = readDone(dir)
+    if (done && !done.abandoned) {
+      log(`шаг ${seq}: попытка ${row.submissions} уже закончилась (код ${done.code}) — не запускаю заново`)
+      const got = await settleCommand(d, lp, lease, seq, dir, { done, stop: readStop(dir) }, budget.est)
+      return collect(d, lp, lease, root, seq, outPath, got, alive, budget.shape)
+    }
+    if (done?.abandoned) charge = done.seconds
+    // Пропала без следа — сторож начал (pid есть), а итога нет: его убили вместе с воркером. Это и считаем.
+    let lost = 0
+    for (let n = 1; n <= row.submissions; n++) {
+      const a = attemptDir(d.config.dataDir, lease.runId, seq, n)
+      if (readPid(a) !== null && !readDone(a)) lost++
+    }
+    if (lost >= MAX_SUBMISSIONS) throw new StepUnknown(`попыток без итога: ${lost} — запускать в ${lost + 1}-й раз не буду, проверьте вручную`)
+    log(`шаг ${seq}: попытка ${row.submissions} брошена (${done ? 'воркер умер посреди' : 'итога нет'}) — запускаю заново`)
+  }
+  if (d.stop?.()) {
+    // «Стоп» уже нажат — новую программу не запускаем. Шаг `cancelled`; секунды брошенной попытки, если была, — списаны.
+    await mustWrite(d, lease, seq, { status: 'cancelled', error: STOPPED }, { type: 'step.cancelled', payload: { gpuSeconds: Math.round(charge * 10) / 10 } }, charge)
+    throw new StepStopped()
+  }
+
+  const n = row.submissions + 1
+  const jobId = commandJobId(row.idempotency_key, n)
+  const dir = attemptDir(d.config.dataDir, lease.runId, seq, n)
+  // Намерение — до запуска, как у ComfyUI: умрёт воркер сразу после — следующий увидит номер и посмотрит в папку.
+  await mustWrite(d, lease, seq, { status: 'submitting', providerJobId: jobId, submissions: n }, null, charge)
+  const argv = argvFor(p.runner!, values, { out: join(dir, 'out'), job: join(dir, 'job.json'), work: dir })
+  await prepareAttempt(dir, { argv, killAfterMs: d.config.cancelTimeoutMs, run: lease.runId, seq, attempt: n, params: values })
+  const w = launchWatcher(dir)
+  const startedAt = Date.now()
+  try {
+    await mustWrite(d, lease, seq, { status: 'submitted', providerJobId: jobId }, { type: 'step.submitted', payload: { jobId, submission: n } })
+  } catch (e) {
+    w.abandon() // аренды нет — программу не начинаем: сторож, не получив «go», выйдет сам
+    throw e
+  }
+  w.go()
+
+  // Ждём выхода сторожа; между делом — «Стоп», срок шага и аренда.
+  let stop: 'cancel' | 'deadline' | null = null
+  while (!w.exited()) {
+    if (!alive()) { w.abandon(); throw new LeaseLost() } // для сторожа это смерть воркера: он погасит группу сам
+    if (d.stop?.()) stop = 'cancel'
+    else if (Date.now() - startedAt > budget.limitMs) stop = 'deadline'
+    if (stop) {
+      log(`шаг ${seq}: ${stop === 'cancel' ? '«Стоп»' : 'срок вышел'} — гашу группу ${w.pgid}`)
+      await writeFile(join(dir, 'stop.json'), JSON.stringify({ reason: stop }))
+      await stopGroup(w.pgid, d.config.cancelTimeoutMs)
+      while (!w.exited()) await new Promise((r) => setTimeout(r, 20))
+      break
+    }
+    await new Promise((r) => setTimeout(r, Math.min(d.config.comfyPollMs, 100)))
+  }
+  // Сторожа убили SIGKILL раньше, чем он записал итог (программа не слушала SIGTERM): итог пишет воркер, секунды — свои.
+  const done = readDone(dir) ?? { code: null, signal: 'SIGKILL', seconds: (Date.now() - startedAt) / 1000 }
+  const got = await settleCommand(d, lp, lease, seq, dir, { done, stop }, budget.est)
+  await collect(d, lp, lease, root, seq, outPath, got, alive, budget.shape)
+}
+
+/**
+ * «Стоп» для шага-команды, которого этот воркер не запускал (прогон подобран уже с флагом): дождаться, пока попытка
+ * погаснет, и записать её итог. Досчиталась — результат (вернётся для collect), иначе `cancelled` с её секундами.
+ */
+async function stopCommandStep(d: RunDeps, lease: Lease, seq: number, jobId: string | null): Promise<Produced | null> {
+  const n = jobId ? Number(jobId.split(':').pop()) : NaN
+  const dir = Number.isInteger(n) ? attemptDir(d.config.dataDir, lease.runId, seq, n) : null
+  if (dir) await settleOrphan(d, dir)
+  const done = dir ? readDone(dir) : null
+  if (dir && done && done.code === 0 && !done.abandoned) {
+    const file = outputOf(dir, d.catalog.items.get(d.pipelineId)!.pipeline.runner!.ext)
+    if (file) return { local: file, gpuSeconds: done.seconds }
+  }
+  const secs = done?.seconds ?? 0
+  await mustWrite(d, lease, seq, { status: 'cancelled', error: STOPPED }, { type: 'step.cancelled', payload: { gpuSeconds: Math.round(secs * 10) / 10 } }, secs)
+  return null
 }

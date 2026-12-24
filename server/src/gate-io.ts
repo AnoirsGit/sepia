@@ -63,6 +63,21 @@ export async function mainPyPids(comfyDir: string, procRoot = '/proc'): Promise<
   return out
 }
 
+/**
+ * Память всей карты по драйверу (шаг 9в): `nvidia-smi`, занято и всего в МиБ, первая карта. ComfyUI её тоже знает, но
+ * только пока он поднят; голосу нужно знать её и тогда, когда ComfyUI спит. Нет nvidia-smi или ответ не числа — null:
+ * «не знаю» не равно «свободно».
+ */
+export async function gpuMemory(exec: Exec = run as Exec): Promise<{ usedMb: number; totalMb: number } | null> {
+  try {
+    const { stdout } = await exec('nvidia-smi', ['--query-gpu=memory.used,memory.total', '--format=csv,noheader,nounits'], { timeout: 5000 })
+    const [used, total] = (stdout.split('\n')[0] ?? '').split(',').map((x) => Number(x.trim()))
+    return Number.isFinite(used) && Number.isFinite(total) && total! > 0 ? { usedMb: used!, totalMb: total! } : null
+  } catch {
+    return null
+  }
+}
+
 const msOf = (t: unknown): number | null => (typeof t === 'number' && t > 0 ? (t < 1e11 ? t * 1000 : t) : null) // секунды или миллисекунды
 
 /** ComfyUI по HTTP: чтение и единственная запись, /free. */
@@ -103,18 +118,22 @@ export function comfyHttp(base: string, port: number, exec?: Exec, comfyDir?: st
   }
 }
 
-/** Прогоны, у которых есть шаг в ComfyUI, чей результат ещё не собран: гасить ComfyUI нельзя — потеряется история задач. */
-export async function inflightRuns(pool: pg.Pool): Promise<number> {
+/**
+ * Прогоны, у которых есть шаг в ComfyUI, чей результат ещё не собран: гасить ComfyUI нельзя — потеряется история задач.
+ * Шаг прогона-команды (`commands`) — программа, а не задача ComfyUI: его история ComfyUI не нужна (шаг 9в).
+ */
+export async function inflightRuns(pool: pg.Pool, commands: string[] = []): Promise<number> {
   const { rows } = await pool.query<{ n: number }>(
-    `SELECT count(DISTINCT run_id)::int AS n FROM steps WHERE status IN ('submitting', 'submitted')`)
+    `SELECT count(DISTINCT s.run_id)::int AS n FROM steps s JOIN runs r ON r.id = s.run_id
+     WHERE s.status IN ('submitting', 'submitted') AND NOT (r.input->>'pipeline' = ANY($1::text[]))`, [commands])
   return rows[0]!.n
 }
 
-/** Всё, что gate читает и пишет в базе. */
-export function dbStore(pool: pg.Pool, name: string): GateIO['store'] {
+/** Всё, что gate читает и пишет в базе. `commands` — пайплайны-команды из каталога: спрос делится по исполнителю (шаг 9в). */
+export function dbStore(pool: pg.Pool, name: string, commands: string[] = []): GateIO['store'] {
   return {
     control: () => readControl(pool, name),
-    load: async () => ({ ...(await readLoad(pool)), inflight: await inflightRuns(pool) }),
+    load: async () => ({ ...(await readLoad(pool, commands)), inflight: await inflightRuns(pool, commands) }),
     ourJobs: (ids) => ourJobs(pool, ids),
     publish: (p) => publish(pool, name, p),
     clearUp: () => clearUp(pool, name),
