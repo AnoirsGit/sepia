@@ -397,6 +397,48 @@ test('граф ComfyUI соблюдает то же правило: ждёт о�
   } finally { await comfy.close(); await writeFile(vars.GPU_DUTY_FILE!, 'GPU_DUTY=100\n'); await writeFile(vars.GPU_COOLDOWN_FILE!, '0') }
 })
 
+test('граф ComfyUI берёт тот же замок: ждёт чужого, держит, пока считает, отпускает; «Играю» во время ожидания — отпускает прогон', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  await clearLive()
+  const comfy = await fakeComfyRun({ ms: 600 })
+  const locked = () => new Promise<boolean>((r) => spawn('flock', ['-n', vars.GPU_LOCK_FILE!, 'true']).once('exit', (c) => r(c !== 0)))
+  try {
+    const catalog = await loadPipelines(repoPipelines)
+    const config = loadConfig({ ...vars, COMFY_URL: comfy.url })
+    await mkdir(join(vars.DATA_DIR!, 'uploads'), { recursive: true })
+    await writeFile(join(vars.DATA_DIR!, 'uploads', 'a.png'), PNG)
+    const run = await createRun(db.pool, catalog.items.get('upscale')!.pipeline, { pipelineId: 'upscale', params: {}, items: ['a.png'] }, 600)
+    const free = await holdLock()
+    const d = { pool: db.pool, config, catalog, comfy: new ComfyClient(comfy.url, 10) }
+    const lease = await take()
+    const t0 = Date.now()
+    await assert.rejects(executeRun({ ...d, pause: async () => (Date.now() - t0 > 300 ? 'пауза до 03:00' : null) }, lease, () => true), /пауза до 03:00/)
+    assert.ok(!(await types(run.id)).includes('step.submitted'), 'пока замок чужой, граф не отправлен')
+    assert.ok((await types(run.id)).includes('step.waiting_lock'))
+    const going = executeRun(d, lease, () => true)
+    await sleep(300)
+    await free()
+    await until('граф отправлен', async () => (await types(run.id)).includes('step.submitted'))
+    assert.equal(await locked(), true, 'пока граф считается, замок наш')
+    await going
+    assert.equal((await getRun(db.pool, run.id))!.steps[0]!.status, 'succeeded')
+    assert.equal(await locked(), false, 'после шага замок свободен')
+  } finally { await comfy.close() }
+})
+
+test('оценка времени — с отдыхом карты: wallSeconds = секунды карты × 100/DUTY; цена от регулятора не зависит', async (t) => {
+  if (!db) return t.skip(SKIP_NO_DB)
+  const app = await buildApp({ config: loadConfig(vars), catalog: await loadPipelines(repoPipelines), pool: db.pool })
+  const ask = async () => (await app.inject({ method: 'POST', url: '/api/quote', payload: { pipelineId: 'upscale', params: {}, items: ['a.png'] } })).json() as { seconds: number; credits: number; wallSeconds: number }
+  try {
+    const full = await ask()
+    assert.equal(full.wallSeconds, full.seconds)
+    await writeFile(vars.GPU_DUTY_FILE!, 'GPU_DUTY=50\n')
+    const half = await ask()
+    assert.deepEqual([half.credits, half.wallSeconds], [full.credits, full.seconds * 2])
+  } finally { await writeFile(vars.GPU_DUTY_FILE!, 'GPU_DUTY=100\n'); await app.close() }
+})
+
 // ——— падения ———
 
 function worker(name: string) {

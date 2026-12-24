@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, chmod, readdir } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cooldownUntil, coolFor, readDuty, restAfter, restMs, type DutyFiles } from '../src/duty.ts'
@@ -23,8 +24,10 @@ test('настройка: файла нет — 80/75; кривое значен
   assert.deepEqual(readDuty(f), { duty: 80, tempMax: 75 })
   await writeFile(f, '# карта\nGPU_DUTY=50\nexport GPU_TEMP_MAX="70"\n')
   assert.deepEqual(readDuty(f), { duty: 50, tempMax: 70 })
-  await writeFile(f, 'GPU_DUTY=0\nGPU_TEMP_MAX=жарко\n')
-  assert.deepEqual(readDuty(f), { duty: 80, tempMax: 75 })
+  for (const bad of ['GPU_DUTY=0\nGPU_TEMP_MAX=жарко\n', 'GPU_DUTY=101\nGPU_TEMP_MAX=49\n', 'GPU_DUTY=70.5\nGPU_TEMP_MAX=101\n']) {
+    await writeFile(f, bad)
+    assert.deepEqual(readDuty(f), { duty: 80, tempMax: 75 }, bad)
+  }
 })
 
 test('отдых: t·(100−D)/D; при 100 % отдыха нет', () => {
@@ -35,16 +38,18 @@ test('отдых: t·(100−D)/D; при 100 % отдыха нет', () => {
 
 test('файл отдыха: epoch в секундах с дробью, остаётся большее, временных файлов нет; мусор не держит карту', async () => {
   const f = files()
-  const now = 1_800_000_000_000
+  const now = Math.floor(Date.now() / 1000) * 1000
   restAfter(f, 40, now)
-  assert.equal(Number(readFileSync(f.cooldown, 'utf8')), 1_800_000_010)
+  assert.equal(Number(readFileSync(f.cooldown, 'utf8')), now / 1000 + 10)
   restAfter(f, 4, now) // отдых короче уже записанного — прежний остаётся
   assert.equal(cooldownUntil(f.cooldown), now + 10_000)
-  await writeFile(f.cooldown, '1800000020.250\n') // так пишет и чужая программа
+  await writeFile(f.cooldown, `${now / 1000 + 20}.250\n`) // так пишет и чужая программа
   assert.equal(cooldownUntil(f.cooldown), now + 20_250)
+  await writeFile(f.cooldown, `${now / 1000 + 90_000}`)
+  assert.equal(cooldownUntil(f.cooldown, now), 0, 'дальше суток — испорченный файл')
   await writeFile(f.cooldown, 'чепуха')
   assert.equal(cooldownUntil(f.cooldown), 0)
-  assert.deepEqual((await readdir(at)).filter((n) => n.startsWith('cooldown') && n !== 'cooldown'), [])
+  assert.deepEqual((await readdir(at)).filter((n) => n.startsWith('cooldown') && n !== 'cooldown' && n !== 'cooldown.lock'), [])
 })
 
 test('перед стартом ждём отдых, потом остывание до «предел − 5»; nvidia-smi молчит — не ждём', async () => {
@@ -59,6 +64,20 @@ test('перед стартом ждём отдых, потом остывани
   assert.match(reasons[1]!, /80 °C.*70/)
   assert.equal(await coolFor(files({ cooldown: join(at, 'c3') }), { halt: () => false }), 0)
   assert.equal(await coolFor(files({ cooldown: join(at, 'c3'), smi: await smi('smi2', [73]) }), { halt: () => false }), 0, 'ниже предела — сразу')
+})
+
+test('одновременные записи: остаётся самый поздний срок', async () => {
+  const f = files({ cooldown: join(at, 'c5') })
+  const code = `import { restAfter } from ${JSON.stringify(new URL('../src/duty.ts', import.meta.url).href)}; restAfter(${JSON.stringify(f)}, Number(process.argv[1]), ${Date.now()})`
+  await Promise.all([4, 400, 40, 8, 200, 80].map((s) => new Promise((r) => spawn(process.execPath, ['--input-type=module', '-e', code, String(s)], { stdio: 'inherit' }).once('exit', r))))
+  assert.ok(cooldownUntil(f.cooldown) - Date.now() > 80_000, 'срок после 400 с работы не затёрт')
+})
+
+test('GPU_DUTY=100 выключает регулятор целиком: ни чужого отдыха, ни температуры', async () => {
+  const f = files({ cooldown: join(at, 'c6'), settings: join(at, 'off.env'), smi: await smi('smi3', [99]) })
+  await writeFile(f.settings, 'GPU_DUTY=100\n')
+  await writeFile(f.cooldown, String(Date.now() / 1000 + 60))
+  assert.equal(await coolFor(f, { halt: () => false }), 0)
 })
 
 test('«halt» прерывает паузу сразу', async () => {

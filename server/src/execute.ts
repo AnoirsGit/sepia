@@ -18,7 +18,7 @@
 // сервер записал в `run.queued`), под ним план, проверка согласия и по спану на шаг; в шаге — фазы: бронь, вход, сверка,
 // отправка, ожидание, остановка, сбор, расчёт по факту. Итог шага (статус, секунды карты, вид сбоя) пишет в его спан и в
 // метрики `mustWrite` — то единственное место, где шаг записывается с итогом. Без телеметрии всё это — пустой API.
-import { openAsBlob } from 'node:fs'
+import { closeSync, openAsBlob } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { SpanKind, type Attributes, type Span } from '@opentelemetry/api'
 import { extname, join } from 'node:path'
@@ -44,7 +44,7 @@ import { imageSize } from './imagesize.ts'
 import { mediaOf, resultKind } from './media.ts'
 import { ComfyInterrupted, ComfyJobLost, ComfyUnreachable, StepDeadline, StopRequested, type ComfyClient, type ComfyFile, type ComfyOutcome } from './providers/comfy.ts'
 import { childEnv, notAllowed, runnableOf } from './profiles.ts'
-import { coolFor, restAfter } from './duty.ts'
+import { coolFor, restAfter, takeLock } from './duty.ts'
 import { stepPromptId } from './stepid.ts'
 import { MemoryShort, RunPaused } from './executor.ts'
 import { inSpan, linkTo, markError, telemetryOn, under, type Verdict } from './telemetry.ts'
@@ -77,6 +77,7 @@ export interface ExecDeps {
 /** То же плюс то, что нужно наблюдению за этим прогоном (шаг 8): метка метрик и спан каждого идущего шага. */
 interface RunDeps extends ExecDeps {
   pipelineId: string
+  card: number | null // дескриптор общего замка карты, пока его держит шаг-граф (шаг 9д)
   graph: boolean // граф ComfyUI: отдых карты после него пишет воркер; после программы — её сторож (шаг 9д)
   /** Спан шага по номеру: итог шага в него пишет `mustWrite`, из какой бы фазы её ни позвали. */
   stepSpans: Map<number, Span>
@@ -253,7 +254,7 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
   run.setAttribute('sepia.pipeline.id', input.pipeline)
   const lp = runnableOf(d0.catalog, input)
   if (!lp) throw new Error(`нет пайплайна «${input.pipeline}»`)
-  const d: RunDeps = { ...d0, pipelineId: lp.pipeline.id, graph: !lp.pipeline.runner, stepSpans: new Map() }
+  const d: RunDeps = { ...d0, pipelineId: lp.pipeline.id, graph: !lp.pipeline.runner, card: null, stepSpans: new Map() }
 
   // Корень записи: из save.root, по умолчанию outputs. Писать можно только в rw (запрос это уже проверил; здесь — на случай,
   // что roots.json поменяли между постановкой и шагом).
@@ -386,7 +387,7 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
         log(`шаг ${s.seq} упал: ${failureOf(e).failure}: ${failureOf(e).message}`)
         if (!alive()) return 'abandon'
         await writeFailed(d, lease, s.seq, e)
-      }
+      } finally { releaseCard(d) }
     })
     if (next === 'abandon') return
     if (lp.pipeline.runner) ranAt = Date.now()
@@ -618,7 +619,7 @@ async function startOrReconcile(
     if (seen !== 'resubmit') return seen
   }
   if (d.stop?.()) throw new StopRequested(null) // «Стоп» уже нажат — новую задачу на карту не ставим
-  await coolDown(d, lease, seq, alive)
+  await takeCard(d, lease, seq, alive)
   const n = row.submissions + 1
   const promptId = stepPromptId(row.idempotency_key, n)
   await inSpan('sepia.step.submit', { 'sepia.comfy.prompt_id': promptId, 'sepia.comfy.submission': n, ...comfyPeer(d) }, async () => {
@@ -630,22 +631,34 @@ async function startOrReconcile(
 }
 
 /**
- * Отдых карты перед новой задачей ComfyUI (шаг 9д): общий с программами мимо очереди и с командами. Уже отправленную
- * задачу не трогаем. Прерывается «Стоп», ушедшей арендой, паузой «Играю» и остановкой воркера.
+ * Карта перед новой задачей ComfyUI (шаг 9д): общий замок, под ним — общий отдых. То же делает сторож у команд. Уже
+ * отправленную задачу это не касается: её, найденную после падения воркера, просто ждём. Замок держим до конца шага
+ * (`releaseCard`). Ожидание прерывают «Стоп», ушедшая аренда, пауза «Играю» и остановка воркера.
  */
-async function coolDown(d: RunDeps, lease: Lease, seq: number, alive: () => boolean): Promise<void> {
-  if (!d.config.gpuDuty) return
+async function takeCard(d: RunDeps, lease: Lease, seq: number, alive: () => boolean): Promise<void> {
+  const { gpuLockFile: lock, gpuDuty: duty } = d.config
+  if (!lock && !duty) return
   const status = (await d.pool.query<{ status: 'pending' | 'submitting' | 'submitted' }>('SELECT status FROM steps WHERE run_id = $1 AND seq = $2', [lease.runId, seq])).rows[0]!.status
-  const paused = await coolFor(d.config.gpuDuty, {
-    halt: () => !alive() || !!d.stop?.() || !!d.shutdown?.aborted,
-    waiting: (reason) => mustWrite(d, lease, seq, { status }, { type: 'step.cooling', payload: { reason } }),
-  })
-  if (!paused) return
+  let why: string | null = null
+  const ask = setInterval(() => { d.pause?.().then((w) => { why ??= w }, () => { /* спросим ещё раз */ }) }, 1000)
+  const halt = () => !alive() || !!d.stop?.() || !!d.shutdown?.aborted || why !== null
+  const say = (type: 'step.waiting_lock' | 'step.cooling') => (reason: string) => mustWrite(d, lease, seq, { status }, { type, payload: { reason } })
+  let paused = 0
+  try {
+    if (lock && d.card === null) d.card = await takeLock(lock, { halt, waiting: say('step.waiting_lock') }) // второй раз свой же замок ждали бы вечно
+    if (duty && !halt()) paused = await coolFor(duty, { halt, waiting: say('step.cooling') })
+  } finally { clearInterval(ask) }
   if (!alive()) throw new LeaseLost()
-  await mustWrite(d, lease, seq, { status }, { type: 'step.cooled', payload: { pauseSeconds: Math.round(paused * 10) / 10 } })
+  if (paused) await mustWrite(d, lease, seq, { status }, { type: 'step.cooled', payload: { pauseSeconds: Math.round(paused * 10) / 10 } })
   if (d.stop?.()) throw new StopRequested(null)
-  const why = d.shutdown?.aborted ? 'воркер остановлен, пока карта отдыхала' : await d.pause?.()
+  if (d.shutdown?.aborted) why = 'воркер остановлен, пока шаг ждал карту'
   if (why) throw new RunPaused(why)
+}
+
+/** Отпустить общий замок — после записи итога шага: отдых уже в файле, и следующий, кто возьмёт замок, его увидит. */
+function releaseCard(d: RunDeps): void {
+  if (d.card !== null) closeSync(d.card)
+  d.card = null
 }
 
 async function doStep(

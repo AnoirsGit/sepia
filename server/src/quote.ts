@@ -138,7 +138,7 @@ export function validateParams(p: Pipeline, req: NewRun, opts: { loraFamily?: (n
 }
 
 /** Оценка без лимита: цену считает этот файл, а с каким лимитом её сравнивать, знает тот, кто отвечает на запрос. */
-export type Price = Omit<Quote, 'budget'>
+export type Price = Omit<Quote, 'budget' | 'wallSeconds'>
 
 /**
  * `fsMeta` — размер и время правки входов с этого ПК: заменили файл — хеш другой, и согласие на цену не подойдёт.

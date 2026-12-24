@@ -19,7 +19,7 @@ import { join, relative } from 'node:path'
 import Fastify from 'fastify'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
-import type { ApiError, CommandsInfo, NewRun, OutputPlan, PipelineParam, Run } from '../../shared/types.ts'
+import type { ApiError, CommandsInfo, NewRun, Quote, OutputPlan, PipelineParam, Run } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import { eachIsText, type Catalog } from './pipelines.ts'
 import { isSoundOrText } from './media.ts'
@@ -745,7 +745,7 @@ export function buildApp(deps: Deps): FastifyInstance {
       if (!p) return reply
       const { perStep: _perStep, ...quote } = await quoteRun(pool, config, p.found, p.req, p.meta)
       // Лимит называем здесь же: форма сравнивает оценку с тем же числом, что и сервер при постановке (`createRun`).
-      return { ...quote, budget: p.req.budgetCredits ?? config.defaultBudget }
+      return { ...quote, wallSeconds: Math.ceil((quote.seconds * 100) / (config.gpuDuty ? readDuty(config.gpuDuty.settings).duty : 100)), budget: p.req.budgetCredits ?? config.defaultBudget } satisfies Quote
     })
 
     // Согласие на цену (шаг 5). Тело — отпечаток, на который человек отвечает «да» (`paramsHash` из вопроса).

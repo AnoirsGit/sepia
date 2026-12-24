@@ -19,9 +19,9 @@
 // SIGTERM самому сторожу, пока программа идёт, ничего не делает: «Стоп» воркер шлёт всей группе, программа выходит, а сторож дописывает
 // итог. Не вышла за срок отмены — воркер шлёт группе SIGKILL, и итог пишет уже сам воркер.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { appendFileSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { coolFor, restAfter, type DutyFiles } from './duty.ts'
+import { appendFileSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { coolFor, restAfter, takeLock, type DutyFiles } from './duty.ts'
 
 /** job.json: `cwd` и `env` — у команды клиента (шаг 9д); без них — папка попытки и окружение воркера. */
 interface Job { argv: string[]; killAfterMs: number; cwd?: string; env?: Record<string, string>; marks?: Record<string, string>; lock?: string | null; duty?: DutyFiles | null }
@@ -64,26 +64,10 @@ function finish(code: number | null, signal: string | null, error?: string): voi
   process.exit(0)
 }
 
-/**
- * Общий замок карты (шаг 9д). `flock(1)` берёт замок на наш открытый файл (дескриптор 3) и выходит, а замок остаётся: он
- * держится за открытый файл, а тот закроется вместе со сторожем — как бы сторож ни умер.
- */
-async function takeLock(path: string): Promise<void> {
-  mkdirSync(dirname(path), { recursive: true })
-  const fd = openSync(path, 'a')
-  const flock = (...how: string[]) => new Promise<number | null>((r) => {
-    const p = spawn('flock', [...how, '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] })
-    p.once('error', (e) => finish(null, null, `общий замок карты: ${e.message}`))
-    p.once('exit', (code) => r(code))
-  })
-  if ((await flock('-x', '-n')) === 0) return
-  phase('lock', { reason: `жду общий замок карты: её держит программа мимо очереди (${path})` })
-  if ((await flock('-x')) !== 0) finish(null, null, 'общий замок карты: flock не взял его')
-}
-
 async function start(): Promise<void> {
   going = true
-  if (job.lock) await takeLock(job.lock)
+  // Дескриптор замка не закрываем: он держится до выхода сторожа — как бы тот ни умер.
+  if (job.lock) await takeLock(job.lock, { halt: () => finished, waiting: (reason) => phase('lock', { reason }) })
   if (job.duty && !finished) {
     const paused = await coolFor(job.duty, { halt: () => finished, waiting: (reason) => phase('cooling', { reason }) })
     if (paused && !finished) phase('cooled', { pauseSeconds: Math.round(paused * 10) / 10 })

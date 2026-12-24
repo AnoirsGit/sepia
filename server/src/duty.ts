@@ -5,9 +5,9 @@
 // личной, её тут же заняла бы соседняя программа, и карта осталась бы занятой на все сто.
 //
 // Договор с программами мимо sepia — два файла: настройка (`GPU_DUTY=80`, `GPU_TEMP_MAX=75`) и отдых (одно число: секунды
-// epoch, можно с дробью). Модуль без зависимостей: его зовёт и сторож команды — отдельный маленький процесс.
-import { execFile } from 'node:child_process'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+// epoch, можно с дробью; пишут его под `<файл отдыха>.lock`, большее из двух). 100 % выключают регулятор целиком. Модуль без зависимостей: его зовёт и сторож команды — отдельный маленький процесс.
+import { execFile, spawn, spawnSync } from 'node:child_process'
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 export interface DutyFiles { settings: string; cooldown: string; smi: string }
@@ -21,20 +21,20 @@ export function readDuty(file: string): Duty {
   let text = ''
   try { text = readFileSync(file, 'utf8') } catch { return { ...DEFAULT } }
   const num = (name: string, min: number, max: number, d: number) => {
-    const m = [...text.matchAll(new RegExp(`^\\s*(?:export\\s+)?${name}=["']?([0-9.]+)["']?\\s*(?:#.*)?$`, 'gm'))].at(-1)
+    const m = [...text.matchAll(new RegExp(`^\\s*(?:export\\s+)?${name}=["']?([^"'#\\s]*)["']?\\s*(?:#.*)?$`, 'gm'))].at(-1)
     const n = m ? Number(m[1]) : NaN
-    return n >= min && n <= max ? n : d
+    return Number.isInteger(n) && n >= min && n <= max ? n : d
   }
-  return { duty: num('GPU_DUTY', 1, 100, DEFAULT.duty), tempMax: num('GPU_TEMP_MAX', 30, 110, DEFAULT.tempMax) }
+  return { duty: num('GPU_DUTY', 1, 100, DEFAULT.duty), tempMax: num('GPU_TEMP_MAX', 50, 100, DEFAULT.tempMax) }
 }
 
 export const restMs = (seconds: number, duty: number): number => Math.round((seconds * 1000 * (100 - duty)) / duty)
 
-/** До какого времени карта отдыхает, мс. Файла нет, в нём не число или число не похоже на секунды epoch — 0: мусор карту не держит. */
-export function cooldownUntil(file: string): number {
+/** До какого времени карта отдыхает, мс. Файла нет, в нём не число или срок дальше суток — 0: испорченный файл карту не держит. */
+export function cooldownUntil(file: string, now = Date.now()): number {
   let n = NaN
-  try { n = Number(readFileSync(file, 'utf8').trim()) } catch { /* отдыха нет */ }
-  return n > 0 && n < 1e11 ? n * 1000 : 0
+  try { n = Number(readFileSync(file, 'utf8').trim().replace(',', '.')) } catch { /* отдыха нет */ }
+  return n > 0 && n * 1000 < now + 86_400_000 ? n * 1000 : 0
 }
 
 /**
@@ -43,13 +43,18 @@ export function cooldownUntil(file: string): number {
  */
 export function restAfter(f: DutyFiles, seconds: number, now = Date.now()): void {
   const until = now + restMs(seconds, readDuty(f.settings).duty)
-  if (until <= now || until <= cooldownUntil(f.cooldown)) return
+  if (until <= now) return
   const tmp = `${f.cooldown}.${process.pid}.tmp`
+  let lock: number | null = null
   try {
     mkdirSync(dirname(f.cooldown), { recursive: true })
+    // «Прочитать, сравнить, записать» — под замком: двое закончили разом, и короткий отдых затёр бы длинный.
+    lock = openSync(`${f.cooldown}.lock`, 'a')
+    spawnSync('flock', ['-w', '5', '3'], { stdio: ['ignore', 'ignore', 'ignore', lock] })
+    if (until <= cooldownUntil(f.cooldown, now)) return
     writeFileSync(tmp, `${(until / 1000).toFixed(3)}\n`)
     renameSync(tmp, f.cooldown)
-  } catch { /* отдых не записался — работа всё равно сделана, ронять её итог из-за этого нельзя */ }
+  } catch { /* отдых не записался — работа всё равно сделана, ронять её итог из-за этого нельзя */ } finally { if (lock !== null) closeSync(lock) }
 }
 
 /** Температура карты, °C; null — nvidia-smi не ответил: «не знаю» запуск не держит. */
@@ -67,6 +72,7 @@ function temperature(smi: string): Promise<number | null> {
  * сколько секунд ждали. `waiting` — фраза для человека при начале каждого ожидания; `halt()` прерывает сразу.
  */
 export async function coolFor(f: DutyFiles, o: { halt: () => boolean; waiting?: (reason: string) => void | Promise<void>; pollMs?: number }): Promise<number> {
+  if (readDuty(f.settings).duty === 100) return 0
   const poll = o.pollMs ?? 500
   const t0 = Date.now()
   let waited = false
@@ -88,4 +94,31 @@ export async function coolFor(f: DutyFiles, o: { halt: () => boolean; waiting?: 
     }
   }
   return waited ? (Date.now() - t0) / 1000 : 0
+}
+
+/**
+ * Общий замок карты с программами мимо очереди. `flock(1)` берёт замок на наш открытый файл (дескриптор 3) и выходит, а
+ * замок остаётся: он держится за открытый файл и отпускается, когда тот закроют, — в том числе смертью процесса.
+ * Возвращает дескриптор (отпустить — `closeSync`); null — прервали.
+ */
+export async function takeLock(path: string, o: { halt: () => boolean; waiting: (reason: string) => void | Promise<void> }): Promise<number | null> {
+  mkdirSync(dirname(path), { recursive: true })
+  const fd = openSync(path, 'a')
+  const flock = (...how: string[]) => new Promise<number | null>((ok, no) => {
+    const p = spawn('flock', [...how, '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] })
+    const watch = setInterval(() => { if (o.halt()) p.kill() }, 100)
+    p.once('error', (e) => { clearInterval(watch); no(new Error(`общий замок карты: ${e.message}`)) })
+    p.once('exit', (code) => { clearInterval(watch); ok(code) })
+  })
+  let mine = false
+  try {
+    if ((await flock('-x', '-n')) !== 0) {
+      await o.waiting(`жду общий замок карты: её держит программа мимо очереди (${path})`)
+      const code = o.halt() ? null : await flock('-x')
+      if (o.halt()) return null
+      if (code !== 0) throw new Error('общий замок карты: flock не взял его')
+    }
+    mine = true
+    return fd
+  } finally { if (!mine) closeSync(fd) }
 }

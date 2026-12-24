@@ -247,6 +247,8 @@ export interface LogChunk { attempt: number; from: number; next: number; size: n
 export interface Quote {
   credits: number
   seconds: number
+  /** Сколько это займёт на часах, если карта свободна: секунды карты вместе с её отдыхом (регулятор, шаг 9д). На цену не влияет. */
+  wallSeconds: number
   steps: number
   basis: 'manifest' | 'history' // из описания пайплайна или из своих прошлых прогонов
   samples: number // сколько прошлых прогонов в оценке
