@@ -52,6 +52,12 @@ describe('ряды для ленты', () => {
     expect(r[0]!.tiles.map((t) => [t.label, t.kind, t.state])).toEqual([['Раз.', 'audio', 'ready'], ['Два слова.', 'audio', 'waiting']])
     expect(r[0]!.tiles[0]!.media?.seconds).toBe(0.4)
   })
+  it('шаг 9д: команда клиента — её подпись вместо имени пайплайна; готовая без файла — «выполнено», а не «нет результата»', () => {
+    const d = { run: { id: 'r', pipelineId: 'command', status: 'succeeded', params: {}, itemNames: {}, command: { label: 'кадры 1–40', argv: ['/opt/x/render'] } }, steps: [{ seq: 1, status: 'succeeded', item: null, variant: null, result: null }], events: [] } as unknown as RunDetail
+    const r = buildRows(d, undefined, (n) => n)
+    expect(r[0]!.title).toBe('кадры 1–40')
+    expect([r[0]!.tiles[0]!.label, r[0]!.tiles[0]!.state]).toEqual(['render', 'done'])
+  })
 })
 
 describe('день в ленте', () => {

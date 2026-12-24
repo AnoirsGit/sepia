@@ -29,7 +29,7 @@ export const graphHash = (wf: Workflow): string => createHash('sha256').update(c
  * Отпечаток того, что запустится: граф ComfyUI или, у пайплайна-команды (шаг 9а), программа с её argv. Поменяли
  * программу или аргумент — согласие на прежнюю не подходит, как и с изменённым графом.
  */
-export const runnableHash = (lp: LoadedPipeline): string => lp.pipeline.runner ? createHash('sha256').update(canonical({ runner: lp.pipeline.runner })).digest('hex') : graphHash(lp.workflow)
+export const runnableHash = (lp: LoadedPipeline): string => lp.command ? createHash('sha256').update(canonical({ command: lp.command })).digest('hex') : lp.pipeline.runner ? createHash('sha256').update(canonical({ runner: lp.pipeline.runner })).digest('hex') : graphHash(lp.workflow)
 
 /** Запрос, из которого получился этот прогон, — чтобы отпечаток прогона совпадал с отпечатком из `/quote`. */
 function requestOf(input: RunInput): NewRun {
@@ -125,7 +125,8 @@ export async function estimateSteps(pool: pg.Pool | null, lp: LoadedPipeline, sh
   const { estSeconds, estPerChar } = lp.pipeline
   const manifest = (s: StepShape): number => (estPerChar !== undefined && s.units !== null ? ceilSeconds(estPerChar * s.units) : estSeconds)
   const rates = new Map<string, { perUnit: number | null; perStep: number | null; n: number }>()
-  if (pool) {
+  // Команды клиента (шаг 9д) — разные программы под одним именем: медиана по ним ничего не значит, верим оценке клиента.
+  if (pool && !lp.command) {
     for (const key of new Set(shapes.map((s) => s.key))) {
       const { rows } = await pool.query<{ gpu: number; units: number | null }>(
         `SELECT (s.result->>'gpuSeconds')::float8 AS gpu, (s.result->'est'->>'units')::float8 AS units

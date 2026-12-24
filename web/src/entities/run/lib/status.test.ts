@@ -24,6 +24,10 @@ describe('eventText: ожидание памяти карты (шаг 9в)', () 
   it('своё событие и свои слова: причина от воркера — как есть, без «жду ComfyUI»', () => {
     const why = 'жду память карты: нужно 4 ГБ, свободно 1 из 16 ГБ'
     expect(eventText('run.waiting_memory', { reason: why, since: '2026-12-11T12:00:00Z' })).toBe(why)
+    expect(eventText('step.waiting_lock', { seq: 1, reason: 'жду общий замок карты' })).toBe('шаг 1: жду общий замок карты')
+    expect(eventText('step.cooling', { seq: 1, reason: 'карта отдыхает ещё 5 с' })).toBe('шаг 1: карта отдыхает ещё 5 с')
+    expect(eventText('step.cooled', { seq: 1, pauseSeconds: 5.2 })).toBe('шаг 1: карта отдохнула, ждали 5.2 с')
+    expect(eventText('step.started', { seq: 1 })).toBe('шаг 1: программа пошла')
     expect(eventText('run.memory_back', {})).toBe('памяти карты хватает — причина ожидания снята')
   })
 })

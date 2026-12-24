@@ -7,12 +7,14 @@
 //   pid       — номер сторожа = номер группы процессов; пишет сторож первым делом;
 //   stop.json — почему воркер гасит попытку (`cancel` или `deadline`); пишет воркер ДО сигнала;
 //   done.json — итог попытки (код, сигнал, стенные секунды, `abandoned`); пишет сторож атомарно;
+//   phases.jsonl — что было до итога: ждём замок, карта отдыхает, программа пошла (шаг 9д); пишет сторож;
+//   boot      — в какую загрузку ПК сторож жил: номер группы имеет смысл только в неё;
 //   out/      — результат программы; log.txt — её вывод.
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, open, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { CommandRunner } from '../../shared/types.ts'
+import type { CommandRunner, LogChunk } from '../../shared/types.ts'
 import { ARGV_SLOT } from './pipelines.ts'
 
 const WATCH = new URL('./command-watch.ts', import.meta.url).pathname
@@ -33,6 +35,49 @@ export function readStop(dir: string): 'cancel' | 'deadline' | null {
 }
 export function readPid(dir: string): number | null {
   try { const n = Number(readFileSync(join(dir, 'pid'), 'utf8')); return Number.isInteger(n) && n > 1 ? n : null } catch { return null }
+}
+
+/**
+ * Та же ли загрузка ПК, в которую жил сторож (шаг 9д). Нет — его процессов точно нет, а номер группы мог достаться
+ * чужой программе: ждать и гасить её нельзя. Файла нет (прежние попытки, не Linux) — считаем, что та же.
+ */
+export function sameBoot(dir: string): boolean {
+  try { return readFileSync(join(dir, 'boot'), 'utf8') === readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() } catch { return true }
+}
+
+export interface Phase { phase: 'lock' | 'cooling' | 'cooled' | 'started'; at: number; reason?: string; pauseSeconds?: number }
+/** Что сторож успел записать; недописанная последняя строка — на следующий раз. */
+export function readPhases(dir: string): Phase[] {
+  try {
+    return readFileSync(join(dir, 'phases.jsonl'), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as Phase)
+  } catch { return [] }
+}
+
+const LOG_CHUNK = 64 * 1024
+/**
+ * Кусок вывода программы с байта `from` (шаг 9д). Буква на границе куска не режется: её начало остаётся следующему.
+ * null — вывода нет. `done` — итог есть и дочитано до конца.
+ */
+export async function readLogChunk(dir: string, from: number): Promise<Omit<LogChunk, 'attempt'> | null> {
+  const over = readDone(dir) !== null // до размера: иначе последние строки, дописанные между двумя чтениями, пропали бы
+  let f
+  try { f = await open(join(dir, 'log.txt'), 'r') } catch { return null }
+  try {
+    const { size } = await f.stat()
+    if (from > size) from = 0
+    const buf = Buffer.alloc(Math.min(LOG_CHUNK, size - from))
+    const { bytesRead } = await f.read(buf, 0, buf.length, from)
+    let end = bytesRead
+    if (from + end < size || !over) {
+      let lead = end - 1 // начало последней буквы: байты продолжения в UTF-8 — 10xxxxxx
+      while (lead > 0 && lead > end - 4 && (buf[lead]! & 0xc0) === 0x80) lead--
+      const b = buf[lead] ?? 0
+      const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1
+      if (lead + need > end && (lead > 0 || !over)) end = Math.max(lead, 0)
+    }
+    const next = from + end
+    return { from, next, size, done: over && next === size, text: buf.subarray(0, end).toString('utf8') }
+  } finally { await f.close() }
 }
 
 /** Жив ли кто-нибудь в группе. `kill(-pgid, 0)` сигнала не шлёт, только спрашивает ядро. EPERM — есть, но не наш: жив. */
@@ -81,7 +126,7 @@ export function argvFor(runner: CommandRunner, values: Record<string, string | n
 /** Положить job.json и создать out/ — до запуска: сторож читает job.json сам, аргументы через воркер не идут. */
 export async function prepareAttempt(dir: string, job: { argv: string[]; killAfterMs: number } & Record<string, unknown>): Promise<void> {
   await mkdir(join(dir, 'out'), { recursive: true })
-  await writeFile(join(dir, 'job.json'), JSON.stringify(job, null, 2))
+  await writeFile(join(dir, 'job.json'), JSON.stringify(job, null, 2), { mode: 0o600 }) // в нём значения переменных команды
 }
 
 export interface Launched {

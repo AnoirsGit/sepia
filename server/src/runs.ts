@@ -5,7 +5,7 @@ import { SpanKind, type Span } from '@opentelemetry/api'
 import { EVENTS_CHANNEL } from './eventstream.ts'
 import { inSpan, traceCarrier } from './telemetry.ts'
 import type { FsMeta } from './fsitems.ts'
-import type { NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
+import type { CommandSpec, NodeEdits, LoraUse, NewRun, Pipeline, Run, RunDetail, RunEvent, Step, StepExit, StepKind, StepStatus, RunStatus, SaveOptions, Vary } from '../../shared/types.ts'
 
 /** Учётных записей нет (docs/contract.md): все прогоны — владельца. Колонки tenant/user есть в схеме курса. */
 export const OWNER = '00000000-0000-0000-0000-000000000001'
@@ -19,6 +19,7 @@ export interface RunInput {
   save: SaveOptions | null
   loras?: LoraUse[] // у старых прогонов поля нет
   nodes?: NodeEdits // и этого тоже
+  command?: CommandSpec // команда клиента (шаг 9д): только из POST /commands, поле запроса POST /runs сюда не попадает
   fsMeta?: FsMeta // размер и время правки входов `fs:` на момент постановки; у старых прогонов нет
 }
 
@@ -84,8 +85,8 @@ export interface RunKey { key: string; hash: string }
  * То же, что `createRun`, но с ключом постановки. `null` — прогон с этим ключом уже есть: его вставил параллельный
  * запрос, пока этот шёл через проверки. Ничего не записано; кто это и с тем ли телом — пусть смотрит `findByKey`.
  */
-export function createRunOnce(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey): Promise<Run | null> {
-  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote, runKey), { kind: SpanKind.PRODUCER })
+export function createRunOnce(pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey, command?: CommandSpec): Promise<Run | null> {
+  return inSpan('sepia.run.create', { 'sepia.pipeline.id': pipeline.id }, (span) => insertRun(span, pool, pipeline, req, defaultBudget, fsMeta, quote, runKey, command), { kind: SpanKind.PRODUCER })
 }
 
 /** Прогон, поставленный с этим ключом, и отпечаток тела, с которым его ставили. Ключи — внутри арендатора. */
@@ -95,7 +96,7 @@ export async function findByKey(pool: pg.Pool, key: string): Promise<{ id: strin
   return rows[0] ? { id: rows[0].id, hash: rows[0].request_hash } : null
 }
 
-async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey): Promise<Run | null> {
+async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: NewRun, defaultBudget: number, fsMeta?: FsMeta, quote?: { credits: number; paramsHash: string }, runKey?: RunKey, command?: CommandSpec): Promise<Run | null> {
   const input: RunInput = {
     pipeline: pipeline.id,
     params: req.params ?? {},
@@ -105,6 +106,7 @@ async function insertRun(span: Span, pool: pg.Pool, pipeline: Pipeline, req: New
     loras: req.loras ?? [],
     nodes: req.nodes ?? {},
     ...(fsMeta && Object.keys(fsMeta).length ? { fsMeta } : {}),
+    ...(command ? { command } : {}),
   }
   const c = await pool.connect()
   try {
@@ -149,6 +151,7 @@ const RUN_SELECT = `
     (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.seq > 0)::int AS steps_total,
     (SELECT count(*) FROM steps s WHERE s.run_id = r.id AND s.seq > 0 AND s.status IN ('succeeded', 'failed', 'cancelled', 'skipped'))::int AS steps_done,
     (SELECT count(*) FROM events e WHERE e.run_id = r.id AND e.type = 'run.reclaimed')::int AS reclaims,
+    (SELECT COALESCE(sum((e.payload->>'pauseSeconds')::float8), 0) FROM events e WHERE e.run_id = r.id AND e.type = 'step.cooled')::float8 AS pause_seconds,
     CASE WHEN r.status = 'queued' THEN
       (SELECT count(*) FROM runs q WHERE q.status = 'queued' AND (q.created_at, q.id) <= (r.created_at, r.id))::int
     END AS position,
@@ -158,7 +161,7 @@ const RUN_SELECT = `
   FROM runs r`
 
 interface RunRow {
-  id: string; status: RunStatus; input: RunInput; budget_credits: number; spent_credits: number; attempt: number; reclaims: number
+  id: string; status: RunStatus; input: RunInput; budget_credits: number; spent_credits: number; pause_seconds: number; attempt: number; reclaims: number
   cancel_requested: boolean; error: string | null; created_at: Date; updated_at: Date
   steps_total: number; steps_done: number; position: number | null; last_event: string | null
 }
@@ -179,6 +182,11 @@ export function reasonOf(r: Pick<RunRow, 'status' | 'position' | 'last_event'>):
   return (r.position ?? 1) > 1 ? `жду очереди: впереди ${r.position! - 1}` : 'жду свободную карту'
 }
 
+/** Команда для показа: значения переменных наружу не идут — очередь видна и из тейлнета. */
+function shownCommand({ profile, label, argv, cwd, env, timeoutSeconds, vramGb }: CommandSpec): Run['command'] {
+  return { profile, label, argv, cwd, env: Object.keys(env), timeoutSeconds, vramGb }
+}
+
 function toRun(r: RunRow): Run {
   return {
     id: r.id,
@@ -188,6 +196,7 @@ function toRun(r: RunRow): Run {
     items: r.input.items,
     vary: r.input.vary,
     save: r.input.save,
+    ...(r.input.command ? { command: shownCommand(r.input.command) } : {}),
     loras: r.input.loras ?? [],
     nodes: r.input.nodes ?? {},
     itemNames: {}, // имена заполняет слой API: диск и базу тут не мешаем (app.ts, withNames)
@@ -195,6 +204,7 @@ function toRun(r: RunRow): Run {
     doneSteps: r.steps_done,
     budgetCredits: r.budget_credits,
     spentCredits: r.spent_credits,
+    pauseSeconds: Math.round(r.pause_seconds * 10) / 10,
     attempt: r.attempt,
     reclaims: r.reclaims,
     cancelRequested: r.cancel_requested,
@@ -233,9 +243,11 @@ interface StepRow {
 }
 
 function toStep(runId: string, input: RunInput, s: StepRow): Step {
+  // У команды клиента в result лежит только итог программы (`exit`): файла-результата sepia о ней не знает.
+  const own = input.command ? { result: null, exit: (s.result as { exit?: StepExit } | null)?.exit ?? null } : { result: s.result }
   return {
     runId, seq: s.seq, kind: s.kind, status: s.status, idempotencyKey: s.idempotency_key,
-    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), result: s.result, error: s.error, failure: s.failure, starred: s.starred, updatedAt: s.updated_at.toISOString(),
+    providerJobId: s.provider_job_id, ...itemOf(input, s.seq), ...own, error: s.error, failure: s.failure, starred: s.starred, updatedAt: s.updated_at.toISOString(),
   }
 }
 

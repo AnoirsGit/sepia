@@ -3,12 +3,13 @@
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { TASKS, type Pipeline } from '../../shared/types.ts'
+import { TASKS, type CommandSpec, type Pipeline } from '../../shared/types.ts'
 import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
 import { familyFromName } from './families.ts'
 import { NO_FAMILY_KINDS } from './models.ts'
 import { AUDIO_EXT } from './media.ts'
+import { COMMAND_ID } from './profiles.ts'
 
 const paramSchema = z.object({
   name: z.string().min(1),
@@ -68,6 +69,7 @@ export type Workflow = Record<string, { class_type: string; inputs: Record<strin
 export interface LoadedPipeline {
   pipeline: Pipeline
   workflow: Workflow
+  command?: CommandSpec // прогон-команда клиента (шаг 9д): не из каталога, собран из самого прогона (profiles.ts)
 }
 
 export interface Catalog {
@@ -249,6 +251,7 @@ async function loadDir(dir: string, optional: boolean): Promise<Catalog> {
         const why = parsed.error.issues.map((i) => `${i.path.join('.') || 'корень'}: ${i.message}`).join('; ')
         throw new Error(`описание не подходит под тип Pipeline (${why})`)
       }
+      if (name === COMMAND_ID) throw new Error('это имя занято командами клиента (POST /commands)')
       if (parsed.data.id !== name) throw new Error(`id «${parsed.data.id}» не совпадает с именем папки`)
       // `{dir}` (шаг 9г) — настоящий путь папки: абсолютный, даже если папка своих задана относительно, и без ссылок —
       // `..` в argv тогда ведёт туда же, куда его поведёт ядро.

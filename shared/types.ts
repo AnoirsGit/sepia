@@ -201,6 +201,48 @@ export interface CommandRunner {
   ext: string
 }
 
+/** Профиль команд (шаг 9д): что владелец разрешил просить по HTTP. Описание полей — docs/contract.md. */
+export interface CommandProfile {
+  id: string
+  label: string
+  programs: string[] // файл или папка (со «/» на конце)
+  cwd: string[]
+  env: string[] // имя или начало имени со «*»
+  maxSeconds: number
+  maxVramGb: number
+  maxCredits: number
+}
+
+/** Команда клиента, проверенная и с подставленными умолчаниями: так она лежит в прогоне. */
+export interface CommandSpec {
+  profile: string
+  argv: string[] // без оболочки и без подстановок: каждый элемент — ровно один аргумент
+  cwd: string
+  env: Record<string, string>
+  label: string
+  timeoutSeconds: number
+  estSeconds: number
+  vramGb: number
+}
+
+/** Тело `POST /commands`. */
+export type NewCommand = Pick<CommandSpec, 'profile' | 'argv' | 'cwd'> & Partial<CommandSpec> & { budgetCredits?: number }
+
+/** Ответ `GET /commands`: можно ли сейчас ставить команды. */
+export interface CommandsInfo {
+  ready: boolean
+  reason: string | null
+  worker: boolean
+  gate: 'alive' | 'absent'
+  holdUntil: string | null
+  lock: string | null
+  duty: { duty: number; tempMax: number } | null // регулятор карты; null — выключен
+  profiles: CommandProfile[]
+}
+
+/** Кусок вывода программы: `GET /runs/:id/steps/:seq/log`. */
+export interface LogChunk { attempt: number; from: number; next: number; size: number; done: boolean; text: string }
+
 /** Оценка до запуска. 1 кредит = 1 секунда работы видеокарты. */
 export interface Quote {
   credits: number
@@ -226,10 +268,13 @@ export interface Run {
   /** Имя на диске → как файл назывался у человека. Чтобы показывать «cafe.png», а не uuid. */
   itemNames: Record<string, string>
   save: SaveOptions | null
+  /** Только у команды клиента (шаг 9д): что запускаем. Значений переменных здесь нет, только имена. */
+  command?: Omit<CommandSpec, 'env' | 'estSeconds'> & { env: string[] }
   steps: number // сколько шагов в прогоне
   doneSteps: number // сколько из них закончено — чтобы список очереди не запрашивал каждый прогон отдельно
   budgetCredits: number
   spentCredits: number
+  pauseSeconds: number // сколько прогон ждал отдыха карты (регулятор, шаг 9д); в `spentCredits` не входит
   attempt: number // сколько раз прогон брали в работу: ограждающий номер аренды, растёт и при «ComfyUI не отвечает»; человеку не показывается
   reclaims: number // сколько раз прогон подобрали после падения воркера (события `run.reclaimed`): «попытка» в интерфейсе = это + 1
   cancelRequested: boolean
@@ -258,7 +303,11 @@ export interface Step {
   failure: Failure | null
   updatedAt: string
   starred: boolean // отмечен владельцем как лучший; хранится на сервере, чтобы телефон и компьютер видели одно
+  exit?: StepExit | null // чем кончилась программа; только у команды клиента (шаг 9д), null — итога ещё нет
 }
+
+/** Итог последней попытки программы (шаг 9д): код выхода или сигнал и стенные секунды от её запуска. */
+export interface StepExit { code: number | null; signal: string | null; seconds: number; attempt: number }
 
 /**
  * Журнал (шаг 6) — числа урока `agent-execution/06-failed-runs` по своим прогонам за период. Секунды — секунды карты
@@ -304,6 +353,10 @@ export interface RunEvent {
     | 'run.reclaimed' // прогон подобрал другой воркер после смерти прежнего
     | 'run.planned' // имена файлов результата посчитаны и записаны в журнал (шаг 0): при продолжении берутся оттуда
     | 'step.submitted'
+    | 'step.waiting_lock' // команда ждёт общий замок карты (шаг 9д): время не списывается; payload.reason
+    | 'step.cooling' // карта отдыхает или остывает (регулятор, шаг 9д): шаг ждёт, время не списывается; payload.reason
+    | 'step.cooled' // отдых кончился; payload.pauseSeconds — сколько ждали
+    | 'step.started' // программа команды пошла: отсюда считаются её секунды и срок
     | 'step.progress' // в базу не пишется: идёт в поток напрямую, после обрыва не догоняется
     | 'step.succeeded'
     | 'step.failed'

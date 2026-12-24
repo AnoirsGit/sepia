@@ -48,10 +48,10 @@ export const HEAD_ID = `COALESCE((SELECT id FROM runs WHERE ${LIVE} ORDER BY ${Q
  * до того, как брать: графу нужен ComfyUI, команде — память карты. Ответ может устареть к `claim` (прогон отменили,
  * взял другой воркер) — не страшно: взятый прогон проверяется ещё раз (ComfyUI — при отправке, память — перед шагом).
  */
-export async function peekNext(pool: pg.Pool): Promise<{ runId: string; pipelineId: string } | null> {
-  const { rows } = await pool.query<{ id: string; pipeline: string }>(
-    `SELECT id, input->>'pipeline' AS pipeline FROM runs WHERE ${CLAIMABLE} ORDER BY ${QUEUE_ORDER} LIMIT 1`)
-  return rows[0] ? { runId: rows[0].id, pipelineId: rows[0].pipeline } : null
+export async function peekNext(pool: pg.Pool): Promise<{ runId: string; pipelineId: string; vramGb?: number } | null> {
+  const { rows } = await pool.query<{ id: string; pipeline: string; vram: number | null }>(
+    `SELECT id, input->>'pipeline' AS pipeline, (input->'command'->>'vramGb')::float8 AS vram FROM runs WHERE ${CLAIMABLE} ORDER BY ${QUEUE_ORDER} LIMIT 1`)
+  return rows[0] ? { runId: rows[0].id, pipelineId: rows[0].pipeline, ...(rows[0].vram === null ? {} : { vramGb: rows[0].vram }) } : null
 }
 
 /**

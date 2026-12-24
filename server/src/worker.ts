@@ -18,7 +18,7 @@ export interface WorkerOptions {
    * воркер возьмёт следующим (null — брать нечего): готовность зависит от вида его исполнителя (шаг 9в) — графу нужен
    * ComfyUI, команде — нет.
    */
-  ready?: (next: { runId: string; pipelineId: string } | null) => Promise<boolean | ({ ok: boolean } & Partial<Waiting>)>
+  ready?: (next: { runId: string; pipelineId: string; vramGb?: number } | null) => Promise<boolean | ({ ok: boolean } & Partial<Waiting>)>
   /** Ошибка работы — «нет связи», пауза, нет памяти? Тогда причина (текст или с событием), и прогон отпускается назад в очередь, а не падает. */
   waiting?: (e: unknown) => string | Waiting | null
   /** Как часто смотреть в базу, не нажат ли «Стоп» (шаг 4). Флаг лежит в строке прогона и переживает смерть воркера. */

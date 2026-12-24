@@ -143,7 +143,7 @@ test('профиль: чужая программа, папка, перемен�
   const no = '403 command_not_allowed'
   assert.equal(await code({ profile: 'нет' }), no)
   assert.equal(await code({ argv: ['/usr/bin/env', 'true'] }), no)
-  assert.equal(await code({ argv: [join(process.execPath, '..', '..', 'bin', '..', 'bin', 'node')] }), '201 undefined', 'join сам свернул «..» — это та же программа')
+  assert.equal(await code({ argv: [join(process.execPath, '..', '..', 'bin', '..', 'bin', 'node')] }), '201 null', 'join сам свернул «..» — это та же программа')
   assert.equal(await code({ argv: [`${process.execPath}/../../bin/env`] }), no, '«..» в пути не сворачиваем')
   assert.equal(await code({ cwd: join(dir, 'чужая') }), no)
   assert.equal(await code({ cwd: join(work, 'ссылка-наружу') }), no, 'ссылка наружу раскрыта до проверки')
@@ -361,6 +361,7 @@ test('после программы карта отдыхает: следующ�
     const a = await job(['--ms', '900'])
     const first = await queued(a.body)
     await executeRun(await deps(), await take(), () => true)
+    await clearLive() // аренду первого снимает воркер, здесь его нет
     const b = await job()
     const second = await queued(b.body)
     await executeRun(await deps(), await take(), () => true)

@@ -1,17 +1,18 @@
 // Запуск воркера отдельным процессом: `npm run worker`.
 // Отдельный процесс нарочно: его убивают в тестах (kill -9), а сервер при этом продолжает отвечать.
 import { hostname } from 'node:os'
-import { createPool, migrateUntilReady } from './db.ts'
+import { createPool, migrateUntilReady, WORKER_APP } from './db.ts'
 import { loadConfig } from './config.ts'
 import { loadPipelines } from './pipelines.ts'
 import { executeRun } from './execute.ts'
 import { ComfyClient, ComfyUnreachable, comfyReady } from './providers/comfy.ts'
+import { COMMAND_ID } from './profiles.ts'
 import { workerLoop } from './worker.ts'
 import { MemoryShort, RunPaused, commandReadiness, gateHold, gateReadiness, memoryShortage } from './executor.ts'
 import { startTelemetry } from './telemetry.ts'
 
 const config = loadConfig()
-const pool = createPool(config.databaseUrl)
+const pool = createPool(config.databaseUrl, WORKER_APP)
 pool.on('error', (e) => console.warn('соединение с базой оборвалось:', e.message))
 await migrateUntilReady(pool)
 const catalog = await loadPipelines(config.pipelinesDir, config.minePipelinesDir)
@@ -36,7 +37,8 @@ await workerLoop(pool, {
   // Готовность и «Играю» — из строки executors, пока gate жив; молчит — прежняя прямая проверка. ComfyUI воркер не трогает.
   // Шаг 9в: готовность — по виду исполнителя прогона, который возьмём следующим: прогону-команде ComfyUI не нужен.
   ...(stubMs === null ? {
-    ready: (next: { pipelineId: string } | null) => {
+    ready: (next: { pipelineId: string; vramGb?: number } | null) => {
+      if (next?.pipelineId === COMMAND_ID) return commandReadiness(pool, config.executorName, config.gate.staleMs, next.vramGb ?? 0)
       const p = catalog.items.get(next?.pipelineId ?? '')?.pipeline
       return p?.runner
         ? commandReadiness(pool, config.executorName, config.gate.staleMs, p.vramGb) // команде — память карты, а не ComfyUI

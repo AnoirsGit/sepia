@@ -8,6 +8,7 @@ import { dirname } from 'node:path'
 import pg from 'pg'
 import { createPool, migrateUntilReady } from './db.ts'
 import { loadConfig } from './config.ts'
+import { COMMAND_ID } from './profiles.ts'
 import { loadPipelines } from './pipelines.ts'
 import { publishOffline } from './executor.ts'
 import { newMemory, tick, type GateIO } from './gate.ts'
@@ -84,7 +85,8 @@ const unobserve = telemetry ? observeGate(() => snapshot) : null
 // Шаг 9в: спрос на карту gate делит по исполнителю — какие пайплайны запускают программу (`runner`), а не граф ComfyUI.
 // Каталог читается при старте, как у воркера: новый пайплайн-команда — перезапуск обоих.
 const catalog = await loadPipelines(config.pipelinesDir, config.minePipelinesDir)
-const commands = [...catalog.items.values()].filter((lp) => lp.pipeline.runner).map((lp) => lp.pipeline.id)
+// Команды клиента (шаг 9д) в каталоге не лежат, но и они — программы.
+const commands = [COMMAND_ID, ...[...catalog.items.values()].filter((lp) => lp.pipeline.runner).map((lp) => lp.pipeline.id)]
 const store = dbStore(pool, name, commands)
 const io: GateIO = {
   now: Date.now,
