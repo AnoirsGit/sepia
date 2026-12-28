@@ -24,6 +24,7 @@ import { SpanKind, type Attributes, type Span } from '@opentelemetry/api'
 import { extname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type pg from 'pg'
+import { needsCard } from '../../shared/tasks.ts'
 import type { Failure, NewRun, StepExit } from '../../shared/types.ts'
 import type { Config } from './config.ts'
 import { eachIsText, type Catalog, type LoadedPipeline, type Workflow } from './pipelines.ts'
@@ -79,6 +80,11 @@ export interface ExecDeps {
 interface RunDeps extends ExecDeps {
   pipelineId: string
   card: number | null // дескриптор общего замка карты, пока его держит шаг-граф (шаг 9д)
+  /**
+   * Программе карта не нужна (`runner.card: false`, шаг 10). Замка и отдыха у такого прогона нет вовсе (`config` ниже),
+   * а секунды программы — не секунды карты: это решает одно место, `mustWrite`.
+   */
+  cardless: boolean
   graph: boolean // граф ComfyUI: отдых карты после него пишет воркер; после программы — её сторож (шаг 9д)
   /** Спан шага по номеру: итог шага в него пишет `mustWrite`, из какой бы фазы её ни позвали. */
   stepSpans: Map<number, Span>
@@ -255,7 +261,10 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
   run.setAttribute('sepia.pipeline.id', input.pipeline)
   const lp = runnableOf(d0.catalog, input)
   if (!lp) throw new Error(`нет пайплайна «${input.pipeline}»`)
-  const d: RunDeps = { ...d0, pipelineId: lp.pipeline.id, graph: !lp.pipeline.runner, card: null, stepSpans: new Map() }
+  const cardless = !needsCard(lp.pipeline)
+  // Замок и отдых выключаются здесь, один раз на прогон: сторож, «Стоп» и метка в окружении программы читают их из config.
+  const config = cardless ? { ...d0.config, gpuLockFile: null, gpuDuty: null } : d0.config
+  const d: RunDeps = { ...d0, config, cardless, pipelineId: lp.pipeline.id, graph: !lp.pipeline.runner, card: null, stepSpans: new Map() }
 
   // Корень записи: из save.root, по умолчанию outputs. Писать можно только в rw (запрос это уже проверил; здесь — на случай,
   // что roots.json поменяли между постановкой и шагом).
@@ -276,12 +285,14 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
     return p
   }, { judge: verdictOf })
   const files = plan.files
+  /** Цена шага в кредитах. Без карты — ноль (шаг 10); срок шага и спан всё равно считаются от `plan.est`. */
+  const costOf = (seq: number): number => (cardless ? 0 : plan.est[seq - 1] ?? 0)
   // Сколько ещё нужно секунд карты: уже списанное плюс оценка шагов, которые не закончены.
   const needNow = async () => {
     const { rows: r } = await d.pool.query<{ spent: number; open: number[] }>(
       `SELECT r.spent_credits AS spent, COALESCE((SELECT array_agg(s.seq) FROM steps s WHERE s.run_id = r.id AND s.seq > 0 AND s.status IN ('pending', 'submitting', 'submitted') AND s.reserved_credits = 0), '{}') AS open
        FROM runs r WHERE r.id = $1`, [lease.runId])
-    return (r[0]?.spent ?? 0) + (r[0]?.open ?? []).reduce((a, seq) => a + (plan.est[seq - 1] ?? 0), 0)
+    return (r[0]?.spent ?? 0) + (r[0]?.open ?? []).reduce((a, seq) => a + costOf(seq), 0)
   }
   const park = async (reason: string): Promise<never> => {
     const ask = { credits: await needNow(), paramsHash: runHash(lp, input), reason }
@@ -359,8 +370,8 @@ async function executeSteps(d0: ExecDeps, lease: Lease, alive: () => boolean, ru
           return
         }
         // Бронь до шага (урок 05, п. 5): не хватает бюджета — на карту ничего не ставим, прогон ждёт согласия на новую цену.
-        const booked = await inSpan('sepia.step.reserve', { 'sepia.credits.reserved': est }, async (span) => {
-          const b = await reserve(d.pool, lease, s.seq, est)
+        const booked = await inSpan('sepia.step.reserve', { 'sepia.credits.reserved': costOf(s.seq) }, async (span) => {
+          const b = await reserve(d.pool, lease, s.seq, costOf(s.seq))
           span.setAttribute('sepia.reserve.result', b)
           return b
         }, { judge: verdictOf })
@@ -424,6 +435,7 @@ type StepEvent = Parameters<typeof writeStep>[4]
  * записи, которая прошла, итог уходит в спан шага и в метрики (шаг 8). Не прошла — итог не наш, не считаем.
  */
 async function mustWrite(d: RunDeps, lease: Lease, seq: number, set: StepSet, event: StepEvent, spent = 0): Promise<void> {
+  if (d.cardless) ({ set, event, spent } = offCard(set, event))
   if (!SETTLED.has(set.status)) {
     if (!(await writeStep(d.pool, lease, seq, set, event, spent))) throw new LeaseLost()
     return
@@ -436,7 +448,17 @@ async function mustWrite(d: RunDeps, lease: Lease, seq: number, set: StepSet, ev
   const recovered = event?.payload?.recovered === true // файл подобран после перезапуска ComfyUI: секунды карты неизвестны
   step?.setAttributes({ 'sepia.step.status': set.status, 'sepia.step.gpu_seconds': Math.round(spent * 10) / 10, 'sepia.credits.charged': Math.ceil(spent), ...(recovered ? { 'sepia.output.recovered': true } : {}) })
   if (set.status === 'failed') markError(step, set.failure ?? 'internal')
-  recordStep(d.pipelineId, set.status, spent, (set.failure ?? null) as Failure | null, !recovered)
+  recordStep(d.pipelineId, set.status, spent, (set.failure ?? null) as Failure | null, !recovered && !d.cardless)
+}
+
+/**
+ * Программа шла, а карта — нет (шаг 10): те же секунды уходят в `wallSeconds`, а `gpuSeconds` и списание — ноль. Так
+ * «сколько отработала карта» не врёт нигде: ни в кредитах прогона, ни в журнале, ни в метриках, — а сколько шла программа,
+ * всё равно видно. Одно место на все исходы: готово, упал, остановлен, вышел срок.
+ */
+function offCard(set: StepSet, event: StepEvent): { set: StepSet; event: StepEvent; spent: 0 } {
+  const move = <T extends Record<string, unknown>>(x: T): T => (typeof x.gpuSeconds === 'number' ? { ...x, gpuSeconds: 0, wallSeconds: x.gpuSeconds } : x)
+  return { set: set.result ? { ...set, result: move(set.result as Record<string, unknown>) } : set, event: event?.payload ? { ...event, payload: move(event.payload) } : event, spent: 0 }
 }
 
 /**

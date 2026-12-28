@@ -15,6 +15,7 @@ import { newMemory, tick, type GateIO } from './gate.ts'
 import { ComfyLive, comfyHttp, dbStore, gpuMemory, progressNotifier, systemdUnit } from './gate-io.ts'
 import { startTelemetry } from './telemetry.ts'
 import { observeGate, type GateSnapshot } from './metrics.ts'
+import { needsCard } from '../../shared/tasks.ts'
 
 const config = loadConfig()
 const name = config.executorName
@@ -86,8 +87,9 @@ const unobserve = telemetry ? observeGate(() => snapshot) : null
 // Каталог читается при старте, как у воркера: новый пайплайн-команда — перезапуск обоих.
 const catalog = await loadPipelines(config.pipelinesDir, config.minePipelinesDir)
 // Команды клиента (шаг 9д) в каталоге не лежат, но и они — программы.
-const commands = [COMMAND_ID, ...[...catalog.items.values()].filter((lp) => lp.pipeline.runner).map((lp) => lp.pipeline.id)]
-const store = dbStore(pool, name, commands)
+const runners = [...catalog.items.values()].map((lp) => lp.pipeline).filter((p) => p.runner)
+const commands = [COMMAND_ID, ...runners.map((p) => p.id)]
+const store = dbStore(pool, name, commands, runners.filter((p) => !needsCard(p)).map((p) => p.id))
 const io: GateIO = {
   now: Date.now,
   log,

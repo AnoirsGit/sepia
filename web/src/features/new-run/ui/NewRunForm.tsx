@@ -6,7 +6,7 @@ import { launchRun, overBudget } from '@/features/approve-run/lib/launch'
 import { Button } from '@/shared/ui/Button'
 import { Notice } from '@/shared/ui/Panel'
 import { countWord, formatDuration } from '@/shared/lib/format'
-import { buildRequest, defaultValues, loadSave, missingFields, rememberSave, stepsFormula, type Draft } from '../model/request'
+import { buildRequest, costText, defaultValues, loadSave, missingFields, rememberSave, stepsFormula, type Draft } from '../model/request'
 import { countEdits } from '../model/nodes'
 import { useQuote } from '../model/useQuote'
 import { ParamFieldList } from './ParamFieldList'
@@ -65,7 +65,7 @@ export function NewRunForm({ pipeline, initial, onSwitch, onDraft }: {
           <p role="alert" className="text-st-fail">{quoteError}</p>
         ) : quote ? (
           <p className="num" aria-live="polite">
-            Оценка: {req ? stepsFormula(pipeline, req, quote.steps) : countWord(quote.steps, 'шаг', 'шага', 'шагов')} · ~{formatDuration(quote.seconds)} карты ·{' '}
+            Оценка: {req ? stepsFormula(pipeline, req, quote.steps) : countWord(quote.steps, 'шаг', 'шага', 'шагов')} · {costText(quote)} ·{' '}
             <span className="font-sans text-mute">
               {quote.basis === 'manifest' ? 'по описанию пайплайна (своих замеров пока нет)' : `по ${countWord(quote.samples, 'прошлому прогону', 'прошлым прогонам', 'прошлым прогонам')}`}
             </span>

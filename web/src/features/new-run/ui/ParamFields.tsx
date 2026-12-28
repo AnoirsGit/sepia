@@ -11,8 +11,26 @@ function Field({ param, htmlFor, children, extra }: { param: PipelineParam; html
   )
 }
 
+/**
+ * Текст. У JSON (шаг 10) поле другое: высокое, моноширинное и без правки орфографии — это описание, а не подсказка.
+ * Пример вставляется только в пустое поле: кнопка, которая молча стирает написанное, хуже, чем её отсутствие.
+ */
 export function TextField({ param, value, onChange }: { param: PipelineParam; value: string; onChange: (v: string) => void }) {
   const id = useId()
+  if (param.json) {
+    const filled = value.trim() !== ''
+    return (
+      <Field param={param} htmlFor={id}>
+        <textarea id={id} rows={16} value={value} onChange={(e) => onChange(e.target.value)} spellCheck={false} autoCapitalize="off" autoCorrect="off" className="field resize-y !font-mono !text-[12px]" />
+        {param.example && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <button type="button" onClick={() => onChange(param.example!)} disabled={filled} className="btn">Вставить пример</button>
+            {filled && <span className="text-[12px] text-mute">Пример встаёт только в пустое поле, чтобы не стереть написанное.</span>}
+          </div>
+        )}
+      </Field>
+    )
+  }
   return (
     <Field param={param} htmlFor={id}>
       <textarea id={id} rows={3} value={value} onChange={(e) => onChange(e.target.value)} className="field" />

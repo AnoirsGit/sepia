@@ -222,14 +222,16 @@ export async function readControl(pool: pg.Pool, name: string): Promise<Control>
  * Сколько прогонов ждёт или идёт (спрос на карту) и сколько из них держат живую аренду (идут прямо сейчас).
  * Шаг 9в: сколько из них — прогоны-команды (`commands` — их пайплайны) и команда ли голова очереди. Голову определяет
  * `HEAD_ID` из lease.ts — тот же отбор и порядок, что у `claim`: идущий прогон, а если никто не идёт — следующий для `claim`.
+ * `cardless` (шаг 10) — команды, которым карта не нужна: ComfyUI ради них не будят, как и ради любой команды, но и
+ * головой они не считаются — по голове gate выгружает модели ComfyUI, а такой программе их память ни к чему.
  */
-export async function readLoad(pool: pg.Pool, commands: string[] = []): Promise<{ demand: number; busy: number; command: { demand: number; head: boolean } }> {
+export async function readLoad(pool: pg.Pool, commands: string[] = [], cardless: string[] = []): Promise<{ demand: number; busy: number; command: { demand: number; head: boolean } }> {
   const { rows } = await pool.query<{ demand: number; busy: number; cmd: number; head: boolean }>(
     `SELECT count(*)::int AS demand,
             count(*) FILTER (WHERE ${LIVE})::int AS busy,
             count(*) FILTER (WHERE input->>'pipeline' = ANY($1::text[]))::int AS cmd,
-            COALESCE((SELECT h.input->>'pipeline' = ANY($1::text[]) FROM runs h WHERE h.id = ${HEAD_ID}), false) AS head
-     FROM runs WHERE status IN ('queued', 'running', 'cancelling')`, [commands])
+            COALESCE((SELECT h.input->>'pipeline' = ANY($1::text[]) AND NOT h.input->>'pipeline' = ANY($2::text[]) FROM runs h WHERE h.id = ${HEAD_ID}), false) AS head
+     FROM runs WHERE status IN ('queued', 'running', 'cancelling')`, [commands, cardless])
   const r = rows[0]!
   return { demand: r.demand, busy: r.busy, command: { demand: r.cmd, head: r.head } }
 }

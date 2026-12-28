@@ -1,0 +1,55 @@
+{
+  "id": "film",
+  "title": "Ролик из описания",
+  "description": "Сцены, слова диктора и что на экране — одним JSON; на выходе mp4 с субтитрами. Кадры рисует движок film/ на процессоре: видеокарта не нужна, её время не тратится.",
+  "kind": "video",
+  "task": "film",
+  "choices": [
+    { "id": "film", "label": "Движок film", "hint": "текст, числа и схемы по словам диктора; без видеокарты" }
+  ],
+  "params": [
+    {
+      "name": "film",
+      "type": "text",
+      "label": "Описание ролика (JSON)",
+      "node": "job",
+      "input": "film",
+      "required": true,
+      "json": true,
+      "max": 200000,
+      "exampleFile": "../../film/examples/queue/film.json",
+      "hint": "Сцены по порядку: say — слова диктора, beats — что на экране, at — на каких словах деталь появляется. Секунд в описании нет. Все поля — film/CONTRACT.md."
+    },
+    {
+      "name": "format",
+      "type": "select",
+      "label": "Формат",
+      "node": "job",
+      "input": "format",
+      "options": ["16x9", "9x16"],
+      "default": "16x9",
+      "compare": true,
+      "hint": "16x9 — лёжа, 9x16 — стоя, для телефона. Оба сразу — «Сравнить варианты»."
+    },
+    {
+      "name": "quality",
+      "type": "select",
+      "label": "Качество",
+      "node": "job",
+      "input": "quality",
+      "options": ["draft", "final"],
+      "default": "final",
+      "hint": "draft — быстрый черновик посмотреть, final — чистовой."
+    }
+  ],
+  "output": { "node": "job", "input": "out" },
+  "runner": {
+    "kind": "command",
+    "argv": ["node", "{dir}/../../film/src/cli.ts", "render", "--job", "{job}", "--out", "{out}"],
+    "ext": "mp4",
+    "card": false
+  },
+  "vramGb": 0,
+  "estSeconds": 300,
+  "models": []
+}

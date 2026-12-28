@@ -60,6 +60,25 @@ describe('ряды для ленты', () => {
   })
 })
 
+describe('шаг 10: ролик из описания — без файла на входе и без карты', () => {
+  const film = { id: 'film', title: 'Ролик из описания', kind: 'video', estSeconds: 300, params: [{ name: 'film', type: 'text', json: true }, { name: 'format', type: 'select', label: 'Формат' }] } as unknown as Pipeline
+  const mp4 = { url: '/a/x.mp4', path: 'x.mp4', gpuSeconds: 0, wallSeconds: 120, kind: 'video' as const, width: 1920, height: 1080, seconds: 60, bytes: 9 }
+  const d = { run: { id: 'r', status: 'running', params: { film: '{}' }, itemNames: {}, vary: { param: 'format', values: ['16x9', '9x16'] } }, steps: [
+    { seq: 1, status: 'succeeded', item: null, variant: '16x9', result: mp4 }, { seq: 2, status: 'submitted', item: null, variant: '9x16', result: null },
+  ], events: [] } as unknown as RunDetail
+  const tiles = buildRows(d, film, (n) => n)[0]!.tiles
+  it('подпись — вариант, а без сравнения «результат»; «сид null» не бывает', () => {
+    expect(tiles.map((t) => t.label)).toEqual(['Формат 16x9', 'Формат 9x16'])
+    const one = { ...d, run: { ...d.run, vary: null }, steps: [{ ...d.steps[0]!, variant: null }] } as unknown as RunDetail
+    expect(buildRows(one, film, (n) => n)[0]!.tiles[0]!.label).toBe('результат')
+  })
+  it('неготовое ждёт ролик, а не картинку; секунд карты нет вовсе — «0 с» не показываем', () => {
+    expect(tiles.map((t) => t.kind)).toEqual(['video', 'video'])
+    expect(tiles.map((t) => t.gpuSeconds)).toEqual([null, null])
+  })
+  it('сколько осталось — по времени программы', () => { expect(secondsLeft(d, film)).toBe(120) })
+})
+
 describe('день в ленте', () => {
   const now = new Date('2026-12-02T15:00:00').getTime()
   it('сегодня, вчера, дата', () => {

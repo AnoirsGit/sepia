@@ -94,7 +94,8 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
       )}
 
       <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />
-      <NodesSection pipeline={pipeline} draft={draft} setDraft={setDraft} />
+      {/* У пайплайна-команды графа нет — открывать нечего. */}
+      {!pipeline.runner && <NodesSection pipeline={pipeline} draft={draft} setDraft={setDraft} />}
     </>
   )
 }

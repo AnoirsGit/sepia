@@ -129,11 +129,14 @@ export async function inflightRuns(pool: pg.Pool, commands: string[] = []): Prom
   return rows[0]!.n
 }
 
-/** Всё, что gate читает и пишет в базе. `commands` — пайплайны-команды из каталога: спрос делится по исполнителю (шаг 9в). */
-export function dbStore(pool: pg.Pool, name: string, commands: string[] = []): GateIO['store'] {
+/**
+ * Всё, что gate читает и пишет в базе. `commands` — пайплайны-команды из каталога: спрос делится по исполнителю (шаг 9в);
+ * `cardless` — те из них, кому карта не нужна (шаг 10).
+ */
+export function dbStore(pool: pg.Pool, name: string, commands: string[] = [], cardless: string[] = []): GateIO['store'] {
   return {
     control: () => readControl(pool, name),
-    load: async () => ({ ...(await readLoad(pool, commands)), inflight: await inflightRuns(pool, commands) }),
+    load: async () => ({ ...(await readLoad(pool, commands, cardless)), inflight: await inflightRuns(pool, commands) }),
     ourJobs: (ids) => ourJobs(pool, ids),
     publish: (p) => publish(pool, name, p),
     clearUp: () => clearUp(pool, name),

@@ -3,6 +3,7 @@ import { itemLabel, variantLabel } from '@/shared/lib/labels'
 import { StepStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { UNKNOWN_EXPLAIN } from '@/entities/run/lib/status'
 import { FAILURE_TEXT } from '@/entities/run/lib/failure'
+import { stepSeconds } from '@/entities/run/lib/rows'
 import { formatDuration } from '@/shared/lib/format'
 
 // Ключ показываем коротко, как в макете: «…a91f:1»; целиком — в подсказке и для копирования.
@@ -27,19 +28,22 @@ export function StepsTable({ detail, presets, live }: { detail: RunDetail; prese
 }
 
 function Row({ s, names, presets, progress }: { s: Step; names: Record<string, string> | undefined; presets: Preset[] | undefined; progress: number | null }) {
+  const seconds = stepSeconds(s)
+  // Шаг бывает и без входного файла (ролик из описания, шаг 10): тогда его узнают по одному варианту.
+  const what = [s.item == null ? '' : itemLabel(names, s.item), s.variant == null ? '' : variantLabel(s.variant, presets)].filter(Boolean).join(' · ')
   return (
     <>
       <tr>
         <td className="num text-mute">{s.seq}</td>
         <td>
           generate
-          {s.item != null && <span className="num ml-2 text-mute">{itemLabel(names, s.item)}{s.variant != null ? ` · ${variantLabel(s.variant, presets)}` : ''}</span>}
+          {what && <span className="num ml-2 text-mute">{what}</span>}
         </td>
         <td className="whitespace-nowrap">
           <StepStatusBadge status={s.status} />
           {progress != null && <span className="num ml-2 text-mute">{progress}%</span>}
         </td>
-        <td className="num whitespace-nowrap text-mute">{s.result ? formatDuration(s.result.gpuSeconds) : '—'}</td>
+        <td className="num whitespace-nowrap text-mute">{seconds === null ? '—' : formatDuration(seconds)}</td>
         <td className="font-mono text-[12px] text-mute" title={s.idempotencyKey}>{shortKey(s.idempotencyKey)}</td>
       </tr>
       {s.status === 'unknown' && (
