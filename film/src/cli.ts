@@ -62,9 +62,12 @@ async function main(argv: string[]): Promise<number> {
   return report.ok ? 0 : 4;
 }
 
-main(process.argv.slice(2)).then((code) => process.exit(code), (e: unknown) => {
-  if (e instanceof FilmError) { for (const p of e.problems) console.error(p); process.exit(1); }
-  if (e instanceof Usage) { console.error(`${e.message}\n\n${USAGE}`); process.exit(2); }
+/** Выход после того, как вывод дочитан: в трубу помещается 64 КБ, а шкала длинного ролика больше. */
+const leave = (code: number): void => { process.stdout.write("", () => process.stderr.write("", () => process.exit(code))); };
+
+main(process.argv.slice(2)).then(leave, (e: unknown) => {
+  if (e instanceof FilmError) { for (const p of e.problems) console.error(p); return leave(1); }
+  if (e instanceof Usage) { console.error(`${e.message}\n\n${USAGE}`); return leave(2); }
   console.error(e instanceof Error ? e.stack ?? e.message : String(e));
-  process.exit(3);
+  leave(3);
 });

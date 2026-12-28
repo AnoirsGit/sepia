@@ -1,6 +1,9 @@
 // Описание, слова и шкала — без браузера и без ffmpeg.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { FilmError, parseFilm, type Film } from "../src/film.ts";
 import { plates, srt } from "../src/subs.ts";
@@ -70,4 +73,15 @@ test("плашки не перекрываются, srt идёт по поряд
   const text = srt(words), blocks = text.trim().split("\n\n");
   assert.match(blocks[0]!, /^1\n00:00:01,500 --> /);
   for (const b of blocks) assert.ok(b.split("\n").length <= 4, b);
+});
+test("длинная шкала доходит через трубу целиком, даже если её читают не спеша", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "film-"));
+  try {
+    const long = film({ scenes: Array.from({ length: 300 }, (_, i) => ({ id: `s${i}`, chapter: 1, say: ["Раз два три.", "Раз четыре."], beats: [{ items: [{ type: "text", text: "т", at: "два" }] }] })) });
+    writeFileSync(path.join(dir, "film.json"), JSON.stringify(long));
+    const cli = new URL("../src/cli.ts", import.meta.url).pathname;
+    const out = execFileSync("sh", ["-c", '"$0" "$1" check --film "$2" --timeline | (sleep 1; cat)', process.execPath, cli, path.join(dir, "film.json")], { encoding: "utf8", maxBuffer: 1 << 26 });
+    assert.ok(out.length > 200_000, `вывод короче, чем нужно тесту: ${out.length}`);
+    assert.equal(JSON.parse(out).scenes.length, 300);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
