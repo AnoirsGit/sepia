@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import type { RunDetail } from '@contract'
 import { api, errorText } from '@/shared/api'
 import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
+import { repeatPath } from '@/entities/pipeline/lib/media'
 import { RunStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { runTitle } from '@/entities/run/lib/summary'
 import { attemptNumber, isFinished, isPartial } from '@/entities/run/lib/status'
@@ -107,7 +108,7 @@ export function RunDetailPage() {
             <Link to={`/runs/${run.id}/compare`} className="btn btn-primary">Сравнить</Link>
           )}
           {isFinished(run.status) && (
-            <Link to={`/?repeat=${run.id}`} className="btn">Повторить с другими настройками</Link>
+            <Link to={repeatPath(p, run.id)} className="btn">Повторить с другими настройками</Link>
           )}
           <span className="hidden md:inline"><StopButton run={run} onDone={refetch} /></span>
           <RunMenu detail={detail} onHidden={() => nav('/')} />
@@ -117,7 +118,7 @@ export function RunDetailPage() {
       {run.status === 'waiting_approval' && <div className="mt-4"><ApprovePanel detail={detail} onDone={refetch} /></div>}
       {isPartial(run) && <div className="mt-4"><Notice><span className="text-st-cancelling">Готово частично:</span> <span className="num">{run.doneSteps} из {run.steps}</span>. Упавшие шаги стоят первыми в списке; готовые остались и заново не пойдут.</Notice></div>}
       {run.status === 'failed' && <div className="mt-4"><Notice tone="error">Прогон упал: {run.error ?? failedStep?.error ?? 'причина не записана'}. Готовые шаги остались, заново они не пойдут.</Notice></div>}
-      {stopped && <div className="mt-4"><Notice>Остановлено. Карта всё равно отработала <span className="num">{formatDuration(run.spentCredits)}</span> — это время списано.</Notice></div>}
+      {stopped && <div className="mt-4"><Notice>{run.spentCredits > 0 ? <>Остановлено. Карта всё равно отработала <span className="num">{formatDuration(run.spentCredits)}</span> — это время списано.</> : 'Остановлено. Карта на этот прогон не потрачена.'}</Notice></div>}
       {run.status === 'cancelling' && <div className="mt-4"><Notice>Останавливаю: гашу задачу у карты, а не только перестаю ставить новые шаги.</Notice></div>}
       {error && <div className="mt-4"><Notice tone="error">{error}</Notice></div>}
 

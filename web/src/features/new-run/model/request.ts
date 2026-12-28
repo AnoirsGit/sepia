@@ -1,5 +1,5 @@
-import type { NodeEdits, LoraUse, NewRun, Pipeline, PipelineParam, SaveOptions, Upload } from '@contract'
-import { countWord } from '@/shared/lib/format'
+import type { NodeEdits, LoraUse, NewRun, Pipeline, PipelineParam, Quote, SaveOptions, Upload } from '@contract'
+import { countWord, formatDuration } from '@/shared/lib/format'
 import { eachWord, varyWord } from '@/shared/lib/units'
 
 export type Values = Record<string, string | number>
@@ -101,6 +101,10 @@ export function stepsFormula(p: Pipeline, req: NewRun, steps: number): string {
   const files = req.items?.length ?? 1
   return `${eachParam ? eachWord(eachParam.type, files) : `${files}`} × ${varyWord(req.vary.param, req.vary.values.length)} = ${stepsWord}`
 }
+
+/** Цена словами. Карта не нужна (шаг 10) — платить нечем, и человеку важно другое: сколько ждать. */
+export const costText = (q: Pick<Quote, 'seconds' | 'wallSeconds'>): string =>
+  q.seconds === 0 && q.wallSeconds > 0 ? `без видеокарты, ~${formatDuration(q.wallSeconds)} на часах` : `~${formatDuration(q.seconds)} карты`
 
 /** `save` в запрос — только если что-то вписано: пустое значит «как по умолчанию». */
 function saveOf(d: Draft): { save?: SaveOptions } {

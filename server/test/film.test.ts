@@ -206,6 +206,9 @@ test('из запроса — только JSON-описание: путь, кл
   ] as const) {
     for (const url of ['/quote', '/runs']) assert.equal((await post(url, body(params))).statusCode, 400, `${why}: ${url}`)
   }
+  for (const nodes of [{ job: { out: '/srv/x' } }, { job: { film: '/etc/passwd' } }, { job: { argv: '--project' } }]) {
+    assert.equal((await post('/quote', body({ film: film() }, { nodes }))).statusCode, 400, `правкой ноды: ${JSON.stringify(nodes)}`)
+  }
   assert.match((await post('/quote', body({ film: '{"film": 1,}' }))).json().message, /«film».*JSON.*position 11/, 'сказано, где сломано')
 })
 
