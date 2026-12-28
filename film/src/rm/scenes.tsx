@@ -3,6 +3,7 @@ import React from "react";
 import { AbsoluteFill, OffthreadVideo, staticFile } from "remotion";
 import { ramp } from "./anim.ts";
 import { Backdrop } from "./Backdrop.tsx";
+import { BAR } from "./Frame.tsx";
 import { ItemView } from "./items.tsx";
 import { F, K } from "./look.ts";
 import { area, Fit, Panel, Step, useLook } from "./parts.tsx";
@@ -38,7 +39,8 @@ export const CardScene: React.FC = () => {
     </>
   );
 };
+/** Готовый клип целиком. Под верхней полосой он чуть мельче, чтобы она не закрыла его подписи. */
 export const ClipScene: React.FC = () => {
-  const { scene } = useS();
-  return <AbsoluteFill style={{ background: K.bg }}><OffthreadVideo muted src={staticFile(`media/${scene.clip}`)} style={{ width: "100%", height: "100%", objectFit: "contain" }} /></AbsoluteFill>;
+  const { scene, tl, v } = useS(), under = tl.look.frame && !v;
+  return <><Backdrop dim={0.6} /><AbsoluteFill><OffthreadVideo muted src={staticFile(`media/${scene.clip}`)} style={{ position: "absolute", objectFit: "contain", ...(under ? { left: 64, top: BAR, width: 1792, height: 1008 } : { left: 0, top: 0, width: "100%", height: "100%" }) }} /></AbsoluteFill></>;
 };

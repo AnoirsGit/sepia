@@ -148,7 +148,7 @@ export function parseFilm(raw: unknown): Film {
     if (s.card === true && !(typeof s.chapter === "number" && s.chapter > 0)) say(where, "перебивке нужен «chapter»: она показывает имя главы");
     if (s.cues !== undefined && s.component === undefined) say(where, "«cues» — только вместе с «component»");
     const spoken = Array.isArray(s.say) && s.say.some((x) => typeof x === "string" && x.trim());
-    if (!spoken && !s.card && !s.clip) say(where, "нет слов диктора («say»): без них сцене неоткуда взять длину");
+    if (!spoken && !s.card && !s.clip && s.hold === undefined) say(where, "нет ни слов диктора («say»), ни «hold»: сцене неоткуда взять длину");
     if (s.beats === undefined) return;
     if (!Array.isArray(s.beats) || !s.beats.length) { say(where, "«beats» — непустой список ступеней"); return; }
     s.beats.forEach((b: unknown, j: number, all: unknown[]) => {

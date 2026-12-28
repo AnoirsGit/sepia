@@ -60,9 +60,11 @@ export async function loadProject(film: Film, dir?: string): Promise<Project> {
   if (!code && film.scenes.some((s) => s.component)) bad.push("в папке ролика нет scenes/index.tsx, а описание зовёт свои кадры");
 
   const wordsFile = path.join(dir, "audio/words.json");
+  // у клипа свой звук: в озвучке у него бывают только слова — для субтитров
   let voice: Record<string, Voice> | undefined;
   if (existsSync(wordsFile)) {
     const raw = JSON.parse(readFileSync(wordsFile, "utf8")) as W[] | Record<string, W[]>;
+    voice = {};
     if (Array.isArray(raw)) {
       const file = path.join(dir, "audio/voice.wav");
       if (!existsSync(file)) throw new FilmError(["есть audio/words.json, но нет audio/voice.wav"]);
@@ -74,13 +76,14 @@ export async function loadProject(film: Film, dir?: string): Promise<Project> {
         tracks[ws[0]!.scene!] = { pcm: cut, dur: cut.length / SR, words: ws.map((w) => ({ w: w.w, start: +(w.start - from).toFixed(3), end: +(w.end - from).toFixed(3) })) };
       });
     } else for (const [id, words] of Object.entries(raw)) {
-      const file = path.join(dir, `audio/${id}.wav`);
-      if (!film.scenes.some((s) => s.id === id)) continue;
+      const file = path.join(dir, `audio/${id}.wav`), scene = film.scenes.find((s) => s.id === id);
+      if (!scene) continue;
+      if (scene.clip && !existsSync(file)) { voice[id] = { words, dur: words.at(-1)?.end ?? 0 }; continue; }
       if (!existsSync(file)) { bad.push(`сцена ${id}: слова озвучки есть, а audio/${id}.wav нет`); continue; }
       const x = await pcm(file, 1);
       tracks[id] = { pcm: x, dur: x.length / SR, words };
     }
-    voice = tracks;
+    Object.assign(voice, tracks);
   }
   if (bad.length) throw new FilmError(bad);
   return { dir, tracks, code, clips, loops, ...(voice ? { voice } : {}) };
