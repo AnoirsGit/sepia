@@ -8,7 +8,8 @@ export async function run(comfyUrl: string, pipelinesDir: string, out: (s: strin
   const catalog = await loadPipelines(pipelinesDir, minePipelinesDir)
   for (const problem of catalog.problems) out(`✗ ${problem}`)
   let bad = catalog.problems.length
-  for (const [id, { workflow }] of catalog.items) {
+  for (const [id, { pipeline, workflow }] of catalog.items) {
+    if (pipeline.runner) { out(`– ${id}: команда, графа нет — в ComfyUI сверять нечего`); continue }
     const res = await checkPipeline(comfyUrl, workflow)
     if (!res.reachable) {
       out(`? ${id}: ComfyUI не отвечает`)

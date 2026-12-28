@@ -16,6 +16,7 @@ import { eachIsText, type LoadedPipeline, type Workflow } from './pipelines.ts'
 import { probeVideo } from './probe.ts'
 import { canonical, makeQuote, type Price } from './quote.ts'
 import { itemOf, stepCount, type RunInput } from './runs.ts'
+import { needsCard } from '../../shared/tasks.ts'
 import type { NewRun, Quote } from '../../shared/types.ts'
 
 const HISTORY = 30 // сколько последних шагов смотрим
@@ -154,11 +155,15 @@ export async function estimateSteps(pool: pg.Pool | null, lp: LoadedPipeline, sh
   return { perStep, basis: all ? 'history' : 'manifest', samples: all ? [...rates.values()].reduce((a, r) => a + r.n, 0) : 0 }
 }
 
-/** Оценка до запуска: секунды карты по шагам и отпечаток того, что будет запущено. */
+/**
+ * Оценка до запуска: секунды карты по шагам и отпечаток того, что будет запущено. Программе карта не нужна (шаг 10) —
+ * цена ноль: кредит — это секунда карты. `perStep` остаётся: столько программа пойдёт на часах.
+ */
 export async function quoteRun(pool: pg.Pool | null, config: Config, lp: LoadedPipeline, req: NewRun, fsMeta?: FsMeta): Promise<Price & { perStep: number[] }> {
   const base = makeQuote(lp.pipeline, req, fsMeta, runnableHash(lp))
   const input: RunInput = { pipeline: lp.pipeline.id, params: req.params ?? {}, items: req.items ?? [], vary: req.vary ?? null, save: req.save ?? null, ...(fsMeta && Object.keys(fsMeta).length ? { fsMeta } : {}) }
   const est = await estimateSteps(pool, lp, await shapeSteps(config, lp, input))
   const seconds = est.perStep.reduce((a, b) => a + b, 0)
-  return { ...base, credits: seconds, seconds, basis: est.basis, samples: est.samples, perStep: est.perStep }
+  const card = needsCard(lp.pipeline) ? seconds : 0
+  return { ...base, credits: card, seconds: card, basis: est.basis, samples: est.samples, perStep: est.perStep }
 }

@@ -63,6 +63,16 @@ export interface PipelineParam {
   family?: string
   /** Параметр, который предлагается менять для сравнения: «тот же файл на четырёх моделях апскейла». */
   compare?: boolean
+  /**
+   * Только у `text` (шаг 10): значение — JSON-объект, записанный строкой. Сервер не примет ничего другого — ни путь к
+   * файлу, ни ключ программы, — а форма показывает поле широким и моноширинным.
+   */
+  json?: boolean
+  /**
+   * Только у `text` (шаг 10): готовый пример значения — кнопка «Вставить пример» и образец для агента. В pipeline.json
+   * вместо него `exampleFile` — путь к файлу от папки пайплайна; текст подставляет сервер, когда читает каталог.
+   */
+  example?: string
   hint?: string
 }
 
@@ -71,7 +81,7 @@ export interface PipelineParam {
  * pipeline.json на сервере; подписи — `TASK_LABELS` в shared/tasks.ts. Новая задача — строка здесь и подпись там.
  * `other` — «Другое»: сюда попадает пайплайн без `task` (например, свой, импортированный), иначе его нельзя было бы выбрать.
  */
-export const TASKS = ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'other'] as const
+export const TASKS = ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'film', 'other'] as const
 export type TaskId = (typeof TASKS)[number]
 
 /** Строка списка «Модель» в pipeline.json: человеческое название и одна строка описания. */
@@ -199,6 +209,11 @@ export interface CommandRunner {
   kind: 'command'
   argv: string[]
   ext: string
+  /**
+   * `false` — программе видеокарта не нужна (шаг 10): шаг не берёт общий замок карты, не ждёт её отдыха и не пишет его
+   * после себя, а кредитов не стоит — кредит это секунда карты. Нет поля — нужна, как у всех прежних команд.
+   */
+  card?: boolean
 }
 
 /** Профиль команд (шаг 9д): что владелец разрешил просить по HTTP. Описание полей — docs/contract.md. */
@@ -247,7 +262,10 @@ export interface LogChunk { attempt: number; from: number; next: number; size: n
 export interface Quote {
   credits: number
   seconds: number
-  /** Сколько это займёт на часах, если карта свободна: секунды карты вместе с её отдыхом (регулятор, шаг 9д). На цену не влияет. */
+  /**
+   * Сколько это займёт на часах, если карта свободна: секунды карты вместе с её отдыхом (регулятор, шаг 9д). На цену не
+   * влияет. У команды без карты (шаг 10) `credits` и `seconds` — 0, а здесь — сколько будет идти программа.
+   */
   wallSeconds: number
   steps: number
   basis: 'manifest' | 'history' // из описания пайплайна или из своих прошлых прогонов
@@ -298,7 +316,8 @@ export interface Step {
   variant: string | number | null // значение параметра сравнения у этого шага; null — сравнения нет
   /** `gpuSeconds` — сколько карта считала шаг; остальное (`Media`) — что получилось. `seconds` там — длина ролика или звука. */
   /** `path` — где файл лежит, от корня `root` (нет поля — корень `outputs`). */
-  result: ({ url: string; path: string; root?: string; gpuSeconds: number } & Media) | null
+  /** `wallSeconds` — только у команды без карты (`runner.card: false`, шаг 10): сколько она шла на часах; `gpuSeconds` у неё 0. */
+  result: ({ url: string; path: string; root?: string; gpuSeconds: number; wallSeconds?: number } & Media) | null
   /** Почему шаг упал; у `skipped` — почему пропущен («имя занято, save.onTaken = skip»). */
   error: string | null
   /** Вид сбоя из закрытого списка: есть у `failed` и `unknown`, у остальных null (шаг 6). */

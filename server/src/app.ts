@@ -23,7 +23,7 @@ import type { ApiError, CommandsInfo, NewRun, Quote, OutputPlan, PipelineParam, 
 import type { Config } from './config.ts'
 import { eachIsText, type Catalog } from './pipelines.ts'
 import { isSoundOrText } from './media.ts'
-import { buildTasks, diskKinds } from '../../shared/tasks.ts'
+import { buildTasks, diskKinds, needsCard } from '../../shared/tasks.ts'
 import { sendFile } from './files.ts'
 import { GuardError, readablePath, resolveIn, takenIn } from './guard.ts'
 import { publicRoots, type Root } from './roots.ts'
@@ -744,9 +744,11 @@ export function buildApp(deps: Deps): FastifyInstance {
     r.post<{ Body: NewRun }>('/quote', async (req, reply) => {
       const p = await prep(req.body, reply)
       if (!p) return reply
-      const { perStep: _perStep, ...quote } = await quoteRun(pool, config, p.found, p.req, p.meta)
+      const { perStep, ...quote } = await quoteRun(pool, config, p.found, p.req, p.meta)
+      // Отдых карты растягивает только её работу: программа без карты (шаг 10) идёт столько, сколько идёт.
+      const wallSeconds = needsCard(p.found.pipeline) ? Math.ceil((quote.seconds * 100) / (config.gpuDuty ? readDuty(config.gpuDuty.settings).duty : 100)) : perStep.reduce((a, b) => a + b, 0)
       // Лимит называем здесь же: форма сравнивает оценку с тем же числом, что и сервер при постановке (`createRun`).
-      return { ...quote, wallSeconds: Math.ceil((quote.seconds * 100) / (config.gpuDuty ? readDuty(config.gpuDuty.settings).duty : 100)), budget: p.req.budgetCredits ?? config.defaultBudget } satisfies Quote
+      return { ...quote, wallSeconds, budget: p.req.budgetCredits ?? config.defaultBudget } satisfies Quote
     })
 
     // Согласие на цену (шаг 5). Тело — отпечаток, на который человек отвечает «да» (`paramsHash` из вопроса).

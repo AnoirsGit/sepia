@@ -11,11 +11,15 @@ export const TASK_LABELS: Record<TaskId, string> = {
   faces: 'Лица',
   'product-scene': 'Товар в сцене',
   banner: 'Баннер',
+  film: 'Ролик из описания',
   other: 'Другое',
 }
 
 /** Параметр, который задаёт строка «Модель»: во всех пайплайнах он называется `model`. */
 export const MODEL_PARAM = 'model'
+
+/** Нужна ли пайплайну видеокарта. Не нужна — только команде, которая сама так сказала (`runner.card: false`, шаг 10). */
+export const needsCard = (p: Pipeline): boolean => p.runner?.card !== false
 
 export const isDiskChoice = (c: ModelChoice | DiskChoice): c is DiskChoice => 'disk' in c && c.disk === true
 
