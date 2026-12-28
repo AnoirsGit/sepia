@@ -1,0 +1,70 @@
+// Программа движка: check — разобрать описание и шкалу, render — собрать ролик. Коды выхода — в CONTRACT.md.
+import { readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { FilmError, parseFilm, type Film } from "./film.ts";
+import { loadProject } from "./project.ts";
+import { buildTimeline, notes, type Format } from "./timeline.ts";
+
+const USAGE = `film check  --film film.json [--project папка] [--format 16x9|9x16] [--timeline]
+film render --film film.json --out папка [--format 16x9|9x16] [--draft] [--project папка] [--work папка]
+film render --job job.json --out папка`;
+class Usage extends Error {}
+
+const json = (file: string): unknown => {
+  let text: string;
+  try { text = readFileSync(file, "utf8"); } catch { throw new Usage(`не прочитать файл: ${file}`); }
+  try { return JSON.parse(text); } catch (e) { throw new FilmError([`${path.basename(file)}: это не JSON — ${(e as Error).message}`]); }
+};
+const formatOf = (x: unknown): Format => { if (x === undefined || x === "" || x === "16x9") return "16x9"; if (x === "9x16") return "9x16"; throw new Usage(`формат — 16x9 или 9x16, а не «${String(x)}»`); };
+
+/** Задание очереди: описание лежит строкой, настройки рядом — в корне или в `params`. */
+function fromJob(file: string): { film: Film; format: Format; draft: boolean } {
+  const raw = json(file) as Record<string, unknown>, p = (raw.film === undefined && typeof raw.params === "object" && raw.params ? raw.params : raw) as Record<string, unknown>;
+  let film: unknown = p.film;
+  if (typeof film === "string") try { film = JSON.parse(film); } catch (e) { throw new FilmError([`описание ролика — не JSON: ${(e as Error).message}`]); }
+  if (p.quality !== undefined && p.quality !== "draft" && p.quality !== "final") throw new Usage(`качество — draft или final, а не «${String(p.quality)}»`);
+  return { film: parseFilm(film), format: formatOf(p.format), draft: p.quality === "draft" };
+}
+
+async function main(argv: string[]): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: {
+      film: { type: "string" }, job: { type: "string" }, out: { type: "string" }, format: { type: "string" }, project: { type: "string" }, work: { type: "string" },
+      draft: { type: "boolean", default: false }, timeline: { type: "boolean", default: false }, help: { type: "boolean", default: false },
+    } });
+  } catch (e) { throw new Usage((e as Error).message); }
+  const { values: v, positionals: [command, ...rest] } = parsed;
+  if (v.help) { console.log(USAGE); return 0; }
+  if ((command !== "check" && command !== "render") || rest.length) throw new Usage("команда — check или render");
+  if (!!v.film === !!v.job) throw new Usage("нужно одно из двух: --film или --job");
+  if (v.job && v.project) throw new Usage("--project с --job не бывает: в очередь уходит только описание");
+
+  const job = v.job ? fromJob(v.job) : { film: parseFilm(json(v.film!)), format: formatOf(v.format), draft: v.draft };
+  const project = await loadProject(job.film, v.project ? path.resolve(v.project) : undefined);
+  if (command === "check") {
+    const { tl } = buildTimeline(job.film, job.format, project);
+    if (v.timeline) console.log(JSON.stringify(tl, null, 1));
+    else console.log(`годится: сцен ${tl.scenes.length}, ${tl.total.toFixed(1)} с${project.voice ? "" : " (озвучки нет, время — по длине текста)"}`);
+    if (!v.timeline) for (const n of notes(tl)) console.log(`замечание — ${n}`);
+    return 0;
+  }
+  if (!v.out) throw new Usage("нужна папка --out");
+  try { os.setPriority(10); } catch { /* не дали — рендерим с обычным приоритетом */ }
+  const stop = new AbortController();
+  for (const s of ["SIGINT", "SIGTERM"] as const) process.once(s, () => stop.abort());
+  const { render } = await import("./render.ts");
+  const report = await render(job.film, project, { out: path.resolve(v.out), format: job.format, draft: job.draft, signal: stop.signal, log: (x) => console.log(x), ...(v.work ? { work: path.resolve(v.work) } : {}) });
+  for (const c of report.checks) console.log(`${c.ok ? "ок " : "НЕТ"} ${c.name}: ${c.value}`);
+  console.log(`${report.ok ? "готово" : "собрано, но проверку не прошло"}: ${path.join(path.resolve(v.out), "video.mp4")}, ${report.seconds} с`);
+  return report.ok ? 0 : 4;
+}
+
+main(process.argv.slice(2)).then((code) => process.exit(code), (e: unknown) => {
+  if (e instanceof FilmError) { for (const p of e.problems) console.error(p); process.exit(1); }
+  if (e instanceof Usage) { console.error(`${e.message}\n\n${USAGE}`); process.exit(2); }
+  console.error(e instanceof Error ? e.stack ?? e.message : String(e));
+  process.exit(3);
+});
