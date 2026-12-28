@@ -4,6 +4,7 @@ import { feedInterval, useRuns } from '@/entities/run/model/store'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { useExecutor } from '@/entities/executor/model/store'
 import { AppShell } from './AppShell'
+import { Page } from '@/shared/ui/Page'
 import { ActionsPage } from '@/pages/actions/ActionsPage'
 import { MapPage } from '@/pages/map/MapPage'
 import { JournalPage } from '@/pages/journal/JournalPage'
@@ -53,7 +54,7 @@ export function App() {
           <Route path="pipelines" element={<PipelinesPage />} />
           <Route path="map" element={<MapPage />} />
           <Route path="journal" element={<JournalPage />} />
-          <Route path="*" element={<p className="text-mute">Такой страницы нет.</p>} />
+          <Route path="*" element={<Page title="Такой страницы нет"><p className="text-mute">Проверь адрес или найди нужное: Ctrl+K.</p></Page>} />
         </Route>
       </Routes>
     </BrowserRouter>

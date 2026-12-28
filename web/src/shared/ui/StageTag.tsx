@@ -7,7 +7,7 @@ export function StageTag({ method }: { method: keyof Api }) {
   // Метки «шаг N» — только в демо-режиме: в рабочей сборке внутренняя нумерация пользователю ни к чему.
   if (!label || apiMode !== 'mock') return null
   return (
-    <span className="rounded border border-current px-1 py-px text-[10px] font-normal uppercase tracking-wide opacity-70">
+    <span className="rounded border border-current px-1 text-[10px] leading-4 opacity-60">
       {label}
     </span>
   )

@@ -7,6 +7,7 @@ import { buildFileResults, defaultSides } from '@/features/compare/lib/files'
 import { loadStars, saveStars, toggleStar, type Stars } from '@/features/compare/lib/stars'
 import { openAt } from '@/features/lightbox/model/store'
 import { CompareViewer } from '@/features/compare/ui/CompareViewer'
+import { Page } from '@/shared/ui/Page'
 import { Notice, Panel } from '@/shared/ui/Panel'
 
 /** Сравнение по файлу: все результаты одного исходника — из любых прогонов и пайплайнов — как варианты. */
@@ -33,10 +34,8 @@ export function FileComparePage() {
   const onStar = useCallback((variant: string) => setStars((s) => { const n = toggleStar(s, name, variant); saveStars(starKey, n); return n }), [name, starKey])
 
   return (
-    <>
-      <p className="mb-2"><Link to="/compare" className="text-mute hover:text-ink">← Сравнение</Link></p>
-      <h1 className="mb-1 text-lg font-semibold">Все результаты · {file?.title ?? name}</h1>
-      <p className="mb-4 text-mute">Из любых прогонов и пайплайнов. Подпись варианта — «пайплайн · модель · дата».</p>
+    <Page size="full" title={`Все результаты · ${file?.title ?? name}`} note="Из любых прогонов и пайплайнов. Подпись варианта — «пайплайн · модель · дата».">
+      <p className="mb-3 md:hidden"><Link to="/compare" className="text-[13px] text-mute hover:text-ink">← Сравнение</Link></p>
       {error ? <Notice tone="error">{error}</Notice>
         : !results ? <p className="text-mute">Загружаю…</p>
         : !file || !sides ? <Panel className="p-6 text-mute">У файла «{name}» пока нет готовых результатов.</Panel>
@@ -47,6 +46,6 @@ export function FileComparePage() {
             onFull={() => openAt([file], file.name, sides.b)}
           />
         )}
-    </>
+    </Page>
   )
 }

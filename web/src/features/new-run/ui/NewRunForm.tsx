@@ -4,7 +4,7 @@ import type { Pipeline } from '@contract'
 import { api, errorText } from '@/shared/api'
 import { launchRun, overBudget } from '@/features/approve-run/lib/launch'
 import { Button } from '@/shared/ui/Button'
-import { Notice, Panel } from '@/shared/ui/Panel'
+import { Notice } from '@/shared/ui/Panel'
 import { countWord, formatDuration } from '@/shared/lib/format'
 import { buildRequest, defaultValues, loadSave, missingFields, rememberSave, stepsFormula, type Draft } from '../model/request'
 import { countEdits } from '../model/nodes'
@@ -49,13 +49,16 @@ export function NewRunForm({ pipeline, initial, onSwitch, onDraft }: {
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit() }} className="flex flex-col gap-4">
-      {pipeline.presets?.length ? <PresetPicker pipeline={pipeline} draft={draft} onChange={setDraft} /> : null}
-
-      <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />
+      <div className="card form">
+        {pipeline.presets?.length ? <PresetPicker pipeline={pipeline} draft={draft} onChange={setDraft} /> : null}
+        <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />
+      </div>
 
       <SaveBlock save={draft.save} compare={!!draft.vary} req={req} onChange={(save) => { rememberSave(pipeline.id, save); setDraft((d) => ({ ...d, save })) }} />
 
-      <Panel className="p-3">
+      {/* Цена и кнопка — рядом: человек соглашается на то число, которое стоит слева от кнопки. */}
+      <div className="card flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 text-[13px]">
+        <div className="min-w-0 flex-1 basis-72">
         {missing.length > 0 ? (
           <p className="text-mute">Не хватает: {missing.join(', ')}.</p>
         ) : quoteError ? (
@@ -71,21 +74,19 @@ export function NewRunForm({ pipeline, initial, onSwitch, onDraft }: {
           <p className="text-mute">Считаю оценку…</p>
         )}
 
-        {countEdits(draft.nodes) > 0 && <p className="mt-2 text-[13px] text-accent">изменено в нодах: {countEdits(draft.nodes)}</p>}
+        {countEdits(draft.nodes) > 0 && <p className="mt-1 text-accent">изменено в нодах: {countEdits(draft.nodes)}</p>}
 
         {over && quote && (
-          <p className="mt-3 rounded border border-st-cancelling/60 p-3 text-st-cancelling" role="status">
-            Это дороже лимита: ~{formatDuration(quote.seconds)} карты при лимите {formatDuration(quote.budget)}. Кнопка ниже — согласие на этот запуск и до этой цены: поменяешь поле — оценка и согласие будут другими.
+          <p className="mt-1.5 text-st-cancelling" role="status">
+            Это дороже лимита: ~{formatDuration(quote.seconds)} карты при лимите {formatDuration(quote.budget)}. Кнопка — согласие на этот запуск и до этой цены: поменяешь поле — оценка и согласие будут другими.
           </p>
         )}
-      </Panel>
-
-      {error && <Notice tone="error">{error}</Notice>}
-      <div>
+        </div>
         <Button type="submit" variant="primary" method="createRun" disabled={!quote || sending} className="w-full sm:w-auto">
           {sending ? 'Ставлю…' : over ? 'Разрешить и поставить в очередь' : 'Поставить в очередь'}
         </Button>
       </div>
+      {error && <Notice tone="error">{error}</Notice>}
     </form>
   )
 }

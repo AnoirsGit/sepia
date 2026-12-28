@@ -10,6 +10,7 @@ import { neighborIndex } from '@/features/compare/lib/keys'
 import { loadStars, saveStars, toggleStar, type Stars } from '@/features/compare/lib/stars'
 import { openAt } from '@/features/lightbox/model/store'
 import { CompareViewer } from '@/features/compare/ui/CompareViewer'
+import { Page } from '@/shared/ui/Page'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { IconStar } from '@/shared/ui/icons'
 
@@ -49,12 +50,11 @@ export function RunComparePage() {
   }, [file, id])
   const onNav = useCallback((dir: 1 | -1) => setIndex((i) => neighborIndex(Math.min(i, files.length - 1), files.length, dir)), [files.length])
 
-  if (error && !detail) return <Notice tone="error">{error}</Notice>
-  if (!detail) return <p className="text-mute">Загружаю…</p>
+  if (error && !detail) return <Page><Notice tone="error">{error}</Notice></Page>
+  if (!detail) return <Page><p className="text-mute">Загружаю…</p></Page>
   return (
-    <>
-      <p className="mb-2"><Link to={`/runs/${id}`} className="text-mute hover:text-ink">← К прогону</Link></p>
-      <h1 className="mb-4 text-lg font-semibold">Сравнение · {runTitle(detail.run, pipeline)}</h1>
+    <Page size="full" title={`Сравнение · ${runTitle(detail.run, pipeline)}`}>
+      <p className="mb-3 md:hidden"><Link to={`/runs/${id}`} className="text-[13px] text-mute hover:text-ink">← К прогону</Link></p>
       {!file || !sides ? (
         <Panel className="p-6 text-mute">Пока нечего сравнивать: нет ни одного готового шага с результатом.</Panel>
       ) : (
@@ -66,13 +66,13 @@ export function RunComparePage() {
                 <li key={f.name} className="shrink-0 lg:shrink">
                   <button
                     type="button" onClick={() => setIndex(i)} aria-current={i === idx}
-                    className={`flex w-36 cursor-pointer items-center gap-2 rounded-md border p-1.5 text-left lg:w-full ${i === idx ? 'border-accent bg-accent-soft' : 'border-line bg-panel hover:bg-raise'}`}
+                    className="option !w-36 !items-center !gap-2 !p-1.5 lg:!w-full"
                   >
                     {orig.kind === 'video'
                       ? <video src={`${orig.url}#t=0.1`} muted preload="metadata" className="size-12 shrink-0 rounded bg-stage object-cover" />
                       : <img src={orig.url} alt="" className="size-12 shrink-0 rounded bg-stage object-cover" />}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{f.title}</span>
+                      <span className="block truncate text-[13px]">{f.title}</span>
                       <span className="num block text-[12px] text-mute">{f.candidates.length - 1} вар.{stars[f.name] && <IconStar filled size={12} />}</span>
                     </span>
                   </button>
@@ -90,6 +90,6 @@ export function RunComparePage() {
           </div>
         </div>
       )}
-    </>
+    </Page>
   )
 }

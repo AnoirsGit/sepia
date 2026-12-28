@@ -9,6 +9,7 @@ import { emptyDraft } from '@/features/composer/model/composer'
 import { withTarget } from '@/features/composer/model/compare'
 import { TaskPicker } from '@/features/task-pick/ui/TaskPicker'
 import { loadPick, pickOfAddress, pickTask, primaryTarget, type TaskPick } from '@/features/task-pick/model/pick'
+import { Page } from '@/shared/ui/Page'
 import { Notice } from '@/shared/ui/Panel'
 
 /**
@@ -45,16 +46,15 @@ export function NewRunPage() {
   }
 
   return (
-    <>
-      <h1 className="mb-4 text-lg font-semibold">Новый прогон</h1>
+    <Page title="Новый прогон" note="Все поля пайплайна на одной странице.">
       {(error || tasksState.error) && <Notice tone="error">{error ?? tasksState.error}</Notice>}
       {(!loaded || !tasksState.loaded) && <p className="text-mute">Загружаю пайплайны…</p>}
       {pipeline && target && pick && (
-        <div className="grid gap-6 md:grid-cols-[20rem_1fr]">
+        <div className="grid gap-6 lg:grid-cols-[19rem_minmax(0,1fr)] lg:gap-8">
           <div className="min-w-0">
             <TaskPicker tasks={tasks} pick={pick} onPick={choose} cols={1} />
           </div>
-          <div className="min-w-0 max-w-xl">
+          <div className="min-w-0">
             {/* key: другая строка «Модель» — новая форма; черновик переносит `carry`, а не перетёкшие значения. */}
             <NewRunForm key={`${pipeline.id}:${pick.models[0]}`} pipeline={pipeline} onDraft={onDraft}
               initial={withTarget(carry?.pipelineId === pipeline.id ? carry.draft : emptyDraft(pipeline), target)}
@@ -62,6 +62,6 @@ export function NewRunPage() {
           </div>
         </div>
       )}
-    </>
+    </Page>
   )
 }

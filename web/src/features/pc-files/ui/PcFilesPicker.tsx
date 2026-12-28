@@ -13,7 +13,7 @@ const MAX_FOLDER = 500 // как у сервера: одна папка даёт
  * «С этого ПК»: тот же проводник, но в режиме выбора. Отметил файлы или целую папку — они ложатся в полосу постановки
  * как загруженные, с миниатюрами с сервера. Сами файлы никуда не копируются: на карту их читает сервер прямо с диска.
  */
-export function PcFilesPicker({ onPick, only, compact = false, className = '' }: { onPick: (uploads: Upload[]) => void; only?: 'image' | 'video'; compact?: boolean; className?: string }) {
+export function PcFilesPicker({ onPick, only, className = '' }: { onPick: (uploads: Upload[]) => void; only?: 'image' | 'video'; className?: string }) {
   const [open, setOpen] = useState(false)
   const [where, setWhere] = useState<{ root: string; path: string }>({ root: '', path: '' })
   const [picked, setPicked] = useState<Map<string, Upload>>(new Map())
@@ -73,24 +73,24 @@ export function PcFilesPicker({ onPick, only, compact = false, className = '' }:
 
   return (
     <>
-      <button type="button" onClick={() => void start()} className={`inline-flex cursor-pointer items-center justify-center gap-2 border border-line bg-panel hover:bg-raise ${compact ? 'min-h-9 rounded-md px-3 text-mute hover:text-ink' : 'min-h-11 rounded-lg px-4 py-2 text-[15px] font-medium'} ${className}`}>
-        <IconMonitor size={compact ? 16 : 18} />С этого ПК
+      <button type="button" onClick={() => void start()} className={`btn ${className}`}>
+        <IconMonitor />С этого ПК
       </button>
       {open && where.root && (
         <Sheet title="С этого ПК" onClose={() => setOpen(false)}
           footer={
             <div className="flex flex-col gap-2">
               {error && <p role="alert" className="text-st-fail">{error}</p>}
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <p className="num min-w-0 flex-1 text-[13px] text-mute" aria-live="polite">
                   {picked.size ? `${countWord(picked.size, 'файл', 'файла', 'файлов')} · ${formatBytes(total)}` : 'Отметь файлы или целую папку.'}
                 </p>
-                {picked.size > 0 && <button type="button" onClick={() => setPicked(new Map())} className="cursor-pointer text-[12px] text-mute underline hover:text-ink">снять всё</button>}
-              </div>
+                {picked.size > 0 && <button type="button" onClick={() => setPicked(new Map())} className="quiet">снять всё</button>}
               <button type="button" disabled={picked.size === 0 || busy} onClick={done}
-                className="min-h-12 w-full cursor-pointer rounded-lg border border-accent bg-accent px-4 text-[15px] font-medium text-accent-ink disabled:cursor-not-allowed disabled:opacity-50">
+                className="btn btn-primary btn-lg max-md:!min-h-12 max-md:w-full">
                 {busy ? 'Читаю папку…' : picked.size ? `Добавить: ${picked.size}` : 'Добавить'}
               </button>
+              </div>
             </div>
           }>
           <FsBrowser mode="files" where={where} onGo={go} selected={names} only={only} onToggleFile={toggleFile} onToggleFolder={(e, d) => void toggleFolder(e, d)} />

@@ -68,13 +68,13 @@ export function ContactSheet({ title, items, fileName }: { title: string; items:
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
         {href ? (
-          <a href={href} download={fileName} className="inline-flex min-h-9 items-center rounded-md bg-accent px-3 py-1.5 font-medium text-accent-ink hover:brightness-110">Скачать PNG</a>
+          <a href={href} download={fileName} className="btn btn-primary">Скачать PNG</a>
         ) : (
           <span className="text-mute">{state === 'fail' ? 'Не получилось собрать лист: браузер не отдал одну из картинок.' : 'Собираю лист…'}</span>
         )}
         <span className="text-[12px] text-mute">Оригинал и все варианты с подписями — одной картинкой для показа.</span>
       </div>
-      <div className="overflow-auto rounded-md border border-line bg-white">
+      <div className="overflow-auto rounded-lg border border-line bg-white">
         <canvas ref={canvas} className="block h-auto max-w-full" aria-label="Лист для показа" />
       </div>
     </div>

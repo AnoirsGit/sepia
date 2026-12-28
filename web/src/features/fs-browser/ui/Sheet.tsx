@@ -41,14 +41,14 @@ export function Sheet({ title, onClose, children, footer, label }: { title: stri
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 md:items-center md:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}>
       <div role="dialog" aria-modal="true" aria-label={label ?? title}
-        className="flex min-h-0 w-full max-w-3xl flex-col bg-bg md:max-h-[90vh] md:rounded-lg md:border md:border-line"
+        className="flex min-h-0 w-full max-w-3xl flex-col bg-bg md:max-h-[90vh] md:overflow-hidden md:rounded-lg md:border md:border-line-strong md:shadow-[var(--shadow)]"
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
         <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
-          <h2 className="text-[16px] font-semibold">{title}</h2>
-          <button type="button" onClick={close} aria-label="Закрыть" className="grid size-9 cursor-pointer place-items-center rounded-md text-mute hover:bg-raise hover:text-ink"><IconClose /></button>
+          <h2 className="text-[14px] font-medium">{title}</h2>
+          <button type="button" onClick={close} aria-label="Закрыть" className="btn btn-plain btn-icon -mr-2"><IconClose /></button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
-        <footer className="border-t border-line bg-panel px-4 pt-3" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}>{footer}</footer>
+        <footer className="border-t border-line bg-head px-4 pt-3" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}>{footer}</footer>
       </div>
     </div>
   )

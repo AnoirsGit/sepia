@@ -29,8 +29,8 @@ export function ApprovePanel({ detail, onDone }: { detail: RunDetail; onDone?: (
     <Notice>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p>
-            <span className="font-medium text-st-approval">Ждёт согласия:</span> {ask.reason}.
+          <p className="text-ink">
+            <span className="text-st-approval">Ждёт согласия:</span> {ask.reason}.
           </p>
           <p className="mt-1 text-[13px] text-mute">
             {ask.spent > 0

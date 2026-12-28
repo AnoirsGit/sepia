@@ -7,13 +7,11 @@ export function PipelineCard({ p, selected, onSelect }: { p: Pipeline; selected:
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      className={`w-full cursor-pointer rounded-md border p-3 text-left transition ${
-        selected ? 'border-accent bg-raise' : 'border-line bg-panel hover:bg-raise'
-      }`}
+      className="option !flex-col !gap-1"
     >
-      <div className="font-semibold">{p.title}</div>
-      <div className="mt-1 line-clamp-2 text-mute">{p.description}</div>
-      <div className="num mt-2 text-[12px] text-mute">
+      <div className="text-[13px]">{p.title}</div>
+      <div className="line-clamp-2 text-[12px] text-mute">{p.description}</div>
+      <div className="num text-[12px] text-mute">
         ~{formatDuration(p.estSeconds)} на шаг · память {p.vramGb} ГБ
       </div>
     </button>

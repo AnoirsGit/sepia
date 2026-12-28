@@ -1,5 +1,7 @@
 import { useId, useMemo, useState } from 'react'
 import type { LoraFile, PipelineParam } from '@contract'
+import { FormRow } from '@/shared/ui/FormRow'
+import { IconChevronDown } from '@/shared/ui/icons'
 import { loraBase, loraLabel, sizeText } from '../model/loras'
 import { ALL, useLoras } from '../model/useLoras'
 
@@ -26,23 +28,22 @@ export function LoraField({ param, value, onChange, onTrigger }: {
   const missing = list !== null && !!value && !chosen
 
   return (
-    <div>
-      <label htmlFor={id} className="mb-1 block font-medium">{param.label}</label>
+    <FormRow label={param.label} htmlFor={id} hint={param.hint}>
       <button
         id={id} type="button" aria-expanded={open} aria-haspopup="listbox" onClick={() => setOpen((v) => !v)}
-        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded border border-line bg-bg px-2 py-1.5 text-left hover:bg-raise"
+        className="field flex cursor-pointer items-center justify-between gap-2 text-left"
       >
         <span className="min-w-0">
-          <span className="block truncate font-sans font-medium">{chosen ? loraLabel(chosen) : value ? loraBase(value) : 'не выбрана'}</span>
+          <span className="block truncate">{chosen ? loraLabel(chosen) : value ? loraBase(value) : 'не выбрана'}</span>
           <span className="block truncate font-mono text-[11px] text-mute">{value ? `${value}${chosen ? ` · ${sizeText(chosen.bytes)}` : ''}${missing ? ' · файла нет на диске' : ''}` : 'выбери из списка'}</span>
         </span>
-        <span aria-hidden className="text-mute">{open ? '▴' : '▾'}</span>
+        <span className={`text-mute ${open ? 'rotate-180' : ''}`}><IconChevronDown /></span>
       </button>
       {open && (
-        <div className="mt-1 rounded border border-line bg-panel p-2">
+        <div className="mt-1.5 rounded-md border border-line p-2">
           <input
             type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск: название, файл, слово-триггер" aria-label={`Поиск: ${param.label}`}
-            className="mb-2 min-h-9 w-full rounded border border-line bg-bg px-2 text-ink placeholder:text-mute"
+            className="field mb-2"
           />
           {list === null ? <p className="text-mute">Загружаю список LoRA…</p>
             : shown.length === 0 ? <p className="text-mute">{list.length === 0 ? 'На диске нет LoRA этого семейства.' : 'Ничего не нашлось.'}</p>
@@ -52,10 +53,10 @@ export function LoraField({ param, value, onChange, onTrigger }: {
                   <li key={l.name} role="option" aria-selected={l.name === value}>
                     <button
                       type="button" onClick={() => { onChange(l.name); setOpen(false); setQ('') }}
-                      className={`w-full cursor-pointer rounded border px-2 py-1.5 text-left ${l.name === value ? 'border-accent bg-accent-soft' : 'border-transparent hover:bg-raise'}`}
+                      className={`w-full cursor-pointer rounded px-2 py-1.5 text-left ${l.name === value ? 'bg-press' : 'hover:bg-raise'}`}
                     >
                       <span className="flex items-baseline justify-between gap-2">
-                        <span className="min-w-0 truncate font-sans font-medium">{loraLabel(l)}</span>
+                        <span className="min-w-0 truncate text-[13px]">{loraLabel(l)}</span>
                         <span className="num shrink-0 text-[11px] text-mute">{sizeText(l.bytes)}</span>
                       </span>
                       <span className="block truncate font-mono text-[11px] text-mute">{l.name}</span>
@@ -68,12 +69,11 @@ export function LoraField({ param, value, onChange, onTrigger }: {
         </div>
       )}
       {chosen && chosen.triggers.length > 0 && onTrigger && (
-        <div className="mt-1 flex flex-wrap items-center gap-1" role="group" aria-label="Слова-триггеры">
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Слова-триггеры">
           <span className="text-[12px] text-mute">дописать в подсказку:</span>
-          {chosen.triggers.map((t) => <button key={t} type="button" onClick={() => onTrigger(t)} className="min-h-7 cursor-pointer rounded-full border border-line px-2 text-[12px] hover:bg-raise">{t}</button>)}
+          {chosen.triggers.map((t) => <button key={t} type="button" onClick={() => onTrigger(t)} className="chip chip-sm">{t}</button>)}
         </div>
       )}
-      {param.hint && <p className="mt-1 text-[12px] text-mute">{param.hint}</p>}
-    </div>
+    </FormRow>
   )
 }

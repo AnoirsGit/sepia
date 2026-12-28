@@ -35,9 +35,7 @@ interface Props {
   onFull?: () => void
 }
 
-const seg = (on: boolean) =>
-  `min-h-9 cursor-pointer px-3 py-1.5 ${on ? 'bg-accent text-accent-ink font-medium' : 'text-mute hover:bg-raise hover:text-ink'}`
-const ghost = 'min-h-9 cursor-pointer rounded-md border border-line px-2.5 py-1.5 text-ink hover:bg-raise'
+const ghost = 'btn'
 // После щелчка мышью снимаем фокус с кнопки, иначе пробел («мигнуть») нажимал бы её, а не мигал.
 const unfocus = (e: React.MouseEvent<HTMLElement>) => { if (e.detail > 0) e.currentTarget.blur() }
 
@@ -128,11 +126,11 @@ export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, 
     <div className="flex flex-col gap-3">
       {/* Панель: способы смотреть, масштаб, подсказка */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Способ смотреть">
-          {MODES.map((m) => <button key={m.id} type="button" aria-pressed={mode === m.id} className={seg(mode === m.id)} onClick={(e) => { setMode(m.id); unfocus(e) }}>{m.label}</button>)}
+        <div className="seg" role="group" aria-label="Способ смотреть">
+          {MODES.map((m) => <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={(e) => { setMode(m.id); unfocus(e) }}>{m.label}</button>)}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <span className="num min-w-12 text-right text-mute" aria-label="Масштаб">{percentOf(view, paneBox, content)}%</span>
+          <span className="num min-w-12 text-right text-[13px] text-mute" aria-label="Масштаб">{percentOf(view, paneBox, content)}%</span>
           <button type="button" className={ghost} onClick={(e) => { setView((v) => viewAt100(v, paneBox, content)); unfocus(e) }}>100%</button>
           <button type="button" className={ghost} onClick={(e) => { setView(FIT); unfocus(e) }}>По размеру</button>
           <button type="button" className={ghost} onClick={(e) => { centerZoom(1.25); unfocus(e) }} aria-label="Приблизить">＋</button>
@@ -185,10 +183,10 @@ export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, 
       {mode !== 'grid' && (
         <div className="grid gap-2 sm:grid-cols-2">
           {([a, b] as const).map((c, i) => (
-            <div key={i} className="flex items-start gap-2 rounded-md border border-line bg-panel px-3 py-2">
-              <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded bg-accent text-[11px] font-bold text-accent-ink">{sideLabels ? (i === 0 ? 'До' : 'П') : i === 0 ? 'А' : 'Б'}</span>
+            <div key={i} className="card flex items-start gap-2.5 px-3 py-2.5">
+              <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded bg-press text-[11px] text-ink">{sideLabels ? (i === 0 ? 'До' : 'П') : i === 0 ? 'А' : 'Б'}</span>
               <div className="min-w-0 flex-1">
-                <div className="truncate font-medium">{c.label}</div>
+                <div className="truncate text-[13px]">{c.label}</div>
                 <div className="num text-[12px] text-mute">{describe(c, sizeOf(c))}</div>
               </div>
               {onStar && c.starrable && <StarButton on={starred === c.id} onClick={() => onStar(c.id)} />}
@@ -256,13 +254,12 @@ function WipeHandle({ x, onMove }: { x: number; onMove: (clientX: number, left: 
 }
 
 function SidePickers({ candidates, aId, bId, onPick, starred, phone }: { candidates: Candidate[]; aId: string; bId: string; onPick: (s: 'a' | 'b', id: string) => void; starred?: string | null; phone?: boolean }) {
-  const chip = (on: boolean) => `min-h-9 cursor-pointer whitespace-nowrap rounded-full border px-3 py-1 ${on ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line text-mute hover:bg-raise hover:text-ink'}`
   const row = (side: 'a' | 'b', id: string, list: Candidate[]) => (
     <div className="flex items-center gap-2">
-      <span className="w-6 shrink-0 text-[12px] font-semibold uppercase text-mute">{side === 'a' ? 'А' : 'Б'}</span>
+      <span className="w-4 shrink-0 text-[12px] text-mute">{side === 'a' ? 'А' : 'Б'}</span>
       <div className="flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label={`Сторона ${side === 'a' ? 'А' : 'Б'}`}>
         {list.map((c) => (
-          <button key={c.id} type="button" aria-pressed={id === c.id} className={chip(id === c.id)} onClick={(e) => { onPick(side, c.id); unfocus(e) }}>
+          <button key={c.id} type="button" aria-pressed={id === c.id} className="chip" onClick={(e) => { onPick(side, c.id); unfocus(e) }}>
             {c.starrable && <span className="num mr-1 text-[11px] opacity-60">{candidates.filter((x) => x.starrable).indexOf(c) + 1}</span>}{c.label}{starred === c.id && <span className="ml-1 text-st-cancelling">★</span>}
           </button>
         ))}
@@ -276,8 +273,8 @@ function SidePickers({ candidates, aId, bId, onPick, starred, phone }: { candida
 export function StarButton({ on, onClick }: { on: boolean; onClick: () => void }) {
   return (
     <button type="button" onClick={(e) => { onClick(); unfocus(e) }} aria-pressed={on} title="Этот лучше"
-      className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border px-2 text-[12px] ${on ? 'border-st-cancelling text-st-cancelling' : 'border-line text-mute hover:bg-raise hover:text-ink'}`}>
-      <IconStar filled={on} />{on ? 'лучший' : 'этот лучше'}
+      className="btn !text-[12px]">
+      <span className={on ? 'text-st-cancelling' : 'text-mute'}><IconStar filled={on} size={14} /></span>{on ? 'лучший' : 'этот лучше'}
     </button>
   )
 }
@@ -313,9 +310,9 @@ function Legend() {
     ['+ −', 'масштаб'], ['F', 'по размеру'], ['K', 'играть / пауза (видео)'], [', .', 'кадр назад / вперёд (видео)'], ['колесо, щипок', 'масштаб'], ['двойной клик', '100% или по размеру'],
   ]
   return (
-    <dl className="grid gap-x-6 gap-y-1 rounded-md border border-line bg-panel p-3 text-[13px] sm:grid-cols-2" aria-label="Клавиши окна сравнения">
+    <dl className="grid gap-x-6 gap-y-1.5 rounded-lg border border-line bg-panel p-4 text-[13px] sm:grid-cols-2" aria-label="Клавиши окна сравнения">
       {rows.map(([k, v]) => (
-        <div key={k} className="flex gap-3"><dt className="num w-28 shrink-0 text-accent">{k}</dt><dd className="m-0 text-mute">{v}</dd></div>
+        <div key={k} className="flex gap-3"><dt className="num w-28 shrink-0">{k}</dt><dd className="m-0 text-mute">{v}</dd></div>
       ))}
     </dl>
   )

@@ -1,5 +1,5 @@
 import type { Pipeline } from '@contract'
-import { Panel } from '@/shared/ui/Panel'
+import { FormRow } from '@/shared/ui/FormRow'
 import { selectPreset, setPresetVary, type Draft } from '../model/request'
 
 /**
@@ -13,8 +13,6 @@ export function PresetPicker({ pipeline, draft, onChange }: { pipeline: Pipeline
   const first = draft.preset ?? presets[0]!.id
   const second = presets.find((x) => x.id !== first)?.id
   const picked = compare ? draft.vary!.values : draft.preset ? [draft.preset] : []
-  const chip = (on: boolean) =>
-    `min-h-9 cursor-pointer rounded-full border px-3 py-1 ${on ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line text-mute hover:bg-raise hover:text-ink'}`
 
   function toggle(id: string) {
     if (!compare) return onChange(selectPreset(pipeline, draft, draft.preset === id ? null : id))
@@ -23,35 +21,31 @@ export function PresetPicker({ pipeline, draft, onChange }: { pipeline: Pipeline
   }
 
   return (
-    <Panel className="p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">Стиль</h3>
-        <label className="flex cursor-pointer items-center gap-2 text-mute">
-          <input
-            type="checkbox" className="size-4 accent-[var(--accent)]" checked={compare}
-            onChange={(e) => onChange(setPresetVary(draft, e.target.checked ? [first, ...(second ? [second] : [])] : null))}
-          />
-          Сравнить стили
-        </label>
-      </div>
+    <FormRow label="Стиль" hint={
+      compare ? 'Каждая картинка пройдёт через каждый выбранный стиль. Подробности стиля — в нижних полях у каждого свои.'
+        : draft.preset ? 'Значения стиля легли в поля ниже (метка «из стиля»). Поправишь такое поле — стиль снимется, значения останутся твоими.'
+        : 'Стиль не выбран: поля ниже заполняешь сам.'
+    }>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Стили">
         {presets.map((p) => (
-          <button key={p.id} type="button" aria-pressed={picked.includes(p.id)} title={p.hint} onClick={() => toggle(p.id)} className={chip(picked.includes(p.id))}>
+          <button key={p.id} type="button" aria-pressed={picked.includes(p.id)} title={p.hint} onClick={() => toggle(p.id)} className="chip">
             {p.label}
           </button>
         ))}
         {compare && (
           <>
-            <button type="button" onClick={() => onChange(setPresetVary(draft, presets.map((p) => p.id)))} className="min-h-9 cursor-pointer rounded-full border border-accent px-3 text-accent hover:bg-accent-soft">Все стили</button>
-            <button type="button" onClick={() => onChange(setPresetVary(draft, []))} className="min-h-9 cursor-pointer rounded-full border border-line px-3 text-mute hover:bg-raise">Снять все</button>
+            <button type="button" onClick={() => onChange(setPresetVary(draft, presets.map((p) => p.id)))} className="btn btn-plain">Все стили</button>
+            <button type="button" onClick={() => onChange(setPresetVary(draft, []))} className="btn btn-plain">Снять все</button>
           </>
         )}
       </div>
-      <p className="mt-2 text-[12px] text-mute">
-        {compare ? 'Каждая картинка пройдёт через каждый выбранный стиль. Подробности стиля — в нижних полях у каждого свои.'
-          : draft.preset ? 'Значения стиля легли в поля ниже (метка «из стиля»). Поправишь такое поле — стиль снимется, значения останутся твоими.'
-          : 'Стиль не выбран: поля ниже заполняешь сам.'}
-      </p>
-    </Panel>
+      <label className="mt-2.5 flex w-fit cursor-pointer items-center gap-2 text-[13px] text-mute hover:text-ink">
+        <input
+          type="checkbox" className="size-4" checked={compare}
+          onChange={(e) => onChange(setPresetVary(draft, e.target.checked ? [first, ...(second ? [second] : [])] : null))}
+        />
+        Сравнить стили
+      </label>
+    </FormRow>
   )
 }
