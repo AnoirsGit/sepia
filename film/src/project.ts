@@ -26,16 +26,17 @@ export function mediaFile(dir: string, name: string): string | null {
   return realpathSync(file);
 }
 
-export async function loadProject(film: Film, dir?: string): Promise<Project> {
+/** audio — где озвучка; по умолчанию audio/ папки ролика, null — озвучки нет (набор ещё не говорил). */
+export async function loadProject(film: Film, dir?: string, audio: string | null = dir ? path.join(dir, "audio") : null): Promise<Project> {
   const bad: string[] = [], tracks: Record<string, Track> = {}, clips: Record<string, number> = {}, loops: Record<string, number> = {};
   if (!dir) {
     for (const s of film.scenes) {
-      if (s.component) bad.push(`сцена ${s.id}: «component» — кадр из папки ролика, нужен --project`);
-      if (s.clip) bad.push(`сцена ${s.id}: «clip» — файл из папки ролика, нужен --project`);
-      if (/^(loop|image):/.test(s.background ?? "")) bad.push(`сцена ${s.id}: фон «${s.background}» лежит в папке ролика, нужен --project`);
-      if (s.beats?.some((b) => b.items.some((i) => i.type === "image"))) bad.push(`сцена ${s.id}: картинка лежит в папке ролика, нужен --project`);
+      if (s.component) bad.push(`сцена ${s.id}: «component» — кадр из папки ролика, нужен --project или набор`);
+      if (s.clip) bad.push(`сцена ${s.id}: «clip» — файл из папки ролика, нужен --project или набор`);
+      if (/^(loop|image):/.test(s.background ?? "")) bad.push(`сцена ${s.id}: фон «${s.background}» лежит в папке ролика, нужен --project или набор`);
+      if (s.beats?.some((b) => b.items.some((i) => i.type === "image"))) bad.push(`сцена ${s.id}: картинка лежит в папке ролика, нужен --project или набор`);
     }
-    if (film.look?.subsFont) bad.push("look: свой шрифт субтитров лежит в папке ролика, нужен --project");
+    if (film.look?.subsFont) bad.push("look: свой шрифт субтитров лежит в папке ролика, нужен --project или набор");
     if (bad.length) throw new FilmError(bad);
     return { tracks, code: false };
   }
@@ -59,14 +60,14 @@ export async function loadProject(film: Film, dir?: string): Promise<Project> {
   const code = existsSync(path.join(dir, "scenes/index.tsx"));
   if (!code && film.scenes.some((s) => s.component)) bad.push("в папке ролика нет scenes/index.tsx, а описание зовёт свои кадры");
 
-  const wordsFile = path.join(dir, "audio/words.json");
+  const wordsFile = audio ? path.join(audio, "words.json") : "";
   // у клипа свой звук: в озвучке у него бывают только слова — для субтитров
   let voice: Record<string, Voice> | undefined;
-  if (existsSync(wordsFile)) {
+  if (wordsFile && existsSync(wordsFile)) {
     const raw = JSON.parse(readFileSync(wordsFile, "utf8")) as W[] | Record<string, W[]>;
     voice = {};
     if (Array.isArray(raw)) {
-      const file = path.join(dir, "audio/voice.wav");
+      const file = path.join(audio!, "voice.wav");
       if (!existsSync(file)) throw new FilmError(["есть audio/words.json, но нет audio/voice.wav"]);
       const x = await pcm(file, 1);
       const spans = film.scenes.map((s) => raw.filter((w) => w.scene === s.id)).filter((ws) => ws.length).sort((a, b) => a[0]!.start - b[0]!.start);
@@ -76,7 +77,7 @@ export async function loadProject(film: Film, dir?: string): Promise<Project> {
         tracks[ws[0]!.scene!] = { pcm: cut, dur: cut.length / SR, words: ws.map((w) => ({ w: w.w, start: +(w.start - from).toFixed(3), end: +(w.end - from).toFixed(3) })) };
       });
     } else for (const [id, words] of Object.entries(raw)) {
-      const file = path.join(dir, `audio/${id}.wav`), scene = film.scenes.find((s) => s.id === id);
+      const file = path.join(audio!, `${id}.wav`), scene = film.scenes.find((s) => s.id === id);
       if (!scene) continue;
       if (scene.clip && !existsSync(file)) { voice[id] = { words, dur: words.at(-1)?.end ?? 0 }; continue; }
       if (!existsSync(file)) { bad.push(`сцена ${id}: слова озвучки есть, а audio/${id}.wav нет`); continue; }

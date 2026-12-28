@@ -33,7 +33,7 @@ export type Look = {
   accent?: string; opening?: boolean; frame?: boolean;
 };
 export type Film = {
-  film: 1; brand?: string; unit?: string; title: string; about?: string; chapters?: string[]; look?: Look;
+  film: 1; kit?: string; brand?: string; unit?: string; title: string; about?: string; chapters?: string[]; look?: Look;
   spell?: Record<string, string>; highlight?: string[]; scenes: Scene[];
 };
 
@@ -67,7 +67,7 @@ const fits = (kind: Kind, x: unknown): boolean => {
   return isObj(x) && Object.values(x).every((y) => typeof y === "string");
 };
 
-const FILM: Spec = { film: "any!", brand: "string", unit: "string", title: "string!", about: "string", chapters: "strings", look: "any", spell: "map", highlight: "strings", scenes: "any!" };
+const FILM: Spec = { film: "any!", kit: "string", brand: "string", unit: "string", title: "string!", about: "string", chapters: "strings", look: "any", spell: "map", highlight: "strings", scenes: "any!" };
 const LOOK: Spec = { subs: "boolean", subsSize: "number", subsColor: "string", subsWords: "number", subsFont: "string", lufs: "number", accent: "string", opening: "boolean", frame: "boolean" };
 const SCENE: Spec = { id: "string!", chapter: "number", title: "string", background: "string", say: "strings", beats: "any", component: "string", cues: "map", clip: "string", card: "boolean", hold: "number", opening: "boolean" };
 const ITEM: Record<string, Spec> = {
@@ -102,29 +102,37 @@ export const SUBS_COLORS: Record<string, string> = { yellow: "#ffd700", amber: "
 /** Путь не выходит из папки ролика: описание приходит и по сети. */
 const inside = (p: string) => p !== "" && !p.startsWith("/") && !p.includes("\\") && !p.split("/").some((x) => x === ".." || x === "");
 
-export function parseFilm(raw: unknown): Film {
-  const bad: string[] = [];
-  const say = (where: string, what: string) => bad.push(where ? `${where}: ${what}` : what);
-  const shape = (where: string, x: unknown, spec: Spec): x is Obj => {
-    if (!isObj(x)) { say(where, "нужен объект"); return false; }
-    for (const [k, v] of Object.entries(spec)) {
-      const need = v.endsWith("!"), kind = (need ? v.slice(0, -1) : v) as Kind;
-      if (x[k] === undefined) { if (need) say(where, `нет поля «${k}»`); }
-      else if (!fits(kind, x[k])) say(where, `поле «${k}» — ${WORD[kind]}`);
-    }
-    for (const k of Object.keys(x)) if (!(k in spec)) say(where, `лишнее поле «${k}»; есть: ${Object.keys(spec).join(", ")}`);
-    return true;
-  };
+/** Имя набора — имя папки, а не путь. */
+export const KIT_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
-  if (!shape("", raw, FILM)) throw new FilmError(bad);
-  if (raw.film !== 1) say("", "поле «film» — версия описания, сейчас это 1");
-  const look = raw.look ?? {};
-  if (shape("look", look, LOOK)) {
-    const range = (k: string, a: number, b: number) => { const n = look[k]; if (typeof n === "number" && (n < a || n > b)) say("look", `«${k}» — от ${a} до ${b}`); };
-    range("subsSize", 50, 200); range("subsWords", 0, 10); range("lufs", -24, -9);
-    if (typeof look.subsColor === "string" && !(look.subsColor in SUBS_COLORS) && !COLOR.test(look.subsColor)) say("look", `«subsColor» — ${Object.keys(SUBS_COLORS).join(", ")} или #rrggbb`);
-    if (typeof look.accent === "string" && !COLOR.test(look.accent)) say("look", "«accent» — цвет #rrggbb");
+type Say = (where: string, what: string) => void;
+function shape(say: Say, where: string, x: unknown, spec: Spec): x is Obj {
+  if (!isObj(x)) { say(where, "нужен объект"); return false; }
+  for (const [k, v] of Object.entries(spec)) {
+    const need = v.endsWith("!"), kind = (need ? v.slice(0, -1) : v) as Kind;
+    if (x[k] === undefined) { if (need) say(where, `нет поля «${k}»`); }
+    else if (!fits(kind, x[k])) say(where, `поле «${k}» — ${WORD[kind]}`);
   }
+  for (const k of Object.keys(x)) if (!(k in spec)) say(where, `лишнее поле «${k}»; есть: ${Object.keys(spec).join(", ")}`);
+  return true;
+}
+/** Вид ролика — в описании и в наборе один и тот же. Ошибки списком. */
+export function parseLook(look: unknown): string[] {
+  const bad: string[] = [], say: Say = (_, what) => bad.push(`look: ${what}`);
+  if (!shape(say, "look", look, LOOK)) return bad;
+  const range = (k: string, a: number, b: number) => { const n = look[k]; if (typeof n === "number" && (n < a || n > b)) say("look", `«${k}» — от ${a} до ${b}`); };
+  range("subsSize", 50, 200); range("subsWords", 0, 10); range("lufs", -24, -9);
+  if (typeof look.subsColor === "string" && !(look.subsColor in SUBS_COLORS) && !COLOR.test(look.subsColor)) say("look", `«subsColor» — ${Object.keys(SUBS_COLORS).join(", ")} или #rrggbb`);
+  if (typeof look.accent === "string" && !COLOR.test(look.accent)) say("look", "«accent» — цвет #rrggbb");
+  return bad;
+}
+
+export function parseFilm(raw: unknown): Film {
+  const bad: string[] = [], say: Say = (where, what) => bad.push(where ? `${where}: ${what}` : what);
+  if (!shape(say, "", raw, FILM)) throw new FilmError(bad);
+  if (raw.film !== 1) say("", "поле «film» — версия описания, сейчас это 1");
+  if (typeof raw.kit === "string" && !KIT_ID.test(raw.kit)) say("", "«kit» — имя набора: строчные латинские буквы, цифры и дефис");
+  if (raw.look !== undefined) bad.push(...parseLook(raw.look));
   const chapters = Array.isArray(raw.chapters) ? raw.chapters.length : 0;
   const scenes = raw.scenes;
   if (!Array.isArray(scenes) || !scenes.length) { say("", "«scenes» — непустой список сцен"); throw new FilmError(bad); }
@@ -132,7 +140,7 @@ export function parseFilm(raw: unknown): Film {
   const seen = new Set<string>();
   scenes.forEach((s: unknown, i) => {
     const where = `сцена ${isObj(s) && typeof s.id === "string" ? s.id : i + 1}`;
-    if (!shape(where, s, SCENE)) return;
+    if (!shape(say, where, s, SCENE)) return;
     if (typeof s.id === "string") {
       if (!/^[a-z0-9][a-z0-9-]*$/i.test(s.id)) say(where, "«id» — латиница, цифры и дефис: по нему называются файлы");
       if (seen.has(s.id)) say(where, "такой «id» уже есть");
@@ -153,7 +161,7 @@ export function parseFilm(raw: unknown): Film {
     if (!Array.isArray(s.beats) || !s.beats.length) { say(where, "«beats» — непустой список ступеней"); return; }
     s.beats.forEach((b: unknown, j: number, all: unknown[]) => {
       const wb = `${where}, ступень ${j + 1}`;
-      if (!shape(wb, b, { until: "at", items: "any!" })) return;
+      if (!shape(say, wb, b, { until: "at", items: "any!" })) return;
       if (b.until === undefined && j < all.length - 1) say(wb, "нет «until»: непонятно, на каких словах встаёт следующая ступень");
       if (b.until !== undefined && j === all.length - 1) say(wb, "у последней ступени «until» не нужен: она стоит до конца сцены");
       if (!Array.isArray(b.items) || !b.items.length) { say(wb, "«items» — непустой список деталей"); return; }
@@ -161,7 +169,7 @@ export function parseFilm(raw: unknown): Film {
         const wi = `${wb}, деталь ${k + 1}`;
         if (!isObj(it) || typeof it.type !== "string" || !(it.type in ITEM)) { say(wi, `«type» — ${ITEM_TYPES.join(", ")}`); return; }
         const wt = `${wi} (${it.type})`;
-        shape(wt, it, { type: "string!", at: "at", until: "at", ...ITEM[it.type] });
+        shape(say, wt, it, { type: "string!", at: "at", until: "at", ...ITEM[it.type] });
         if (it.type === "text" && it.size !== undefined && !["s", "m", "l"].includes(String(it.size))) say(wt, "«size» — s, m или l");
         if (it.type === "image" && typeof it.src === "string" && !inside(it.src)) say(wt, "«src» — путь внутри media/ ролика");
         const part = PARTS[it.type], list = part ? it[part.field] : undefined;
@@ -170,7 +178,7 @@ export function parseFilm(raw: unknown): Film {
         if (list.length > part.max) say(wt, `«${part.field}» — не больше ${part.max}: остальное в кадре не прочесть`);
         list.forEach((p: unknown, n: number) => {
           const wp = `${wt}, ${part.field} ${n + 1}`;
-          if (!shape(wp, p, part.spec)) return;
+          if (!shape(say, wp, p, part.spec)) return;
           if (p.mark !== undefined && p.mark !== "ok" && p.mark !== "fail") say(wp, "«mark» — ok или fail");
         });
         if (it.type === "code" && typeof it.text === "string") {

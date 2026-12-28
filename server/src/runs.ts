@@ -179,7 +179,7 @@ export function reasonOf(r: Pick<RunRow, 'status' | 'position' | 'last_event'>):
     return clock ? `жду ComfyUI: не отвечает с ${clock}` : 'жду ComfyUI: не отвечает'
   }
   if (type === 'run.waiting_memory') return rest.join('|') || 'жду память карты' // фраза воркера: сколько нужно и сколько свободно
-  return (r.position ?? 1) > 1 ? `жду очереди: впереди ${r.position! - 1}` : 'жду свободную карту'
+  return (r.position ?? 1) > 1 ? `жду очереди: впереди ${r.position! - 1}` : 'следующий в очереди'
 }
 
 /** Команда для показа: значения переменных наружу не идут — очередь видна и из тейлнета. */

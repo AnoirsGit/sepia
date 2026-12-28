@@ -28,12 +28,22 @@ export function nodesText(run: Pick<Run, 'nodes'>): string {
   return n ? `изменено в нодах: ${n}` : ''
 }
 
+/** Имя из описания, если на входе JSON: «Воркер умер посреди шага» — иначе все такие прогоны в ленте одинаковы. */
+function documentTitle(run: Run, pipeline: Pipeline | undefined): string {
+  const p = pipeline?.params.find((x) => x.json), text = p && run.params[p.name]
+  if (typeof text !== 'string') return ''
+  try {
+    const t = (JSON.parse(text) as { title?: unknown } | null)?.title
+    return typeof t === 'string' ? t.trim().slice(0, 80) : ''
+  } catch { return '' }
+}
+
 export function runHeading(run: Run, pipeline: Pipeline | undefined): { what: string; who: string; extra: string; loras: string } {
   const what = pipeline ? withVariant(pipeline.title, pipeline) : run.pipelineId
   const eachParam = pipeline?.each ? pipeline.params.find((x) => x.name === pipeline.each!.param) : undefined
   const n = run.items.length || run.steps
   // Один файл — его имя («cafe.png»), несколько — число файлов; сиды — «3 сида».
-  const who = !eachParam ? '' : eachParam.type === 'seed' ? eachWord('seed', n) : n === 1 ? itemLabel(run.itemNames, run.items[0] ?? null) : eachWord(eachParam.type, n)
+  const who = !eachParam ? documentTitle(run, pipeline) : eachParam.type === 'seed' ? eachWord('seed', n) : n === 1 ? itemLabel(run.itemNames, run.items[0] ?? null) : eachWord(eachParam.type, n)
   let extra = ''
   if (run.vary) {
     const p = run.vary.param

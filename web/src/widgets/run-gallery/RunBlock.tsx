@@ -14,7 +14,7 @@ const joinHeading = (h: { who: string; extra: string; loras: string }) => [h.ext
 /** Блок прогона в ленте: заголовок, при необходимости ход со временем «ещё ~6 мин», и ряды крупных превью. */
 export function RunBlock({ detail, pipeline, onChanged, starredOnly }: { detail: RunDetail; pipeline: Pipeline | undefined; onChanged: () => void; starredOnly?: boolean }) {
   const { run } = detail
-  const h = runHeading(run, pipeline)
+  const h = runHeading(run, pipeline), rest = joinHeading(h)
   const active = run.status === 'running' || run.status === 'cancelling'
   const pct = run.steps ? Math.round((run.doneSteps / run.steps) * 100) : 0
   const gpu = gpuTotal(detail) || run.spentCredits
@@ -23,7 +23,7 @@ export function RunBlock({ detail, pipeline, onChanged, starredOnly }: { detail:
     <article className="card" aria-label={`${h.what} ${h.who}`}>
       <header className={`card-head relative ${active ? '!border-b-0' : ''}`}>
         <Link to={`/runs/${run.id}`} className="min-w-[45%] flex-1 basis-0 truncate text-[14px] font-medium underline-offset-4 hover:underline">
-          {h.what}<span className="font-normal text-mute"> · {joinHeading(h)}</span>
+          {h.what}{rest && <span className="font-normal text-mute"> · {rest}</span>}
         </Link>
         {/* На телефоне состояние уходит строкой ниже, а «Стоп» и меню остаются справа от названия. */}
         <div className="order-last flex basis-full flex-wrap items-center gap-x-3 gap-y-1 sm:order-none sm:basis-auto">
