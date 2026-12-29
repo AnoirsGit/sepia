@@ -23,10 +23,11 @@ export function shift(all: Float64Array, part: Float64Array, at: number): number
   return (lag * HOP * 1000) / RATE;
 }
 
-export async function inspect(file: string, tl: Timeline, project: Project, draft: boolean): Promise<Report> {
+/** silent — в ролик не легло ни одной дорожки (так сказала сборка звука): мерить громкость нечего. */
+export async function inspect(file: string, tl: Timeline, project: Project, draft: boolean, silent: boolean): Promise<Report> {
   const p = await probe(file), k = draft ? 0.5 : 1, [W, H] = tl.format === "9x16" ? [1080 * k, 1920 * k] : [1920 * k, 1080 * k];
   const { stderr } = await exec("ffmpeg", ["-hide_banner", "-nostats", "-threads", "4", "-i", file, "-vf", "blackdetect=d=0.2:pix_th=0.04,freezedetect=n=0.0002:d=3", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"]);
-  const loud = readLoud(stderr), silent = !Object.keys(project.tracks).length && !tl.scenes.some((s) => s.clip), checks: Check[] = [];
+  const loud = readLoud(stderr), checks: Check[] = [];
   const add = (name: string, ok: boolean, value: string) => checks.push({ name, ok, value });
   add("размер", p.width === W && p.height === H, `${p.width}×${p.height}`);
   add("частота", Math.abs(p.fps - FPS) < 0.01, `${p.fps.toFixed(2)} к/с`);

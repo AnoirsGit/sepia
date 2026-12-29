@@ -88,14 +88,14 @@ export async function render(film: Film, project: Project, o: RenderOptions): Pr
     log(`шкала: сцен ${tl.scenes.length}, ${tl.total.toFixed(1)} с, ${tl.format}${jobs.length - todo.length ? `, готовых кусков ${jobs.length - todo.length}` : ""}`);
     if (todo.length) await draw(tl, todo, { work, project, draft: o.draft, log, ...(o.signal ? { signal: o.signal } : {}) });
 
-    const { file: sound } = await makeSound(tl, project, parts);
+    const { file: sound, loud } = await makeSound(tl, project, parts);
     const list = path.join(parts, "list.txt"), video = path.join(o.out, "video.mp4"), raw = path.join(parts, "video.part.mp4");
     writeFileSync(list, jobs.map((j) => `file '${j.file.replaceAll("'", "'\\''")}'`).join("\n"));
     await ffmpeg("-f", "concat", "-safe", 0, "-i", list, "-i", sound, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", tl.total.toFixed(4), "-movflags", "+faststart", raw);
     copyFileSync(raw, video); rmSync(raw);
     writeFileSync(path.join(o.out, "video.srt"), srt(words));
     await sheet(video, tl, path.join(o.out, "sheet.jpg"));
-    const report = await inspect(video, tl, project, o.draft);
+    const report = await inspect(video, tl, project, o.draft, loud === null);
     writeFileSync(path.join(o.out, "report.json"), JSON.stringify(report, null, 2) + "\n");
     return report;
   } finally {

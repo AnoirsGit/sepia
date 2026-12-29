@@ -63,3 +63,14 @@ export const scenes = { Own };
   const again = go();
   assert.equal(again.status, 0, again.stderr); assert.match(again.stdout, /готовых кусков 2/); assert.doesNotMatch(again.stdout, /кадры \d/);
 });
+test("клип без звука — не ошибка: ролик без голоса с ним проходит приёмку", { skip: live ? false : "нет ffmpeg или браузера Remotion", timeout: 240000 }, () => {
+  const p = path.join(dir, "немой клип"), f = path.join(p, "film.json"), out = path.join(dir, "out-mute");
+  mkdirSync(path.join(p, "media"), { recursive: true });
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=960x540:r=30:d=1", "-pix_fmt", "yuv420p", path.join(p, "media/mute.mp4")]);
+  writeFileSync(f, JSON.stringify({ film: 1, title: "Проба", look: { opening: false }, scenes: [{ id: "c", clip: "mute.mp4" }, film.scenes[0]], chapters: film.chapters }));
+  const r = run("render", "--film", f, "--project", p, "--out", out, "--draft");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const report = JSON.parse(readFileSync(path.join(out, "report.json"), "utf8")) as { ok: boolean; lufs: number | null; checks: { name: string }[] };
+  assert.equal(report.ok, true); assert.equal(report.lufs, null);
+  assert.ok(!report.checks.some((c) => c.name === "громкость"));
+});
