@@ -167,8 +167,6 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   const chaos = opts.chaos ?? { died: 0.05, unknown: 0.06 }
   const recs = new Map<string, Rec>()
   const subs = new Set<{ runId: string; lastId: number; cb: (e: RunEvent) => void; onState?: (s: 'open' | 'reconnecting') => void }>()
-  // Прогоны, которые воркер не берёт: показывают «некому взять» и зависшую сверку всегда, а не по случаю.
-  const parked = new Set<string>()
   // ——— исполнитель (шаг 3): ComfyUI в подделке «спит, пока не нужен», запускается за пару секунд, пауза держит прогоны ———
   // `?exec=starting|sleeping|held|external|failed|offline` в адресе задаёт начальное состояние: так его видно без ожидания.
   const forced = (() => { try { return new URLSearchParams(globalThis.location?.search ?? '').get('exec') as ExecutorState | null } catch { return null } })()
@@ -401,10 +399,9 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   }
 
   function renumber() {
-    // Место в очереди: идущий прогон — 1-й, дальше по времени постановки (как на макете в docs/ui.md).
-    const running = [...recs.values()].filter((r) => (r.run.status === 'running' || r.run.status === 'cancelling') && !parked.has(r.run.id)).length
-    const queued = [...recs.values()].filter((r) => r.run.status === 'queued' && !parked.has(r.run.id)).sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt))
-    queued.forEach((r, i) => { r.run.position = running + i + 1 })
+    // Место считается среди ждущих, по времени постановки: идущий прогон в него не входит — как у настоящего сервера (runs.ts).
+    const queued = [...recs.values()].filter((r) => r.run.status === 'queued').sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt))
+    queued.forEach((r, i) => { r.run.position = i + 1 })
     for (const r of recs.values()) if (r.run.status !== 'queued') r.run.position = null
     // Пока ComfyUI не готов, у ждущего прогона причина — про карту, а не про очередь (как у настоящего сервера).
     const holdWhy = ex.state === 'held' ? `пауза до ${new Date(ex.holdUntil!).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}` : ex.state === 'sleeping' || ex.state === 'starting' || ex.state === 'failed' ? `жду ComfyUI: ${REASONS[ex.state]}` : null
@@ -488,12 +485,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r6, 'run.cancelled', { spent: 6 }, t - 129 * min + 3000)
 
     // Состояния настоящего движка (docs/ui.md): всегда на виду, не по случаю. Воркер их не трогает.
-    // 1) Некому взять: в очереди давно, воркер не запущен. Причину кладём в `error` — отдельного поля в Run нет.
-    const r7 = makeRec('upscale', { model: '4x-UltraSharp.pth' }, ['x1.png', 'x2.png'], t - 20 * min, 'queued')
-    r7.run.error = 'обработчик выключен'
-    emit(r7, 'run.queued', {}, t - 20 * min)
-    parked.add(r7.run.id)
-    // 2) Шаг unknown: ответ потерялся, сверка не помогла.
+    // 1) Шаг unknown: ответ потерялся, сверка не помогла.
     const r8 = makeRec('product-scene', { image: 'tube.png', prompt: 'камень, вода, холодный свет', width: 1024, height: 1280 }, [21, 22, 23], t - 6 * min, 'failed')
     r8.run.attempt = 2
     emit(r8, 'run.queued', {}, t - 6 * min)
@@ -509,7 +501,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     // Карта одна — активный прогон один: прогон с неизвестным шагом остановлен до ручной проверки, а не «идёт».
     r8.run.error = 'исход одной картинки неизвестен — нужна ручная проверка'
     emit(r8, 'run.failed', { error: r8.run.error }, t - 2 * min)
-    // 3) Готово частично: 4 из 5, один шаг упал.
+    // 2) Готово частично: 4 из 5, один шаг упал.
     const r9 = makeRec('upscale', { model: '4xLSDIR.pth' }, ['p1.png', 'p2.png', 'p3.png', 'p4.png', 'p5.png'], t - 25 * min, 'failed')
     r9.run.attempt = 1; r9.run.error = 'одна картинка не получилась: файл повреждён'
     emit(r9, 'run.queued', {}, t - 25 * min)
@@ -594,13 +586,13 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
 
   function tick() {
     // «Если не запущен даже комфи — чтобы запускался»: работа в очереди будит спящий ComfyUI (в настоящей sepia это делает gate).
-    if (ex.state === 'sleeping' && [...recs.values()].some((r) => r.run.status === 'queued' && !parked.has(r.run.id))) { setEx('starting'); ex.startsAt = now() + 4000 }
+    if (ex.state === 'sleeping' && [...recs.values()].some((r) => r.run.status === 'queued')) { setEx('starting'); ex.startsAt = now() + 4000 }
     if (ex.state === 'starting' && ex.startsAt != null && now() >= ex.startsAt) { setEx('ready'); ex.startsAt = null }
     for (const rec of recs.values()) if (rec.run.status === 'cancelling') finalizeCancel(rec)
 
-    let active = [...recs.values()].find((r) => r.run.status === 'running' && !parked.has(r.run.id))
+    let active = [...recs.values()].find((r) => r.run.status === 'running')
     if (!active && (ex.state === 'ready' || ex.state === 'external')) {
-      active = [...recs.values()].filter((r) => r.run.status === 'queued' && !parked.has(r.run.id)).sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt))[0]
+      active = [...recs.values()].filter((r) => r.run.status === 'queued').sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt))[0]
       if (active) {
         active.run.status = 'running'
         active.run.attempt += 1
@@ -735,21 +727,21 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const list = [...recs.values()]
       const mine = (r: Rec, status: ComfyJob['status'], i: number): ComfyJob => ({ id: `${r.run.id}-${i}`, status, source: 'sepia', createdAt: r.run.createdAt, runId: r.run.id, seq: Math.min(r.run.doneSteps + 1, r.steps.length) })
       const running: ComfyJob[] = ex.state === 'ready' || ex.state === 'external'
-        ? list.filter((r) => r.run.status === 'running' && !parked.has(r.run.id)).map((r, i) => {
+        ? list.filter((r) => r.run.status === 'running').map((r, i) => {
           const max = 20; const value = Math.floor((now() / 1000) % max)
           return { ...mine(r, 'running', i), progress: { value, max, percent: Math.round((value / max) * 100) } }
         })
         : []
       if (ex.state === 'external' && !running.length) running.push({ id: 'foreign-1', status: 'running', source: 'чужая', createdAt: new Date(now() - 90_000).toISOString() })
-      const pending: ComfyJob[] = list.filter((r) => r.run.status === 'queued' && !parked.has(r.run.id)).sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt)).map((r, i) => mine(r, 'pending', i))
+      const pending: ComfyJob[] = list.filter((r) => r.run.status === 'queued').sort((a, b) => a.run.createdAt.localeCompare(b.run.createdAt)).map((r, i) => mine(r, 'pending', i))
       if (ex.state === 'ready' || ex.state === 'external') pending.splice(Math.min(1, pending.length), 0, { id: 'foreign-2', status: 'pending', source: 'чужая', createdAt: new Date(now() - 30_000).toISOString() })
       return { state: ex.state, at: new Date(now()).toISOString(), running, pending: ex.state === 'ready' || ex.state === 'external' ? pending : [] }
     },
 
     async gpu(): Promise<GpuStatus> {
       const list = [...recs.values()]
-      const running = list.filter((r) => (r.run.status === 'running' || r.run.status === 'cancelling') && !parked.has(r.run.id)).length
-      const pending = list.filter((r) => r.run.status === 'queued' && !parked.has(r.run.id)).length
+      const running = list.filter((r) => r.run.status === 'running' || r.run.status === 'cancelling').length
+      const pending = list.filter((r) => r.run.status === 'queued').length
       return {
         comfy: 'up', device: 'RTX 5060 Ti', vramTotalMb: 16384,
         vramFreeMb: running ? 2100 + Math.round(rng() * 300) : 15100,

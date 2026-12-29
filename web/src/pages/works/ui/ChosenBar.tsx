@@ -66,7 +66,7 @@ export function ChosenBar({ chosen, tasks, pipelines, onStar, onClear }: { chose
           <button type="button" onClick={onClear} aria-label="Снять выбор" title="Снять выбор (Esc)" className="btn btn-plain btn-icon sm:order-last"><IconClose /></button>
           <button type="button" onClick={() => void download(chosen)} className={b}><IconDownload />Скачать</button>
           {starrable.length > 0 && <button type="button" onClick={() => onStar(starrable, !allStarred)} className={b}><IconStar filled={allStarred} />{allStarred ? 'Убрать звезду' : 'Отметить'}</button>}
-          {first ? <Link to={nextPath(first, chosen)} className={b}><TaskIcon id={first.id} size={16} />{ABOUT[first.id].verb}…</Link> : <button type="button" disabled className={`${b} max-sm:hidden`}>Дальше</button>}
+          {first ? <Link to={nextPath(first, chosen)} className={b}><TaskIcon id={first.id} size={16} />{first.label}…</Link> : <button type="button" disabled className={`${b} max-sm:hidden`}>Дальше</button>}
           {pair && ('to' in pair ? <Link to={pair.to} className={b}><IconCompare />Сравнить</Link> : <button type="button" disabled className={`${b} max-sm:hidden`}><IconCompare />Сравнить</button>)}
           {(rest.length > 0 || run) && (
             <div ref={box} className="relative">
@@ -76,7 +76,7 @@ export function ChosenBar({ chosen, tasks, pipelines, onStar, onClear }: { chose
                   {rest.map((t) => (
                     <Link key={t.id} to={nextPath(t, chosen)} className="menu-item !py-1.5">
                       <span className="text-mute"><TaskIcon id={t.id} size={18} /></span>
-                      <span className="min-w-0"><span className="block">{ABOUT[t.id].verb}</span><span className="block truncate text-[12px] text-mute">{ABOUT[t.id].phrase}</span></span>
+                      <span className="min-w-0"><span className="block">{t.label}</span><span className="block truncate text-[12px] text-mute">{ABOUT[t.id].phrase}</span></span>
                     </Link>
                   ))}
                   {run && <Link to={`/runs/${run}`} className={`menu-item ${rest.length ? 'mt-1 border-t border-line' : ''}`}><span className="text-mute"><IconQueue size={18} /></span>Как это сделано</Link>}

@@ -44,7 +44,7 @@ describe('файл самого ComfyUI', () => {
 describe('чем сделано', () => {
   it('апскейл: задача словом, модель — тем же именем, что под картинкой, и её файл', () => {
     const i = stepInfo(run('upscale', { params: { model: '4x-UltraSharp.pth' } }), step(), by('upscale'), tasks)
-    expect(i.task).toBe('Увеличить')
+    expect(i.task).toBe('Апскейл фото')
     expect(i.model).toBe('×4, резкий')
     expect(i.style).toBeNull()
     expect(i.texts).toEqual([])
@@ -60,7 +60,7 @@ describe('чем сделано', () => {
   })
   it('стиль: подпись набора, его подсказка, LoRA с силой, «насколько менять» — подписью поля', () => {
     const i = stepInfo(run('krea2-i2i', { vary: { param: 'preset', values: ['watercolor'] } }), step({ variant: 'watercolor' }), by('krea2-i2i'), tasks)
-    expect(i.task).toBe('Перерисовать')
+    expect(i.task).toBe('Стиль')
     expect(i.model).toBe('Krea 2 · PN')
     expect(i.style).toBe('Акварель')
     expect(i.loras).toEqual([{ label: 'krea2_softwatercolor', value: '1' }])
@@ -93,7 +93,7 @@ describe('чем сделано', () => {
   })
   it('галочка модели — словами', () => {
     const i = stepInfo(run('krea2-face'), step(), by('krea2-face'), tasks)
-    expect(i.task).toBe('Перерисовать')
+    expect(i.task).toBe('Стиль')
     expect(row(i.params, 'Доводить лица')).toBe('да')
   })
   it('товар в сцене: сид — у шага, фото товара — исходником, а не строкой с именем файла', () => {
@@ -154,7 +154,7 @@ describe('сведения о файле', () => {
 describe('дальше', () => {
   it('задачи, которые возьмут этот файл; у каждой ссылка с самим файлом', () => {
     const next = nextTasks(tasks, P, { root: 'outputs', path: 'проба/a.png', kind: 'image' })
-    expect(next.map((n) => n.verb)).toEqual(['Увеличить', 'Перерисовать', 'Поставить в сцену'])
+    expect(next.map((n) => n.label)).toEqual(['Апскейл фото', 'Стиль', 'Товар в сцене'])
     expect(new URLSearchParams(next[0]!.to.slice(2)).get('pc')).toBe('outputs/проба/a.png')
   })
   it('файла нет — предлагать нечего', () => expect(nextTasks(tasks, P, null)).toEqual([]))

@@ -17,9 +17,9 @@ export function capacity(p: Pipeline): number {
 
 /**
  * Куда ведёт «Повторить с другими настройками»: в панель задания на главной. Она знает и задачи без файла, поэтому
- * адрес один на все пайплайны.
+ * адрес один на все пайплайны. `part` — не весь прогон: одна картинка (номер шага) или только то, что не вышло.
  */
-export const repeatPath = (runId: string): string => `/?repeat=${runId}`
+export const repeatPath = (runId: string, part?: number | 'failed'): string => `/?repeat=${runId}${part === undefined ? '' : `&part=${part}`}`
 
 /** Подходит ли пайплайн к загруженным файлам: вид совпал и столько он за раз возьмёт. */
 export function accepts(p: Pipeline, kind: 'image' | 'video', count: number): boolean {

@@ -14,6 +14,7 @@ import { useLightbox, type LbCandidate, type LbFile } from '../model/store'
 import { useComfyMeta } from '../model/useComfyMeta'
 import { useSize } from '../model/useSize'
 import { useStep } from '../model/useStep'
+import { STEP, useZoom } from '../model/useZoom'
 import { InfoPanel, isLong } from './InfoPanel'
 import { Stage, WipeButton } from './Stage'
 import { Thumbs } from './Thumbs'
@@ -41,8 +42,9 @@ async function flipStar() {
 }
 
 /**
- * ← → варианты, ↑ ↓ файлы, пробел (держать) — оригинал, C — «до / после», F — отметка, Esc — по одному слою. На узком
- * экране касание прячет панели, смахивание листает, сведения выезжают снизу. Вокруг картинки темно в обеих темах.
+ * ← → варианты, ↑ ↓ файлы, пробел (держать) — оригинал, C — «до / после», F — отметка, + − 0 1 — масштаб, Esc — по одному
+ * слою. На узком экране касание прячет панели, смахивание листает, щипок приближает, сведения выезжают снизу. Вокруг
+ * картинки темно в обеих темах.
  */
 function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
   const { files, pos, close: shut, setPos } = useLightbox()
@@ -83,6 +85,7 @@ function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
   const size = cand.media?.width && cand.media.height ? { width: cand.media.width, height: cand.media.height } : own
   const canWipe = !!before && cand.kind === 'image'
   const wiping = wipe && canWipe
+  const zoom = useZoom({ size, still: cand.kind === 'image', file: pos.file, biggest: Math.max(size?.width ?? 0, ...file.candidates.map((c) => c.media?.width ?? 0)) })
 
   const result = found?.step.result ?? null
   const facts = factRows({
@@ -92,6 +95,10 @@ function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
   // Вход с этого ПК уже знает своё место: «fs:<корень>/<путь>». У загруженного места для человека нет.
   const path = cand.path || (isOrig && file.name.startsWith('fs:') ? file.name.slice(3) : null)
   const runId = found?.run.id ?? cand.star?.runId ?? null
+  // Повторяют то, на что смотрят: одну картинку, а не весь прогон из ста. У оригинала шага нет — тогда прогон целиком.
+  const repeat = runId && !found?.run.command ? repeatPath(runId, found?.step.seq ?? cand.star?.seq) : null
+  const source = info?.source ?? (isOrig && file.candidates.length > 1 ? file.name : null)
+  const all = source ? `/compare/file/${encodeURIComponent(source)}` : null
   const place = whereText(files, pos)
   const where = isOrig ? place : [cand.label, place].filter(Boolean).join(' · ')
   const textOpen = !!info?.texts.some((t) => t.label === text && isLong(t.text))
@@ -101,8 +108,9 @@ function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
   const toFile = (k: 'up' | 'down') => (move(pos, files, k).file === pos.file ? null : () => go(k))
 
   // Клавиши слушаем один раз, а смотрим на то, что на экране сейчас.
-  const now = useRef({ help, text: textOpen, sheet, wipe: wiping, canWipe })
-  now.current = { help, text: textOpen, sheet, wipe: wiping, canWipe }
+  const now = useRef({ help, text: textOpen, sheet, zoom: !zoom.fitted, wipe: wiping, canWipe })
+  now.current = { help, text: textOpen, sheet, zoom: !zoom.fitted, wipe: wiping, canWipe }
+  const { by, fit, full } = zoom
   useEffect(() => {
     let tabbed = false // до кнопки дошли клавишей Tab: тогда пробел нажимает её, а не показывает оригинал
     const down = (e: KeyboardEvent) => {
@@ -114,10 +122,13 @@ function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
         if (top === 'help') setHelp(false)
         else if (top === 'text') setText(null)
         else if (top === 'sheet') hideSheet()
+        else if (top === 'zoom') fit()
         else setWipe(false)
         return
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return // Ctrl+C — это «скопировать», а не «до / после»
+      // Под просмотром может лежать окно сравнения. У него на эти же клавиши свои дела, и меняло бы оно стороны вслепую.
+      e.stopPropagation()
       const k = keyOf(e.key)
       if (k) { e.preventDefault(); go(k); return }
       if (e.key === ' ') {
@@ -127,9 +138,14 @@ function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
         return
       }
       const act = actionKey(e.key)
-      if (!act || e.repeat) return
+      if (!act) return
       e.preventDefault()
-      if (act === 'star') void flipStar()
+      if (act === 'in') by(STEP) // держат — приближаем дальше
+      else if (act === 'out') by(1 / STEP)
+      else if (e.repeat) return
+      else if (act === 'fit') fit()
+      else if (act === 'full') full()
+      else if (act === 'star') void flipStar()
       else if (now.current.canWipe) setWipe((v) => !v)
     }
     const up = (e: KeyboardEvent) => { if (e.key === ' ') setHold(false) }
@@ -141,7 +157,7 @@ function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
     window.addEventListener('blur', release)
     window.addEventListener('pointerdown', mouse, true)
     return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up); window.removeEventListener('blur', release); window.removeEventListener('pointerdown', mouse, true) }
-  }, [go])
+  }, [go, by, fit, full])
 
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null
@@ -169,12 +185,12 @@ function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
 
   const bars = chrome ? '' : 'pointer-events-none opacity-0'
   const starred = !!cand.star?.starred
-  const keys: Array<[string, string]> = [['← →', 'другой вариант'], ...(files.length > 1 ? [['↑ ↓', 'другой файл'] as [string, string]] : []), ...(before ? [['Пробел', 'держать — оригинал'] as [string, string]] : []), ...(canWipe ? [['C', 'до / после'] as [string, string]] : []), ...(cand.star ? [['F', 'отметить'] as [string, string]] : []), ['Esc', 'закрыть']]
+  const keys: Array<[string, string]> = [['← →', 'другой вариант'], ...(files.length > 1 ? [['↑ ↓', 'другой файл'] as [string, string]] : []), ...(before ? [['Пробел', 'держать — оригинал'] as [string, string]] : []), ...(canWipe ? [['C', 'до / после'] as [string, string]] : []), ...(cand.star ? [['F', 'отметить'] as [string, string]] : []), ...(zoom.can ? [['+ −', 'ближе, дальше — или колесо'], ['0', 'вписать'], ['1', '100%; двойной щелчок — ближе']] as Array<[string, string]> : []), ['Esc', zoom.fitted ? 'закрыть' : 'вписать']]
 
   return (
     <div ref={root} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Просмотр: ${file.title}`} className="fixed inset-0 z-[60] overflow-hidden bg-stage text-white outline-none">
       <Stage
-        title={file.title} cand={cand} before={before} size={size} hold={hold} wipe={wiping} chrome={chrome}
+        title={file.title} cand={cand} before={before} zoom={zoom} hold={hold} wipe={wiping} chrome={chrome}
         prev={pos.cand > 0} next={pos.cand < file.candidates.length - 1}
         go={go} onWipe={() => setWipe((v) => !v)} onMiss={close} onTap={() => setChrome((v) => !v)}
       />
@@ -211,7 +227,7 @@ function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
       <InfoPanel
         ref={panel} file={file} cand={cand} at={pos.cand} where={where} info={info} facts={facts} path={path} next={next}
         download={{ url: cand.url, name: downloadName(cand.path, file.title, cand.url) }}
-        runPath={runId && here !== `/runs/${runId}` ? `/runs/${runId}` : null} repeat={runId && !found?.run.command ? repeatPath(runId) : null}
+        runPath={runId && here !== `/runs/${runId}` ? `/runs/${runId}` : null} repeat={repeat} comparePath={all && here !== all ? all : null}
         sheet={sheet} openText={text} onText={setText} onPick={(i) => setPos({ file: pos.file, cand: i })}
         onFile={files.length > 1 ? { up: toFile('up'), down: toFile('down') } : null}
         onStar={cand.star ? () => void flipStar() : null} onClose={close} onHide={hideSheet} onLeave={leave}

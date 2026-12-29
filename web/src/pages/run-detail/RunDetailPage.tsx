@@ -8,6 +8,7 @@ import { runLeft } from '@/entities/executor/lib/queue'
 import { RunStatusBadge } from '@/entities/run/ui/RunStatusBadge'
 import { runTitle } from '@/entities/run/lib/summary'
 import { attemptNumber, isFinished, isPartial } from '@/entities/run/lib/status'
+import { FAILURE_ADVICE } from '@/entities/run/lib/failure'
 import { dayTitle } from '@/entities/run/lib/rows'
 import { ContactSheet } from '@/features/contact-sheet/ui/ContactSheet'
 import { buildFiles } from '@/features/compare/lib/files'
@@ -91,7 +92,8 @@ export function RunDetailPage() {
 
   const { run } = detail
   const p = pipelineById(pipelines, run.pipelineId)
-  const failedStep = detail.steps.find((s) => s.status === 'failed')
+  const failedStep = detail.steps.find((s) => s.status === 'failed') ?? detail.steps.find((s) => s.status === 'unknown')
+  const lost = detail.steps.filter((s) => s.status !== 'succeeded' && s.status !== 'skipped')
   const finished = isFinished(run.status)
   const results = detail.steps.filter((s) => s.result)
   // «Сравнить» есть, когда у прогона по файлам готов хоть один результат: тогда есть что класть рядом с оригиналом.
@@ -157,7 +159,9 @@ export function RunDetailPage() {
       {run.status === 'failed' && (
         <div className="mt-4"><Notice tone="error">
           {isPartial(run) ? <>Готово <span className="num">{run.doneSteps} из {run.steps}</span>, остальное не вышло: {reason}. Готовое осталось.</> : <>Не получилось: {reason}.</>}{' '}
+          {failedStep?.failure && FAILURE_ADVICE[failedStep.failure]}{' '}
           <Link to="#steps" className="underline underline-offset-4">Как шёл прогон</Link>
+          {!run.command && lost.length > 0 && lost.length < detail.steps.length && <span className="mt-2.5 block"><Link to={repeatPath(run.id, 'failed')} className="btn text-ink">Повторить только неудавшееся</Link></span>}
         </Notice></div>
       )}
       {run.status === 'cancelled' && <div className="mt-4"><Notice>{run.spentCredits > 0 ? <>Остановлено. Карта успела отработать <span className="num">{formatDuration(run.spentCredits)}</span>, готовое осталось.</> : 'Остановлено. Карта на этот прогон не потрачена.'}</Notice></div>}

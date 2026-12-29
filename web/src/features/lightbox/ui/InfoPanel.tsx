@@ -2,7 +2,7 @@ import { useEffect, useState, type MouseEvent, type ReactNode, type Ref } from '
 import { Link } from 'react-router'
 import { TaskIcon } from '@/entities/task/ui/TaskIcon'
 import { originalUrl } from '@/shared/api'
-import { IconChevronDown, IconChevronRight, IconChevronUp, IconClose, IconDownload, IconRepeat, IconStar } from '@/shared/ui/icons'
+import { IconChevronDown, IconChevronRight, IconChevronUp, IconClose, IconCompare, IconDownload, IconRepeat, IconStar } from '@/shared/ui/icons'
 import { SafeImg, SafeVideo } from '@/shared/ui/SafeMedia'
 import { copyText } from '../lib/copy'
 import type { InfoRow, InfoText, NextTask, StepInfo } from '../lib/stepInfo'
@@ -53,12 +53,13 @@ function TextBlock({ t, open, onOpen }: { t: InfoText; open: boolean; onOpen: ()
  * Панель просмотра: что это, чем сделано и что дальше. На широком экране стоит справа от картинки, на узком выезжает
  * снизу по «Подробнее». Кнопки прибиты к низу: до них не надо листать.
  */
-export function InfoPanel({ ref, file, cand, at, where, info, facts, path, next, download, runPath, repeat, sheet, openText, onText, onPick, onFile, onStar, onClose, onHide, onLeave }: {
+export function InfoPanel({ ref, file, cand, at, where, info, facts, path, next, download, runPath, repeat, comparePath, sheet, openText, onText, onPick, onFile, onStar, onClose, onHide, onLeave }: {
   ref: Ref<HTMLElement>
   file: LbFile; cand: LbCandidate; at: number
   where: string // «Акварель · вариант 2 из 5 · файл 1 из 3»
   info: StepInfo | null; facts: InfoRow[]; path: string | null; next: NextTask[]
   download: { url: string; name: string }; runPath: string | null; repeat: string | null
+  comparePath: string | null // все результаты этого исходника рядом, из любых прогонов
   sheet: boolean // узкий экран: панель выехала
   openText: string | null; onText: (label: string | null) => void
   onPick: (i: number) => void
@@ -130,7 +131,7 @@ export function InfoPanel({ ref, file, cand, at, where, info, facts, path, next,
                 <li key={n.id}>
                   <Link to={n.to} replace onClick={onLeave} className="row !min-h-12 !py-1.5">
                     <span className="text-mute"><TaskIcon id={n.id} /></span>
-                    <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium leading-[1.125rem]">{n.verb}</span><span className="block truncate text-[12px] leading-4 text-mute">{n.phrase}</span></span>
+                    <span className="min-w-0 flex-1"><span className="block text-[13px] font-medium leading-[1.125rem]">{n.label}</span><span className="block truncate text-[12px] leading-4 text-mute">{n.phrase}</span></span>
                     <span className="text-mute"><IconChevronRight /></span>
                   </Link>
                 </li>
@@ -160,6 +161,7 @@ export function InfoPanel({ ref, file, cand, at, where, info, facts, path, next,
           {runPath && <Link to={runPath} replace onClick={onLeave} className="btn btn-lg">Открыть прогон</Link>}
         </div>
         {repeat && <Link to={repeat} replace onClick={onLeave} className="btn"><IconRepeat />Повторить с другими настройками</Link>}
+        {comparePath && <Link to={comparePath} replace onClick={onLeave} className="btn"><IconCompare />Сравнить всё из этого файла</Link>}
       </footer>
     </aside>
   )

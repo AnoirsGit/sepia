@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ComfyJob, ComfyQueue, Executor } from '@contract'
+import type { ComfyQueue, Executor } from '@contract'
 import { api, errorText } from '@/shared/api'
 
 interface ExecutorState {
@@ -8,9 +8,9 @@ interface ExecutorState {
   busy: boolean // кнопка нажата, ответа ещё нет
   /** Почему не вышло то, о чём просили кнопкой. Отдельно от `error`: тот стирает первый же удачный опрос, через три секунды. */
   failed: string | null
-  /** Что ComfyUI считает прямо сейчас: по этому видно, своя там задача или чужая. */
-  jobs: ComfyJob[] | null
-  lookJobs: () => Promise<void>
+  /** Последний снимок очереди ComfyUI: по нему видно, своя там задача или чужая. null — не спрашивали или не ответили. */
+  queue: ComfyQueue | null
+  lookQueue: () => Promise<void>
   refresh: () => Promise<void>
   /** «Запустить»: разово поднять ComfyUI. */
   start: () => Promise<void>
@@ -29,8 +29,8 @@ export const useExecutor = create<ExecutorState>((set) => {
     try { set({ executor: await f(), error: null, busy: false }) } catch (e) { set({ failed: errorText(e), busy: false }) }
   }
   return {
-    executor: null, error: null, busy: false, failed: null, jobs: null,
-    lookJobs: () => (looking ??= api.comfyQueue().then((q) => set({ jobs: q.running }), () => set({ jobs: null })).finally(() => { looking = null })),
+    executor: null, error: null, busy: false, failed: null, queue: null,
+    lookQueue: () => (looking ??= loadQueue().catch(() => set({ queue: null })).finally(() => { looking = null })),
     async refresh() {
       try { set({ executor: await api.executor(), error: null }) } catch (e) { set({ error: errorText(e) }) }
     },
@@ -40,6 +40,8 @@ export const useExecutor = create<ExecutorState>((set) => {
   }
 })
 
-export async function loadQueue(): Promise<ComfyQueue> {
-  return api.comfyQueue()
+/** Свежий снимок для всех экранов сразу. Ошибка — тому, кто просил: «Видеокарта» скажет, что очередь не обновилась. */
+export async function loadQueue(): Promise<void> {
+  const queue = await api.comfyQueue()
+  useExecutor.setState({ queue })
 }

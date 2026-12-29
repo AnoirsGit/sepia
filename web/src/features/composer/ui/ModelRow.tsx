@@ -21,7 +21,7 @@ export function ModelRow({ task, pick, compare, onPick, onCompare }: { task: Tas
           <span className="min-w-0 flex-1">
             <span className="block text-[12px] leading-4 text-mute">Модель</span>
             <span className="block truncate text-[14px] font-medium">{chosen.length > 1 ? `${countWord(chosen.length, 'модель', 'модели', 'моделей')} — сравнить` : chosen[0] && modelTitle(chosen[0])}</span>
-            <span className="block truncate text-[12px] leading-4 text-mute">{chosen.length > 1 ? chosen.map(modelTitle).join(', ') : chosen[0]?.hint}</span>
+            <span className="block truncate text-[12px] leading-4 text-mute">{chosen.length > 1 ? chosen.map(modelTitle).join(' · ') : chosen[0]?.hint}</span>
           </span>
           <span className="text-mute"><IconChevronRight size={14} /></span>
         </button>

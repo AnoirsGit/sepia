@@ -1,4 +1,5 @@
 import type { ComfyBatch, Media, Pipeline, RunDetail, Step, TaskId } from '@contract'
+import { TASK_LABELS } from '@tasks'
 import { mediaParam } from '@/entities/pipeline/lib/media'
 import { stepCaption } from '@/shared/lib/labels'
 import { buildRows, dayTitle } from './rows'
@@ -29,7 +30,7 @@ export interface Work {
   text: string | null
   starred: boolean | null // null — звезды не бывает
   at: string // когда готово
-  find: string // по чему ищем: имена, подсказка, чем сделано
+  find: string // по чему ищем: имена, задача, подсказка, чем сделано
 }
 
 const base = (p: string) => p.split('/').at(-1)!
@@ -75,7 +76,7 @@ export function worksOf(details: RunDetail[], pipelines: Pipeline[], thumbUrl: (
         id: t.id, runId: run.id, seq: s.seq, row: row.name, item: byFile && s.item != null ? String(s.item) : null,
         kind: r.kind, title, how, task: p?.task ?? 'other', url: r.url, thumb: thumbUrl(r), root: r.root ?? 'outputs', path: r.path,
         width: r.width, height: r.height, seconds: r.seconds, text: r.text ?? null, starred: !!s.starred, at: s.updatedAt,
-        find: plain([title, r.path, how, p?.title, ...prompts].filter(Boolean).join('\n')),
+        find: plain([title, r.path, how, p?.title, TASK_LABELS[p?.task ?? 'other'], ...prompts].filter(Boolean).join('\n')),
       }]
     }))
   })

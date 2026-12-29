@@ -34,6 +34,7 @@ export function JobPanel({ job, covers, ahead }: { job: Job; covers: Covers; /**
   }
 
   const main = pipeline ? mainFields(pipeline) : []
+  const runs = job.runs.length, file = job.used[0]
   const inMain = (name: string) => main.some((x) => x.name === name)
   return (
     <>
@@ -55,7 +56,7 @@ export function JobPanel({ job, covers, ahead }: { job: Job; covers: Covers; /**
               <details open={job.fine} onToggle={(e) => { if (e.currentTarget.open !== job.fine) job.setFine(e.currentTarget.open) }} className="group rounded-xl bg-[var(--field)]">
                 <summary className="row list-none [&::-webkit-details-marker]:hidden">
                   <span className="text-mute"><IconSliders size={18} /></span>
-                  <span className="min-w-0 flex-1"><span className="block text-[14px] font-medium">Настройки</span><span className="block text-[12px] leading-4 text-mute">Можно не трогать: всё уже стоит</span></span>
+                  <span className="min-w-0 flex-1"><span className="block text-[14px] font-medium">Настройки</span><span className="block truncate text-[12px] leading-4 text-mute">{draft.save.dir.trim() ? `Сохранится в «${draft.save.dir.trim()}»` : 'Можно не трогать: всё уже стоит'}</span></span>
                   <span className="-rotate-90 text-mute transition-transform group-open:rotate-90"><IconChevronLeft size={14} /></span>
                 </summary>
                 {job.fine && (
@@ -65,7 +66,7 @@ export function JobPanel({ job, covers, ahead }: { job: Job; covers: Covers; /**
                       <ParamFieldList pipeline={pipeline} draft={draft} setDraft={job.setDraft}
                         skip={(p) => p.type === 'image' || p.type === 'video' || inMain(p.name) || (p.name === 'prompt' && !!pipeline.presets?.length) || (p.name === MODEL_PARAM && (job.target?.params[MODEL_PARAM] !== undefined || job.compare))} />
                     </div>
-                    <SaveBlock save={draft.save} compare={!!draft.vary || job.runs.length > 1} req={job.runs[0]?.req ?? null} onChange={(save) => { rememberSave(pipeline.id, save); job.setDraft((d) => ({ ...d, save })) }} />
+                    <SaveBlock onBad={job.setBadSave} save={draft.save} compare={!!draft.vary || job.runs.length > 1} req={job.runs[0]?.req ?? null} onChange={(save) => { rememberSave(pipeline.id, save); job.setDraft((d) => ({ ...d, save })) }} />
                     <Link to={`/new?${new URLSearchParams({ pipeline: pipeline.id, model: pick.models[0]! })}`} className="quiet px-1 pb-1">Все поля на одной странице</Link>
                   </div>
                 )}
@@ -86,7 +87,7 @@ export function JobPanel({ job, covers, ahead }: { job: Job; covers: Covers; /**
             Цена выросла — задание ждёт твоего согласия. <Link to={job.asking.length === 1 ? `/runs/${job.asking[0]}` : '/map'} className="underline underline-offset-4">Посмотреть и разрешить</Link>
           </p>
         )}
-        {job.placed && job.asking.length === 0 && <p role="status" className="flex items-center gap-1.5 pb-2 text-[13px]"><span className="grid size-4 place-items-center rounded-full bg-st-ok text-panel"><IconCheck size={10} /></span>Задание в очереди: результат появится <span className="max-lg:hidden">справа</span><span className="lg:hidden">ниже</span></p>}
+        {job.placed && job.asking.length === 0 && <p role="status" className="flex items-start gap-2 pb-2 text-[13px] leading-5"><span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full bg-st-ok text-panel"><IconCheck size={10} /></span><span>Задание в очереди: результат появится <span className="max-lg:hidden">справа</span><span className="lg:hidden">ниже</span>{runs > 1 && file && <>. Моделей несколько, поэтому блоков будет {runs}: рядом их покажет <Link to={`/compare/file/${encodeURIComponent(file.name)}`} className="underline underline-offset-4">сравнение</Link></>}</span></p>}
         <button type="button" disabled={!go.enabled} onClick={() => void job.launch()} className="btn-go">
           <span>{go.label}</span>
           {go.price && <span className="num font-normal opacity-75">{go.price}</span>}

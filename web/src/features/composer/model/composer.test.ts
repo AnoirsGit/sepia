@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Pipeline, Run, Upload } from '@contract'
+import type { Pipeline, Run, Step, Upload } from '@contract'
 import styleEdit from '@pipelines/style-edit/pipeline.json'
 import upscale from '@pipelines/upscale/pipeline.json'
 import video from '@pipelines/upscale-video/pipeline.json'
@@ -7,7 +7,7 @@ import scene from '@pipelines/product-scene/pipeline.json'
 import banner from '@pipelines/brand-banner/pipeline.json'
 import film from '@pipelines/film/pipeline.json'
 import { accepts, repeatPath } from '@/entities/pipeline/lib/media'
-import { chooseStyles, draftFromRun, emptyDraft, needsStyle, pickedStyles, requestOf, withUploads } from './composer'
+import { chooseStyles, draftFromRun, emptyDraft, needsStyle, partOfRun, pickedStyles, requestOf, withUploads } from './composer'
 import { editValue, selectPreset, setPresetVary } from '@/features/new-run/model/request'
 
 const S = styleEdit as unknown as Pipeline
@@ -63,6 +63,25 @@ describe('черновик задания', () => {
     expect(draft.save.dir).toBe('клиент')
     const withVary = draftFromRun(S, { ...run, params: {}, vary: { param: 'preset', values: ['anime', 'oil'] } } as unknown as Run)
     expect(pickedStyles(withVary.draft)).toEqual(['anime', 'oil'])
+  })
+})
+
+describe('повторить часть прогона', () => {
+  const step = (seq: number, item: string, variant: string, status = 'succeeded') => ({ seq, item, variant, status }) as unknown as Step
+  const run = { pipelineId: 'style-edit', items: ['a', 'b'], itemNames: {}, params: { denoise: 1 }, vary: { param: 'preset', values: ['anime', 'oil', 'photo'] } } as unknown as Run
+  const steps = [step(1, 'a', 'anime'), step(2, 'a', 'oil'), step(3, 'a', 'photo'), step(4, 'b', 'anime', 'failed'), step(5, 'b', 'oil'), step(6, 'b', 'photo', 'unknown')]
+  it('одна картинка — её файл и её стиль, а не все восемь', () => {
+    const one = partOfRun(run, steps, 2)
+    expect(one).toMatchObject({ items: ['a'], vary: null, params: { denoise: 1, preset: 'oil' } })
+    expect(draftFromRun(S, one).draft.preset).toBe('oil')
+  })
+  it('неудавшееся — без того, что уже готово', () => {
+    expect(partOfRun(run, steps, 'failed')).toMatchObject({ items: ['b'], vary: { param: 'preset', values: ['anime', 'photo'] } })
+  })
+  it('сравнения не было — меняются только файлы; шага нет — прогон как был', () => {
+    const plain = { ...run, vary: null } as Run
+    expect(partOfRun(plain, [{ ...step(1, 'b', ''), variant: null } as Step], 1)).toMatchObject({ items: ['b'], vary: null, params: { denoise: 1 } })
+    expect(partOfRun(run, steps, 99)).toBe(run)
   })
 })
 

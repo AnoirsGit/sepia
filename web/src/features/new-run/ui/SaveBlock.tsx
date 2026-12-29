@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { NewRun } from '@contract'
 import { PLACEHOLDERS, defaultPattern } from '@/shared/lib/naming'
 import { FormRow } from '@/shared/ui/FormRow'
@@ -14,7 +14,7 @@ import { useOutputDirs, usePlan } from '../model/useOutputs'
  * «Куда сохранить» (docs/ui.md, «Куда сохранить»): папка внутри корня результатов, шаблон имени и живой предпросмотр.
  * Пусто — «как по умолчанию»: в запрос не попадает, сервер решит сам.
  */
-export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save']; onChange: (s: Draft['save']) => void; compare: boolean; req: NewRun | null }) {
+export function SaveBlock({ save, onChange, onBad, compare, req }: { /** Можно ли так сохранить — чтобы кнопка запуска не звала туда, где откажут. */ onBad?: (save: Draft['save'], bad: boolean) => void; save: Draft['save']; onChange: (s: Draft['save']) => void; compare: boolean; req: NewRun | null }) {
   const dirId = useId()
   const listId = useId()
   const patId = useId()
@@ -25,6 +25,7 @@ export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save'
   const elsewhere = !!save.root && save.root !== 'outputs'
   const { plan, error } = usePlan(req)
   const field = error ? saveErrorField(error) : null
+  useEffect(() => { if (plan || field) onBad?.(save, !!field) }, [plan, field, save, onBad])
   const def = defaultPattern(compare)
   const isNew = save.dir.trim() !== '' && !!dirs && !dirs.dirs.includes(save.dir.trim())
 
@@ -56,7 +57,7 @@ export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save'
           </button>
         </div>
         {save.onTaken === 'skip' && <p className="mt-1 text-[12px] text-st-cancelling">Если имя занято, файл пропускается.</p>}
-        {isNew && !elsewhere && <p className="mt-1 text-[12px] text-mute">Такой папки ещё нет — создам при первом результате.</p>}
+        {isNew && !elsewhere && field !== 'dir' && <p className="mt-1 text-[12px] text-mute">Такой папки ещё нет — создам при первом результате.</p>}
         {field === 'dir' && <p id={`${dirId}-err`} role="alert" className="mt-1 text-[13px] text-st-fail">{saveErrorText(error!)}</p>}
       </FormRow>
 

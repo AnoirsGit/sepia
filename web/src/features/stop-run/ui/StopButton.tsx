@@ -26,8 +26,8 @@ export function StopButton({ run, onDone, className = '', showLabel = false }: {
     return (
       <span className="inline-flex flex-wrap items-center gap-2" role="group" aria-label={waits ? 'Подтверждение отмены' : 'Подтверждение остановки'}>
         <span className="text-[13px] max-sm:basis-full">{waits ? 'Отменить задание?' : 'Остановить? Готовое останется.'}{waits && run.doneSteps > 0 && ' Готовое останется.'}</span>
-        <Button variant="danger" onClick={() => void stop()} disabled={busy}>{waits ? 'Отменить' : 'Остановить'}</Button>
-        <Button onClick={() => setAsk(false)}>Нет</Button>
+        <Button variant="danger" onClick={() => void stop()} disabled={busy}>{waits ? 'Да, отменить' : 'Да, остановить'}</Button>
+        <Button onClick={() => setAsk(false)}>Оставить</Button>
         {error && <span role="alert" className="w-full text-[12px] text-st-fail">{error}</span>}
       </span>
     )

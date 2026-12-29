@@ -1,5 +1,5 @@
+import { clampPan, drawScale, type Size, type View } from '@/shared/lib/zoom'
 import type { Candidate } from '../lib/files'
-import { clampPan, drawScale, type Size, type View } from '../lib/view'
 
 interface Props {
   cand: Candidate

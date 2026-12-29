@@ -9,6 +9,7 @@ const MODEL_NAMES: Record<string, string> = {
   '4xLSDIR': '×4, фото',
   'realesr-animevideov3': 'аниме ×4',
   'realesr-general-x4v3': '×4, универсальный',
+  seedvr2_ema_3b_fp8_e4m3fn: 'SeedVR2 3B',
 }
 
 /** Файл модели → название. Неизвестная — имя файла без расширения. */

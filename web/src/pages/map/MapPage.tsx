@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import type { ComfyJob, ComfyQueue, Run } from '@contract'
+import type { ComfyJob, Run } from '@contract'
 import { useRuns } from '@/entities/run/model/store'
 import { pipelineById, usePipelines } from '@/entities/pipeline/model/store'
-import { loadQueue } from '@/entities/executor/model/store'
-import { queueOf, startText } from '@/entities/executor/lib/queue'
+import { loadQueue, useExecutor } from '@/entities/executor/model/store'
+import { loadAllRuns, useQueue } from '@/entities/executor/model/useQueue'
+import { startText } from '@/entities/executor/lib/queue'
 import { deviceName } from '@/entities/executor/lib/strip'
+import { ActiveRow, AskingRow, CALM_STOP, ForeignRow, NextRow, UnlistedRow } from '@/entities/executor/ui/QueueRows'
+import { StopButton } from '@/features/stop-run/ui/StopButton'
 import { CardControls } from '@/widgets/gpu-strip/CardControls'
 import { MemoryBar } from '@/widgets/gpu-strip/MemoryBar'
 import { useCard } from '@/widgets/gpu-strip/useCard'
-import { api, errorText } from '@/shared/api'
+import { errorText } from '@/shared/api'
 import { Page } from '@/shared/ui/Page'
 import { Notice, Panel, SectionTitle } from '@/shared/ui/Panel'
 import { toneBg } from '@/shared/ui/StateBadge'
-import { ActiveRow, AskingRow, ForeignRow, NextRow, UnlistedRow } from './ui/QueueRows'
 import { TechDetails } from './ui/TechDetails'
 
 /**
@@ -22,13 +24,10 @@ import { TechDetails } from './ui/TechDetails'
  */
 export function MapPage() {
   const card = useCard()
-  const [queue, setQueue] = useState<ComfyQueue | null>(null)
-  const [all, setAll] = useState<Run[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const recent = useRuns((s) => s.runs)
   const pipelines = usePipelines((s) => s.pipelines)
   const pull = useCallback(async () => {
-    try { const [q, r] = await Promise.all([loadQueue(), api.listRuns()]); setQueue(q); setAll(r); setError(null) } catch (e) { setError(errorText(e)) }
+    try { await Promise.all([loadQueue(), loadAllRuns()]); setError(null) } catch (e) { setError(errorText(e)) }
   }, [])
   useEffect(() => {
     void pull()
@@ -36,16 +35,19 @@ export function MapPage() {
     return () => clearInterval(t)
   }, [pull])
 
-  const now = Date.now()
-  const { active, next, asking, foreign, unlisted, freeAt, atLeast, why } = queueOf({ runs: all ?? recent, pipelines, ex: card.ex, queue, now })
+  const { runs, now, active, next, asking, foreign, unlisted, freeAt, atLeast, why, cause } = useQueue(true)
+  const comfy = useExecutor((s) => s.queue)
+  // Карта свободна, а заданий никто не берёт: «новое начнётся сразу» было бы неправдой.
+  const idleHelp = cause?.id === 'unclaimed' ? `${cause.title}. ${cause.text}` : null
   const pipe = (r: Run) => pipelineById(pipelines, r.pipelineId)
   const label = (j: ComfyJob) => {
     if (j.source !== 'sepia') return 'задача ComfyUI'
-    const r = (all ?? recent).find((x) => x.id === j.runId)
+    const r = runs.find((x) => x.id === j.runId)
     return `${r?.pipelineId ?? 'прогон'} · шаг ${j.seq ?? '?'}`
   }
   const idle = active.length + foreign.running.length + unlisted.length === 0
   const changed = () => { void pull(); void useRuns.getState().refresh() }
+  const stop = (r: Run, className = '') => <StopButton run={r} onDone={changed} className={className} />
 
   return (
     <Page title="Видеокарта" note={deviceName(card.gpu?.device ?? null) ?? 'Одна на все задания: считает их по очереди.'}>
@@ -55,7 +57,7 @@ export function MapPage() {
             <span aria-hidden className={`size-3 shrink-0 rounded-full ${toneBg(card.strip.tone)} ${card.strip.pulse ? 'animate-pulse' : ''}`} />
             <span className="num first-letter:uppercase">{card.strip.word}</span>
           </p>
-          <p className="mt-1.5 max-w-[60ch] break-words text-[14px] text-mute">{card.help}</p>
+          <p className="mt-1.5 max-w-[60ch] break-words text-[14px] text-mute">{idleHelp ?? card.help}</p>
         </div>
         <div className="flex flex-col gap-4">
           {card.memory && <MemoryBar memory={card.memory} />}
@@ -73,7 +75,7 @@ export function MapPage() {
           </div>
         ) : (
           <ul className="rows">
-            {active.map((a) => <ActiveRow key={a.run.id} item={a} pipeline={pipe(a.run)} onChanged={changed} />)}
+            {active.map((a) => <ActiveRow key={a.run.id} item={a} pipeline={pipe(a.run)} action={stop(a.run)} />)}
             {unlisted.map((j) => <UnlistedRow key={j.id} job={j} />)}
             {foreign.running.map((j) => <ForeignRow key={j.id} job={j} />)}
           </ul>
@@ -85,11 +87,11 @@ export function MapPage() {
         {next.length + foreign.pending.length > 0 ? (
           <ol className="rows">
             {foreign.pending.map((j) => <ForeignRow key={j.id} job={j} />)}
-            {next.map((n, i) => <NextRow key={n.run.id} item={n} place={i + 1} pipeline={pipe(n.run)} atLeast={atLeast} now={now} onChanged={changed} />)}
+            {next.map((n) => <NextRow key={n.run.id} item={n} pipeline={pipe(n.run)} atLeast={atLeast} now={now} action={stop(n.run, CALM_STOP)} />)}
           </ol>
         ) : <p className="px-4 py-3.5 text-[13px] text-mute">В очереди пусто.</p>}
       </Panel>
-      {(!idle || next.length > 0) && (
+      {(!idle || next.length > 0) && !idleHelp && (
         <p className="mt-2.5 max-w-[80ch] text-[13px] text-mute">
           {freeAt != null && <>Новое задание начнётся <span className="num">{startText(freeAt, atLeast, now)}</span>. </>}
           {why ? `Точнее не скажу: ${why}.` : 'Время примерное: по готовым шагам, а пока их нет — по описанию пайплайна.'}
@@ -103,7 +105,7 @@ export function MapPage() {
         </>
       )}
 
-      <TechDetails ex={card.ex} gpu={card.gpu} queue={queue} label={label} />
+      <TechDetails ex={card.ex} gpu={card.gpu} queue={comfy} label={label} />
     </Page>
   )
 }

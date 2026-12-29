@@ -1,4 +1,4 @@
-import type { NewRun, Pipeline, Run, Upload } from '@contract'
+import type { NewRun, Pipeline, Run, Step, Upload } from '@contract'
 import { familyOfName } from '@/shared/lib/family'
 import { familyFits, valueFits } from '@/features/new-run/model/models'
 import { buildRequest, defaultValues, loadSave, selectPreset, setPresetVary, type Draft } from '@/features/new-run/model/request'
@@ -82,6 +82,21 @@ export const needsStyle = (p: Pipeline, d: Draft): boolean => {
 }
 
 export function requestOf(p: Pipeline, d: Draft): NewRun { return buildRequest(p, d) }
+
+/**
+ * Часть прогона как отдельный прогон. Открыл одну картинку из восьми стилей и нажал «Повторить» — речь об этом файле в
+ * этом стиле, а не обо всех восьми. `failed` — всё, у чего нет результата: готовое второй раз не считаем.
+ */
+export function partOfRun(run: Run, steps: Step[], part: number | 'failed'): Run {
+  const mine = steps.filter((s) => (part === 'failed' ? s.status !== 'succeeded' && s.status !== 'skipped' : s.seq === part))
+  if (!mine.length) return run
+  const items = [...new Set(mine.flatMap((s) => (s.item === null ? [] : [s.item])))]
+  const values = [...new Set(mine.flatMap((s) => (s.variant === null ? [] : [s.variant])))]
+  const some: Run = { ...run, items: items.length ? items : run.items }
+  if (!run.vary || !values.length) return some
+  if (values.length === 1) return { ...some, vary: null, params: { ...run.params, [run.vary.param]: values[0]! } }
+  return { ...some, vary: { ...run.vary, values } as Run['vary'] }
+}
 
 /** «Повторить с другими настройками»: прогон → черновик и файлы для панели задания. */
 export function draftFromRun(p: Pipeline, run: Run, urlOf: (name: string) => string = () => ''): { draft: Draft; uploads: Upload[] } {

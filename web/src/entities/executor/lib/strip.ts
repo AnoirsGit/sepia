@@ -67,6 +67,12 @@ export function stripOf(ex: Executor | null, nowMs: number, error: string | null
   }
 }
 
+/**
+ * Почему о карте не слышно. Ответ сервера («sepia-gate молчит») — для журнала: человеку надо знать, что проверить и чем
+ * включить. Причин две, и отличить их отсюда нельзя, поэтому называем обе.
+ */
+export const SILENT = 'Выключен компьютер, где стоит карта, или сторож — программа, которая за ней следит. Сторож включается на том же компьютере командой «npm run gate».'
+
 /** Что это состояние значит для заданий — одной-двумя фразами: человек открывает страницу с вопросом «почему всё ждёт». */
 export function cardHelp(ex: Executor | null, busy: Busy, error: string | null = null): string {
   if (!ex) return error ?? 'Спрашиваю, что с картой…'
@@ -83,7 +89,7 @@ export function cardHelp(ex: Executor | null, busy: Busy, error: string | null =
     case 'failed': return `${why ? `${why}. ` : ''}Задания сохраняются и начнутся, когда ComfyUI заработает.`
     case 'offline':
       if (busy === 'mine') return 'Сведений о карте нет, но задание идёт.' // без gate воркер спрашивает ComfyUI сам
-      return `${why ? `${why}. ` : ''}Задания сохраняются и начнутся, когда связь вернётся.`
+      return `${SILENT} Задания сохраняются и начнутся, когда связь вернётся.`
   }
 }
 

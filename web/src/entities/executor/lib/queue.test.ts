@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ComfyJob, ComfyQueue, Executor, Pipeline, Run } from '@contract'
-import { queueOf, runLeft, startText } from './queue'
+import { aheadOf, ownReason, queueOf, runLeft, startText } from './queue'
 
 const NOW = new Date(2026, 11, 2, 20, 0, 0).getTime()
 const P = [
@@ -80,9 +80,63 @@ describe('очередь', () => {
     expect(secs(v.next[0]!.startAt)).toBe(0)
     expect(v.next[1]!.startAt).toBeNull()
   })
-  it('прогон с ошибкой в очереди сам не пойдёт: времени нет, остальных не задерживает', () => {
-    const v = of([run('bad', { position: 1, error: 'обработчик выключен' }), run('b', { position: 2 })])
-    expect(v.next.map((n) => secs(n.startAt))).toEqual([null, 0])
+  it('отменённое останавливается — следующие не ждут всей его длины', () => {
+    const v = of([run('gone', { status: 'cancelling', steps: 6 }), run('a', { position: 1 })])
+    expect(secs(v.next[0]!.startAt)).toBe(0)
+  })
+  it('ждут согласия — от старых к новым, как и вся очередь', () => {
+    const at = (s: number) => new Date(NOW - s * 1000).toISOString()
+    expect(of([run('new', { status: 'waiting_approval', createdAt: at(10) }), run('old', { status: 'waiting_approval', createdAt: at(90) })]).asking.map((r) => r.id)).toEqual(['old', 'new'])
+  })
+})
+
+describe('карта свободна, а задание не берут', () => {
+  const at = (s: number) => new Date(NOW - s * 1000).toISOString()
+  const idle = queue([])
+  it('дольше минуты — обработчик выключен: времени нет и «вот-вот» не обещаем', () => {
+    const v = of([run('a', { position: 1, createdAt: at(300) }), run('b', { position: 2, createdAt: at(5) })], { queue: idle })
+    expect(v.unclaimed).toBe(true)
+    expect(v.next.map((n) => n.startAt)).toEqual([null, null])
+    expect(v.why).toMatch(/никто не берёт/)
+  })
+  it('минуты ещё не прошло: только поставлено, карта только освободилась или только проснулась', () => {
+    const old = { position: 1, createdAt: at(300) }
+    expect(of([run('a', { position: 1, createdAt: at(20) })], { queue: idle }).unclaimed).toBe(false)
+    expect(of([run('a', old), run('done', { status: 'succeeded', updatedAt: at(10) })], { queue: idle }).unclaimed).toBe(false)
+    expect(of([run('a', old)], { queue: idle, ex: ex({ since: at(15) }) }).unclaimed).toBe(false)
+  })
+  it('карта занята, спит, на паузе, у задания своя причина или про ComfyUI не знаем — так не говорим', () => {
+    const a = run('a', { position: 1, createdAt: at(300) })
+    expect(of([a, run('now', { status: 'running' })], { queue: idle }).unclaimed).toBe(false)
+    expect(of([a], { queue: queue([job({ source: 'чужая' })]) }).unclaimed).toBe(false)
+    expect(of([a], { queue: idle, ex: ex({ state: 'sleeping' }) }).unclaimed).toBe(false)
+    expect(of([{ ...a, reason: 'жду память карты: нужно 15 ГБ' }], { queue: idle }).unclaimed).toBe(false)
+    expect(of([a], { queue: null }).unclaimed).toBe(false)
+  })
+})
+
+describe('сколько впереди', () => {
+  const v = of([
+    run('now', { status: 'running' }), run('ask', { status: 'waiting_approval' }),
+    run('a', { position: 1 }), run('b', { position: 2 }), run('c', { position: 3 }),
+  ])
+  it('ещё не поставленное встанет в конец: впереди все, кто пойдёт, — без ждущих согласия', () => expect(aheadOf(v)).toBe(3))
+  it('уже поставленное само перед собой не стоит: впереди — его место без единицы', () => {
+    expect(aheadOf(v, ['c'])).toBe(2)
+    expect(v.next.find((n) => n.run.id === 'c')!.place).toBe(aheadOf(v, ['c']) + 1)
+    expect(aheadOf(v, ['b', 'c'])).toBe(1) // задание из двух прогонов начнётся с первого
+    expect(aheadOf(v, ['a'])).toBe(0)
+  })
+  it('уже считается — впереди никого; в ленту ещё не попало — встанет последним', () => {
+    expect(aheadOf(v, ['now', 'b'])).toBe(0)
+    expect(aheadOf(v, ['новое'])).toBe(3)
+  })
+})
+
+describe('своя причина прогона', () => {
+  it('общее для всей очереди в строке не повторяем, своё — говорим', () => {
+    for (const reason of ['жду очереди: впереди 2', 'следующий в очереди', 'пауза до 03:00', 'жду ComfyUI: запускается…', null]) expect(ownReason(run('a', { reason }))).toBeNull()
+    expect(ownReason(run('a', { reason: 'жду память карты: нужно 15 ГБ' }))).toBe('жду память карты: нужно 15 ГБ')
   })
 })
 

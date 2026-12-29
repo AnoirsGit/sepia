@@ -66,6 +66,7 @@ export function mainFields(p: Pipeline): PipelineParam[] {
 
 export interface GoInput {
   verb: string
+  broken: boolean // пайплайну не хватает своих файлов: что ни добавь, задание упадёт
   needs: Kind | null // какой файл ждёт задача; null — файл не нужен
   files: number
   needStyle: boolean
@@ -76,6 +77,7 @@ export interface GoInput {
   price: string
   over: boolean // дороже лимита: нажатие — согласие
   sending: boolean
+  just: boolean // поставлено только что: кнопка на миг замирает
   again: boolean // ровно это задание уже поставлено
 }
 export interface Go { label: string; price?: string; enabled: boolean; /** Что сделает нажатие: запуск или ещё одна попытка узнать цену. */ act?: 'quote' }
@@ -87,6 +89,9 @@ export interface Go { label: string; price?: string; enabled: boolean; /** Чт�
 export function goOf(s: GoInput): Go {
   const wait = (label: string): Go => ({ label, enabled: false })
   if (s.sending) return wait('Ставлю в очередь…')
+  // Второй щелчок двойного пришёлся бы уже на «Поставить ещё раз» — и встало бы два одинаковых задания.
+  if (s.just) return wait('Поставлено')
+  if (s.broken) return wait('Запустить не выйдет') // раньше просьбы о файле: незачем собирать задание, которое не пойдёт
   if (s.needs && s.files === 0) return wait(s.needs === 'image' ? 'Добавь картинку' : 'Добавь видео')
   if (s.needStyle) return wait('Выбери стиль')
   if (s.missing.length) return wait(`Заполни: ${s.missing[0]}`)

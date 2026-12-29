@@ -41,18 +41,23 @@ export function keyOf(key: string): LbKey | null {
   }
 }
 
-/** Буквы просмотра. Кириллица — те же клавиши в русской раскладке: переключать язык ради отметки никто не станет. */
-export function actionKey(key: string): 'wipe' | 'star' | null {
+export type LbAction = 'wipe' | 'star' | 'in' | 'out' | 'fit' | 'full'
+/** Клавиши просмотра. Кириллица — те же клавиши в русской раскладке: переключать язык ради отметки никто не станет. */
+export function actionKey(key: string): LbAction | null {
   switch (key.toLowerCase()) {
     case 'c': case 'с': return 'wipe'
     case 'f': case 'а': return 'star'
+    case '+': case '=': return 'in' // «+» — это «=» с Shift: держать его ради приближения незачем
+    case '-': case '_': return 'out'
+    case '0': return 'fit'
+    case '1': return 'full'
     default: return null
   }
 }
 
-export type EscLayer = 'help' | 'text' | 'sheet' | 'wipe'
+export type EscLayer = 'help' | 'text' | 'sheet' | 'zoom' | 'wipe'
 /** Что закроет Esc: одно нажатие — один слой, верхний первым. null — слоёв нет, закрывается сам просмотр. */
-export const escLayer = (open: Record<EscLayer, boolean>): EscLayer | null => (['help', 'text', 'sheet', 'wipe'] as const).find((k) => open[k]) ?? null
+export const escLayer = (open: Record<EscLayer, boolean>): EscLayer | null => (['help', 'text', 'sheet', 'zoom', 'wipe'] as const).find((k) => open[k]) ?? null
 
 /** Под этим id в просмотре лежит исходный файл; остальные — результаты. */
 export const ORIGINAL = 'orig'

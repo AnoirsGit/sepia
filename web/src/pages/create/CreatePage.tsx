@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import { aheadOf } from '@/entities/executor/lib/queue'
+import { useQueue } from '@/entities/executor/model/useQueue'
 import { useRuns } from '@/entities/run/model/store'
 import { useCovers } from '@/entities/task/model/covers'
+import { useJobStore } from '@/features/composer/model/store'
 import { useJob } from '@/features/composer/model/useJob'
 import { JobPanel } from '@/features/composer/ui/JobPanel'
 import { Feed } from '@/widgets/run-gallery/Feed'
@@ -10,7 +13,7 @@ const hasFiles = (t: DataTransfer | null) => !!t && [...t.types].includes('Files
 
 /** Главный экран: слева задание, справа то, что из него вышло. Файл можно бросить в любое место страницы. */
 export function CreatePage() {
-  const { refresh, feed, loaded, runs } = useRuns()
+  const { refresh, feed, loaded } = useRuns()
   const covers = useCovers()
   const job = useJob(() => {
     void refresh()
@@ -26,11 +29,13 @@ export function CreatePage() {
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
   }, [take])
-  const ahead = runs.filter((r) => r.status === 'running' || r.status === 'queued' || r.status === 'cancelling').length
+  // Считает та же функция, что нумерует строки «В очереди»: впереди — всегда место задания без единицы.
+  const made = useJobStore((s) => s.made)
+  const ahead = aheadOf(useQueue(), job.placed ? made.map((m) => m.id) : [])
 
   return (
     <div
-      className="grid gap-4 p-3 lg:grid-cols-[var(--job-w)_minmax(0,1fr)]"
+      className="grid grid-cols-[minmax(0,1fr)] gap-4 p-3 lg:grid-cols-[var(--job-w)_minmax(0,1fr)]"
       onDragOver={(e) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); setOver(true) } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
       onDrop={(e) => { if (!hasFiles(e.dataTransfer)) return; e.preventDefault(); setOver(false); void take([...e.dataTransfer.files]) }}

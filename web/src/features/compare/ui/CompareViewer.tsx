@@ -2,15 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Candidate } from '../lib/files'
 import { ORIGINAL_ID } from '../lib/files'
 import { keyAction } from '../lib/keys'
-import {
-  FIT, gridColumns, panBy, percentOf, referenceSize, viewAt100, wipeFraction, zoomAt, type Size, type View,
-} from '../lib/view'
+import { gridColumns, referenceSize, wipeFraction } from '../lib/view'
 import { formatBytes, formatDuration } from '@/shared/lib/format'
+import { useElementSize } from '@/shared/lib/useElementSize'
+import { FIT, panBy, percentOf, viewAt100, zoomAt, type Size, type View } from '@/shared/lib/zoom'
 import { IconStar } from '@/shared/ui/icons'
 import { MediaLayer } from './MediaLayer'
 import { Pane } from './Pane'
 import { Transport, type AudioSide } from './Transport'
-import { useElementSize } from './useElementSize'
 import { useVideoSync } from './useVideoSync'
 
 export type Mode = 'wipe' | 'side' | 'blink' | 'grid'
@@ -56,10 +55,12 @@ export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, 
     if (m && m.w > 0) return m
     return c.media?.width && c.media.height ? { w: c.media.width, h: c.media.height } : null
   }, [measured])
-  const content = useMemo(
-    () => (mode === 'grid' ? candidates.map(sizeOf).reduce<Size | null>((m, s) => (s && (!m || s.w * s.h > m.w * m.h) ? s : m), null) ?? { w: 1, h: 1 } : referenceSize(sizeOf(a), sizeOf(b))),
-    [mode, candidates, a, b, sizeOf],
-  )
+  // «100%» значит то же, что в просмотре: точка картинки в точку экрана, поэтому размер сразу делим на плотность.
+  const density = window.devicePixelRatio || 1
+  const content = useMemo(() => {
+    const s = mode === 'grid' ? candidates.map(sizeOf).reduce<Size | null>((m, s) => (s && (!m || s.w * s.h > m.w * m.h) ? s : m), null) ?? { w: 1, h: 1 } : referenceSize(sizeOf(a), sizeOf(b))
+    return { w: s.w / density, h: s.h / density }
+  }, [mode, candidates, a, b, sizeOf, density])
 
   // Новый файл — взгляд заново «по размеру».
   useEffect(() => { setView(FIT); setShowB(false) }, [fileKey])

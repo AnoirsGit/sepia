@@ -51,11 +51,16 @@ describe('навигация просмотра', () => {
     expect(['f', 'F', 'а', 'А'].map(actionKey)).toEqual(['star', 'star', 'star', 'star'])
     expect(actionKey('v')).toBeNull()
   })
+  it('масштаб: + − с Shift и без, 0 — вписать, 1 — 100%', () => {
+    expect(['+', '=', '-', '_', '0', '1'].map(actionKey)).toEqual(['in', 'in', 'out', 'out', 'fit', 'full'])
+  })
   it('Esc снимает по одному слою, верхний первым; снимать нечего — закрывает просмотр', () => {
-    expect(escLayer({ help: true, text: true, sheet: true, wipe: true })).toBe('help')
-    expect(escLayer({ help: false, text: true, sheet: true, wipe: true })).toBe('text')
-    expect(escLayer({ help: false, text: false, sheet: true, wipe: true })).toBe('sheet')
-    expect(escLayer({ help: false, text: false, sheet: false, wipe: true })).toBe('wipe')
-    expect(escLayer({ help: false, text: false, sheet: false, wipe: false })).toBeNull()
+    const none = { help: false, text: false, sheet: false, zoom: false, wipe: false }
+    expect(escLayer({ help: true, text: true, sheet: true, zoom: true, wipe: true })).toBe('help')
+    expect(escLayer({ ...none, text: true, sheet: true, zoom: true, wipe: true })).toBe('text')
+    expect(escLayer({ ...none, sheet: true, zoom: true, wipe: true })).toBe('sheet')
+    expect(escLayer({ ...none, zoom: true, wipe: true })).toBe('zoom')
+    expect(escLayer({ ...none, wipe: true })).toBe('wipe')
+    expect(escLayer(none)).toBeNull()
   })
 })

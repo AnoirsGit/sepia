@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { LoraFile, Pipeline } from '@contract'
 import { errorText, useUploadProgress, api } from '@/shared/api'
+import { afterLayers, useLayer } from '@/shared/lib/useLayer'
 import { familyName, loraLabel, checkLoraFile, looksLikeLoraLink, pipelinesForFamily, sizeText, sourceText } from '../model/loras'
 import { ALL, useFamilies, useLoraStore, useLoras } from '../model/useLoras'
 
@@ -30,12 +32,7 @@ export function LoraPicker({ pipeline, pipelines, chosen, onPick, onSwitch, onCl
   const input = useRef<HTMLInputElement>(null)
   const dlg = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    dlg.current?.focus()
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [onClose])
+  const close = useLayer(onClose, { trap: dlg })
 
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase()
@@ -70,12 +67,13 @@ export function LoraPicker({ pipeline, pipelines, chosen, onPick, onSwitch, onCl
 
   const tabs = [...families.map((f) => ({ id: f.id, label: f.label })).sort((a, b) => Number(b.id === own) - Number(a.id === own)), { id: ALL, label: 'Все' }]
 
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-3" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+  // В body — по той же причине, что и `Sheet`: иначе окно ляжет под ленту.
+  return createPortal(
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-3" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}>
       <div ref={dlg} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Выбор LoRA" className="pop flex max-h-[90vh] w-full max-w-xl flex-col outline-none">
         <div className="flex items-center gap-2 border-b border-line p-3">
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Найти по названию, файлу или слову-триггеру" aria-label="Поиск LoRA" className="field flex-1" autoFocus />
-          <button type="button" onClick={onClose} aria-label="Закрыть" className="btn">Закрыть</button>
+          <button type="button" onClick={close} aria-label="Закрыть" className="btn">Закрыть</button>
         </div>
         <div role="tablist" aria-label="Семейство" className="tabs px-4">
           {tabs.map((t) => (
@@ -100,7 +98,7 @@ export function LoraPicker({ pipeline, pipelines, chosen, onPick, onSwitch, onCl
                   const targets = pipelinesForFamily(pipelines, l.family).filter((p) => p.id !== pipeline.id)
                   return (
                     <li key={l.name} className={`rounded-md border border-line px-3 py-2.5 ${has || !fits ? '' : 'hover:bg-raise'}`}>
-                      <button type="button" disabled={has || !fits} onClick={() => { onPick(l); onClose() }} className="block w-full cursor-pointer text-left disabled:cursor-not-allowed disabled:opacity-60">
+                      <button type="button" disabled={has || !fits} onClick={() => { onPick(l); close() }} className="block w-full cursor-pointer text-left disabled:cursor-not-allowed disabled:opacity-60">
                         <span className="flex items-baseline justify-between gap-2"><span className="text-[13px]">{loraLabel(l)}</span><span className="shrink-0 text-[12px] text-mute">{sizeText(l.bytes)}{has ? ' · уже добавлена' : ''}</span></span>
                         <span className="block break-all font-mono text-[11px] text-mute">{l.name}</span>
                         {l.triggers.length > 0 && <span className="mt-1 flex flex-wrap gap-1">{l.triggers.map((t) => <span key={t} className="badge text-mute">{t}</span>)}</span>}
@@ -120,7 +118,7 @@ export function LoraPicker({ pipeline, pipelines, chosen, onPick, onSwitch, onCl
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
                           <span className="text-mute">для {familyName(families, l.family)} — к {familyName(families, own)} не подойдёт</span>
                           {onSwitch && targets.map((p) => (
-                            <button key={p.id} type="button" onClick={() => { onSwitch(p, l); onClose() }} className="btn">Открыть в {p.title}</button>
+                            <button key={p.id} type="button" onClick={() => { close(); afterLayers(() => onSwitch(p, l)) }} className="btn">Открыть в {p.title}</button>
                           ))}
                         </div>
                       )}
@@ -162,6 +160,7 @@ export function LoraPicker({ pipeline, pipelines, chosen, onPick, onSwitch, onCl
           {msg && <p role={msg.tone === 'error' ? 'alert' : 'status'} className={`mt-2 text-[13px] ${msg.tone === 'error' ? 'text-st-fail' : 'text-st-ok'}`}>{msg.text}</p>}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

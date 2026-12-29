@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router'
-import { useRuns } from '@/entities/run/model/store'
 import { runTitle } from '@/entities/run/lib/summary'
 import { pipelineById, usePipelines } from '@/entities/pipeline/model/store'
-import { queueOf } from '@/entities/executor/lib/queue'
+import { useQueue } from '@/entities/executor/model/useQueue'
 import { countWord, formatDuration, formatGb, isSameLocalDay } from '@/shared/lib/format'
 import { IconChevronDown, IconChevronRight } from '@/shared/ui/icons'
 import { toneBg, toneText } from '@/shared/ui/StateBadge'
@@ -43,11 +42,9 @@ export function GpuMenu() {
 }
 
 function GpuPanel({ onGo }: { onGo: () => void }) {
-  const { ex, strip, help, memory } = useCard()
-  const runs = useRuns((s) => s.runs)
+  const { strip, help, memory } = useCard()
   const pipelines = usePipelines((s) => s.pipelines)
-  const now = Date.now()
-  const { active, next, asking } = queueOf({ runs, pipelines, ex, queue: null, now })
+  const { runs, now, active, next, asking, cause } = useQueue()
   // «Считала сегодня» = потраченные кредиты прогонов за сегодня (1 кредит = 1 с).
   const today = runs.filter((r) => isSameLocalDay(r.createdAt, now)).reduce((a, r) => a + r.spentCredits, 0)
   const row = 'flex justify-between gap-4'
@@ -55,7 +52,7 @@ function GpuPanel({ onGo }: { onGo: () => void }) {
     <div role="dialog" aria-label="Видеокарта" className="pop absolute right-0 top-full z-40 mt-1.5 w-80 max-w-[calc(100vw-1.5rem)] text-[13px]">
       <div className="px-4 pb-3 pt-3.5">
         <div className={`num text-[14px] font-medium first-letter:uppercase ${toneText(strip.tone)}`}>{strip.word}</div>
-        <p className="mt-0.5 break-words text-mute">{help}</p>
+        <p className="mt-0.5 break-words text-mute">{cause?.id === 'unclaimed' ? `${cause.title}. ${cause.text}` : help}</p>
         {memory && <div className="mt-3"><MemoryBar memory={memory} /></div>}
       </div>
       {active.map(({ run, done, left }) => (

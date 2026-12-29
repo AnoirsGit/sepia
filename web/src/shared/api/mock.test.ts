@@ -153,11 +153,12 @@ describe('новые состояния и контракт', () => {
     api.setStreamUp(false); api.setStreamUp(true)
     expect(states).toEqual(['open', 'reconnecting', 'open'])
   })
-  it('сид: некому взять, unknown и «готово частично» всегда на месте и воркер их не трогает', async () => {
+  it('сид: unknown и «готово частично» всегда на месте и воркер их не трогает', async () => {
     const api = createMockApi({ chaos: quiet })
     for (let i = 0; i < 30; i++) api.tick()
     const runs = await api.listRuns()
-    expect(runs.find((r) => r.error?.includes('обработчик выключен'))?.status).toBe('queued')
+    // Сервер не оставляет в очереди прогон с ошибкой: провал — всегда `failed`. Подделка не должна выдумывать обратное.
+    expect(runs.filter((r) => r.status === 'queued' && r.error)).toEqual([])
     // прогон с шагом unknown остановлен до ручной проверки: он не «идёт», хотя шаг остался неизвестным
     const unk = runs.find((r) => r.status === 'failed' && r.pipelineId === 'product-scene')!
     expect((await api.getRun(unk.id)).steps.some((s) => s.status === 'unknown')).toBe(true)

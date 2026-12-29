@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
+import { useElementSize } from '@/shared/lib/useElementSize'
+import type { Size } from '@/shared/lib/zoom'
 import { swipeDirection } from '../lib/keys'
-import type { Size } from '../lib/view'
-import { useElementSize } from './useElementSize'
 
 interface Props {
   className?: string

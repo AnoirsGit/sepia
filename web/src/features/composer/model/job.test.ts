@@ -70,8 +70,9 @@ describe('что не загрузилось', () => {
 })
 
 describe('кнопка запуска', () => {
-  const base: GoInput = { verb: 'Увеличить', needs: 'image', files: 1, needStyle: false, missing: [], blocked: null, quoted: true, quoteError: null, price: '~36 с', over: false, sending: false, again: false }
+  const base: GoInput = { verb: 'Увеличить', broken: false, needs: 'image', files: 1, needStyle: false, missing: [], blocked: null, quoted: true, quoteError: null, price: '~36 с', over: false, sending: false, just: false, again: false }
   it('говорит, чего ждёт, — по порядку сверху вниз', () => {
+    expect(goOf({ ...base, files: 0, broken: true })).toEqual({ label: 'Запустить не выйдет', enabled: false })
     expect(goOf({ ...base, files: 0 })).toEqual({ label: 'Добавь картинку', enabled: false })
     expect(goOf({ ...base, files: 0, needs: 'video' }).label).toBe('Добавь видео')
     expect(goOf({ ...base, needStyle: true }).label).toBe('Выбери стиль')
@@ -86,6 +87,7 @@ describe('кнопка запуска', () => {
     expect(goOf({ ...base, over: true }).label).toBe('Разрешить и запустить')
     expect(goOf({ ...base, again: true }).label).toBe('Поставить ещё раз')
     expect(goOf({ ...base, over: true, again: true }).label).toBe('Поставить ещё раз') // дорогое уже стоит — не звать разрешить его снова
+    expect(goOf({ ...base, again: true, just: true })).toEqual({ label: 'Поставлено', enabled: false }) // двойной щелчок второго не ставит
     expect(goOf({ ...base, sending: true })).toEqual({ label: 'Ставлю в очередь…', enabled: false })
   })
 })

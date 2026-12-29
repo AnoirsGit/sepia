@@ -1,5 +1,5 @@
 import type { ComfyMeta, Media, Pipeline, PipelineParam, Run, RunDetail, Step, Task, TaskId } from '@contract'
-import { choiceOf, MODEL_PARAM } from '@tasks'
+import { choiceOf, MODEL_PARAM, TASK_LABELS } from '@tasks'
 import { ABOUT, taskPath, type DiskFile } from '@/entities/task/lib/about'
 import { modelTitle } from '@/entities/task/lib/models'
 import { offerFor } from '@/entities/task/lib/offer'
@@ -65,8 +65,8 @@ function choiceWords(run: Run, pipeline: Pipeline | undefined, tasks: Task[], va
   const own = run.command ? run.command.label || 'Команда' : pipeline?.title ?? run.pipelineId
   const c = choiceOf(tasks, run.pipelineId, values)
   const id = (c?.task ?? pipeline?.task ?? 'other') as TaskId
-  // «Другое» — это не дело, а ящик для своих графов: у них говорит за себя название.
-  const task = id === 'other' ? own : ABOUT[id].verb
+  // Имя — то же, что в меню: по нему задачу и ищут. «Другое» — это не дело, а ящик для своих графов: у них говорит за себя название.
+  const task = id === 'other' ? own : TASK_LABELS[id]
   const row = c && tasks.find((t) => t.id === c.task)?.models.find((m) => m.id === c.model)
   if (!row || id === 'other') return { task, model: byFile, toggles: [] }
   const used = row.toggles.filter((t) => c.toggles.includes(t.id))
@@ -155,10 +155,10 @@ export function factRows(f: { media: Partial<Media> | null; before: Size | null;
   return rows
 }
 
-export interface NextTask { id: TaskId; verb: string; phrase: string; to: string }
+export interface NextTask { id: TaskId; label: string; phrase: string; to: string }
 
 /** Что можно сделать с этим файлом дальше: ссылки на главный экран, где задача выбрана, а файл уже стоит. */
 export function nextTasks(tasks: Task[], pipelines: Pipeline[], file: DiskFile | null): NextTask[] {
   if (!file) return []
-  return offerFor(tasks, pipelines, file.kind, 1).map((t) => ({ id: t.id, ...ABOUT[t.id], to: taskPath(t.id, { file }) }))
+  return offerFor(tasks, pipelines, file.kind, 1).map((t) => ({ id: t.id, label: t.label, phrase: ABOUT[t.id].phrase, to: taskPath(t.id, { file }) }))
 }

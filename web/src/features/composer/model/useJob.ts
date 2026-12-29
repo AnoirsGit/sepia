@@ -7,6 +7,7 @@ import { launchRun, overBudget } from '@/features/approve-run/lib/launch'
 import { parsePc } from '@/entities/comfy/lib/feed'
 import { mediaParam } from '@/entities/pipeline/lib/media'
 import { usePipelines } from '@/entities/pipeline/model/store'
+import { isFinished } from '@/entities/run/lib/status'
 import { useRuns } from '@/entities/run/model/store'
 import { ABOUT } from '@/entities/task/lib/about'
 import { modelTitle } from '@/entities/task/lib/models'
@@ -20,7 +21,7 @@ import { fitPick, loadPick, pickOfRun, pickTask, primaryTarget, rememberPick, ty
 import { countWord, formatDuration } from '@/shared/lib/format'
 import { afterLayers } from '@/shared/lib/useLayer'
 import { requestsFor, withTarget } from './compare'
-import { draftFromRun, loadLast, needsStyle, rememberLast, withUploads } from './composer'
+import { draftFromRun, loadLast, needsStyle, partOfRun, rememberLast, withUploads } from './composer'
 import { addFiles, fitFiles, goOf, lostFiles, taskForFiles } from './job'
 import { useJobStore } from './store'
 
@@ -34,6 +35,12 @@ export function useJob(onCreated: () => void) {
   const set = useJobStore.setState
   const [params, setParams] = useSearchParams()
   const [sending, setSending] = useState(false)
+  const [just, setJust] = useState(false)
+  useEffect(() => {
+    if (!just) return
+    const t = setTimeout(() => setJust(false), 1200)
+    return () => clearTimeout(t)
+  }, [just])
   const loraList = useLoras(ALL).list
 
   const task = tasks.find((t) => t.id === params.get('task'))
@@ -78,22 +85,24 @@ export function useJob(onCreated: () => void) {
   }, [task, model, set, setParams])
 
   const repeat = params.get('repeat')
+  const part = params.get('part')
   useEffect(() => {
     if (!repeat || !pipelines.length || !tasks.length) return
     let dead = false
     api.getRun(repeat).then((d) => {
       if (dead) return
-      const p = pipelines.find((x) => x.id === d.run.pipelineId)
-      const back = pickOfRun(tasks, d.run)
+      const run = part ? partOfRun(d.run, d.steps, part === 'failed' ? part : Number(part)) : d.run
+      const p = pipelines.find((x) => x.id === run.pipelineId)
+      const back = pickOfRun(tasks, run)
       if (!p || !back) { set({ error: 'Повторить не выйдет: этого пайплайна больше нет.' }); setParams({}, { replace: true }); return }
-      const r = draftFromRun(p, d.run, originalUrl)
+      const r = draftFromRun(p, run, originalUrl)
       // Сравнение моделей прогона стало «сравнить модели» в выборе — в черновике его больше нет.
       const draft = back.compare && r.draft.vary?.param === MODEL_PARAM ? { ...r.draft, vary: null } : r.draft
-      set((s) => ({ files: r.uploads.length || mediaParam(p) ? r.uploads : s.files, drafts: { ...s.drafts, [p.id]: draft }, picks: { ...s.picks, [back.pick.task]: back.pick }, compare: back.compare, fine: true, note: 'Файлы и настройки — как в том прогоне. Поменяй, что нужно.', error: null }))
+      set((s) => ({ files: r.uploads.length || mediaParam(p) ? r.uploads : s.files, drafts: { ...s.drafts, [p.id]: draft }, picks: { ...s.picks, [back.pick.task]: back.pick }, compare: back.compare, fine: true, note: `${part === 'failed' ? 'Здесь только то, что не вышло.' : part ? 'Файл и настройки — как у той картинки.' : 'Файлы и настройки — как в том прогоне.'} Поменяй, что нужно.`, error: null }))
       setParams({ task: back.pick.task }, { replace: true })
     }, (e) => { if (!dead) { set({ error: errorText(e) }); setParams({}, { replace: true }) } })
     return () => { dead = true }
-  }, [repeat, pipelines, tasks, set, setParams])
+  }, [repeat, part, pipelines, tasks, set, setParams])
 
   const pcKey = params.getAll('pc').join('\n')
   useEffect(() => {
@@ -175,23 +184,31 @@ export function useJob(onCreated: () => void) {
   const cardless = quoted && sum('seconds') === 0
   // Согласие дают на странице прогона: вернулся оттуда — просить второй раз не о чем.
   const recent = useRuns((s) => s.runs)
-  const asking = st.asking.filter((id) => (recent.find((r) => r.id === id)?.status ?? 'waiting_approval') === 'waiting_approval')
+  const made = st.made.map((m) => recent.find((r) => r.id === m.id) ?? m)
+  const asking = made.filter((r) => r.status === 'waiting_approval').map((r) => r.id)
+  // Почему запускать нечего: пайплайн не готов или сохранить так нельзя. Говорим до нажатия, а не упавшим прогоном.
+  const lacks = [...new Set([pipeline, ...runs.map((r) => r.pipeline)].flatMap((x) => (x?.check?.ok === false ? x.check.missing : [])))].map((x) => x.split('/').pop())
+  const badSave = !!draft && st.badSave === JSON.stringify(draft.save)
+  const blocked = plan?.error
+    ?? (lacks.length ? `Не хватает: ${lacks.join(', ')}. Без этого ComfyUI задание не примет. Положи файл в папку моделей${(task?.models.length ?? 0) > 1 ? ' или выбери другую модель' : ''}.` : null)
+    ?? (badSave ? 'Сохранить так нельзя: поправь папку или имя в «Настройках».' : null)
 
   const go = goOf({
     verb: task ? ABOUT[task.id].verb : '',
+    broken: lacks.length > 0,
     needs: media ? (media.type as 'image' | 'video') : null,
     files: used.length,
     needStyle: !!pipeline && !!draft && needsStyle(pipeline, draft),
     missing: pipeline && draft ? missingFields(pipeline, draft) : [],
-    blocked: plan?.error ?? (plan && !runs.length ? skipped.join('; ') : null),
-    quoted, quoteError, sending,
+    blocked: blocked ?? (plan && !runs.length ? skipped.join('; ') : null),
+    quoted, quoteError, sending, just,
     price: `~${formatDuration(cardless ? sum('wallSeconds') : sum('seconds'))}`,
     over: over.length > 0,
     again: st.sent === key,
   })
   /** Строка под ценой: из чего она сложилась. */
   const formula = !quoted ? null
-    : `${runs.length === 1 ? stepsFormula(runs[0]!.pipeline, runs[0]!.req, quotes[0]!.steps) : `${countWord(runs.length, 'прогон', 'прогона', 'прогонов')}, ${countWord(sum('steps'), 'шаг', 'шага', 'шагов')}`}${cardless ? ' · видеокарта не нужна' : ''}`
+    : `${runs.length === 1 ? stepsFormula(runs[0]!.pipeline, runs[0]!.req, quotes[0]!.steps) : `${countWord(runs.length, 'прогон', 'прогона', 'прогонов')}, ${countWord(sum('steps'), 'шаг', 'шага', 'шагов')}`}${cardless ? ' · видеокарта не нужна' : quotes.some((q) => q.basis === 'manifest') ? ' · оценка примерная' : ''}`
 
   /**
    * Поставить все прогоны выбора. Цену человек видел на кнопке; дороже лимита — кнопка звалась «Разрешить», и это согласие
@@ -201,23 +218,24 @@ export function useJob(onCreated: () => void) {
     if (!go.enabled) return
     if (go.act === 'quote') { requote(); return }
     setSending(true); set({ error: null, note: null })
-    const { partial: done, asking: before } = useJobStore.getState()
+    const { partial: done, made: before } = useJobStore.getState()
     const sent = [...done]
-    const asking = done.length ? [...before] : []
+    const made = done.length ? [...before] : []
     try {
       for (const [i, r] of runs.entries()) {
         const k = JSON.stringify(r.req)
         if (done.includes(k)) continue
         const run = await launchRun(api, r.req, quotes[i]!)
         sent.push(k)
-        // Цена могла вырасти, пока человек нажимал: такой прогон создан, но без нового «да» с места не сдвинется.
-        if (run.status === 'waiting_approval') asking.push(run.id)
+        // Цена могла вырасти, пока человек нажимал: такой прогон создан, но без нового «да» с места не сдвинется (`asking`).
+        made.push({ id: run.id, status: run.status })
       }
-      set({ sent: key, asking, partial: [] })
+      set({ sent: key, made, partial: [] })
+      setJust(true)
       onCreated()
     } catch (e) {
       // Часть уже стоит в очереди: запоминаем какая, чтобы повторное нажатие не поставило её второй раз.
-      set({ partial: sent, asking, error: sent.length ? `Поставлено ${sent.length} из ${runs.length}: ${errorText(e)} Нажми ещё раз — поставлю остальное.` : errorText(e) })
+      set({ partial: sent, made, error: sent.length ? `Поставлено ${sent.length} из ${runs.length}: ${errorText(e)} Нажми ещё раз — поставлю остальное.` : errorText(e) })
       if (sent.length) onCreated()
     } finally {
       setSending(false)
@@ -230,7 +248,9 @@ export function useJob(onCreated: () => void) {
     compare: st.compare, setCompare, choose, goTask,
     fine: st.fine, setFine: (fine: boolean) => set({ fine }),
     note: st.note, fitNote, error: st.error,
-    placed: !sending && runs.length > 0 && st.sent === key, asking, runs, go, formula, over, skipped, blocked: plan?.error ?? null, quoteError, launch,
+    /** Задание поставлено и ещё не кончилось: готовое в ленте говорит само за себя. */
+    placed: !sending && runs.length > 0 && st.sent === key && made.some((r) => !isFinished(r.status)), asking, runs, go, formula, over, skipped, blocked, quoteError, launch,
+    setBadSave: (save: Draft['save'], bad: boolean) => { const k = JSON.stringify(save); const was = useJobStore.getState().badSave; if (bad ? was !== k : was === k) set({ badSave: bad ? k : null }) },
   }
 }
 export type Job = ReturnType<typeof useJob>

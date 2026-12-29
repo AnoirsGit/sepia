@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useLocation } from 'react-router'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useLocation, useNavigationType } from 'react-router'
 import { runTitle } from '@/entities/run/lib/summary'
 import { useRuns } from '@/entities/run/model/store'
 import { pipelineById, usePipelines } from '@/entities/pipeline/model/store'
@@ -38,9 +38,27 @@ function Crumbs() {
   )
 }
 
+/**
+ * Перешли по ссылке — смотрим новую страницу сверху. «Назад» место возвращает сам браузер, его не трогаем; `replace` —
+ * это правка адреса той же страницы. На главном экране с компьютера лента остаётся где была: панель задания и так видна.
+ */
+function useScrollTop() {
+  const loc = useLocation()
+  const type = useNavigationType()
+  const was = useRef(loc.pathname)
+  useLayoutEffect(() => {
+    const same = was.current === loc.pathname
+    was.current = loc.pathname
+    if (type !== 'PUSH' || loc.hash) return
+    if (same && loc.pathname === '/' && window.matchMedia('(min-width: 1024px)').matches) return
+    window.scrollTo(0, 0)
+  }, [loc, type])
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const [drawer, setDrawer] = useState(false)
   const loc = useLocation()
+  useScrollTop()
   useEffect(() => setDrawer(false), [loc.pathname, loc.search])
   useEffect(() => {
     if (!drawer) return
