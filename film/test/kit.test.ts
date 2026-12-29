@@ -53,10 +53,10 @@ test("ошибки в kit.json названы, голос без {in} и {out} �
   assert.match(p, /лишнее поле «looks»/); assert.match(p, /subsSize» — от 50 до 200/); assert.match(p, /"\{in\}" и "\{out\}"/);
 });
 test("описание сильнее набора", () => {
-  kit("look", { brand: "набор", look: { subsSize: 120, subsColor: "cyan" }, spell: { юзедж: "usage" }, highlight: ["раз"] });
+  kit("look", { brand: "набор", look: { subsSize: 120, subsColor: "cyan" }, spell: { докер: "Docker" }, highlight: ["раз"] });
   const f = dress(parseFilm(film({ look: { subsColor: "green" }, highlight: ["два"] })), loadKit("look"));
   assert.deepEqual(f.look, { subsSize: 120, subsColor: "green" });
-  assert.equal(f.brand, "набор"); assert.deepEqual(f.spell, { юзедж: "usage" }); assert.deepEqual(f.highlight, ["раз", "два"]);
+  assert.equal(f.brand, "набор"); assert.deepEqual(f.spell, { докер: "Docker" }); assert.deepEqual(f.highlight, ["раз", "два"]);
 });
 test("набор и --project вместе — неверный вызов; проверка описания голос не зовёт", () => {
   const dir = kit("mute", { voice: { argv: ["./voice.sh", "{in}", "{out}"] } }, { "voice.sh": VOICE }), f = save("mute.json", film({ kit: "mute" }));
@@ -79,7 +79,7 @@ test("пример с набором из репозитория годится 
   for (const format of ["16x9", "9x16"]) { const r = run("check", "--film", f, "--format", format); assert.equal(r.status, 0, r.stderr); assert.doesNotMatch(r.stdout, /замечание/); }
 });
 test("задание из очереди: голос, кадр и вид — из набора", { skip: live ? false : "нет ffmpeg или браузера Remotion", timeout: 240000 }, () => {
-  const dir = kit("full", { look: { subsSize: 120 }, spell: { юзедж: "usage" }, voice: { argv: ["./voice.sh", "{in}", "{out}"] } }, {
+  const dir = kit("full", { look: { subsSize: 120 }, spell: { докер: "Docker" }, voice: { argv: ["./voice.sh", "{in}", "{out}"] } }, {
     "voice.sh": VOICE,
     "scenes/index.tsx": `import { Backdrop, T, useS } from "@film/kit";\nconst Own = () => { const { on } = useS(); return <><Backdrop name="plain" /><T s={200} o={on("done")}>свой кадр</T></>; };\nexport const scenes = { Own };\n`,
   });
@@ -89,6 +89,6 @@ test("задание из очереди: голос, кадр и вид — и�
   const report = JSON.parse(readFileSync(path.join(out, "report.json"), "utf8")) as { ok: boolean; voice: boolean; checks: { name: string; ok: boolean }[] };
   assert.equal(report.ok, true); assert.equal(report.voice, true);
   assert.ok(report.checks.some((c) => c.name === "голос на своём месте" && c.ok));
-  assert.match(readFileSync(path.join(out, "video.srt"), "utf8"), /usage/i);
+  assert.match(readFileSync(path.join(out, "video.srt"), "utf8"), /Docker/i);
   assert.equal(readFileSync(path.join(dir, "calls"), "utf8"), "x"); assert.ok(!existsSync(path.join(out, ".film")));
 });

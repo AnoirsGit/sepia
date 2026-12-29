@@ -135,7 +135,7 @@ const times = (x: unknown): number[] => {
   return Object.entries(x).flatMap(([k, v]) => (k === "at" && typeof v === "number" ? [v] : times(v)));
 };
 
-/** Как слово пишется на экране, если для голоса оно записано по звуку: «юзедж» → usage. Пустая замена убирает слово. */
+/** Как слово пишется на экране, если для голоса оно записано по звуку: «докер» → Docker. Пустая замена убирает слово. */
 export function spell(words: Word[], table: Record<string, string>, highlight: string[]): Word[] {
   const key = (s: string) => s.toLowerCase().replace(/ё/g, "е").replace(/[^\p{L}\p{N}_]+/gu, "");
   const map = new Map(Object.entries(table).map(([k, v]) => [key(k), v])), hot = new Set(highlight.map(key)), out: Word[] = [];

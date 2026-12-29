@@ -58,7 +58,7 @@ node film/src/cli.ts render --job job.json --out папка        # так зо
 - `clip` вместо `beats` — готовый файл из `media/` со своим звуком; `say` в такой сцене — слова клипа, для субтитров.
 - `hold` — сколько секунд кадр стоит после последних слов (обычно 0,6). Единственное число секунд в описании: у тишины нет слов.
 - `background` — `grid`, `lanes`, `plain`; из `media/`: `loop:<папка с кадрами f_00000.jpg>`, `image:<файл>`.
-- `spell` — `{ "юзедж": "usage" }`: как писать слово на экране, если для голоса оно записано по звуку; пустая строка — не писать.
+- `spell` — `{ "докер": "Docker" }`: как писать слово на экране, если для голоса оно записано по звуку; пустая строка — не писать.
 - `highlight` — слова, которые красить в субтитрах везде.
 - `look`: `subs`, `subsSize` (проценты, 50–200), `subsColor` (`yellow`, `amber`, `green`, `cyan`, `white`, `#rrggbb`), `subsWords`
   (слов в плашке, 0 — сам), `subsFont` (файл из `media/`), `lufs` (по умолчанию −14, в 9:16 — −16), `accent` (`#rrggbb` вместо
@@ -119,7 +119,7 @@ node film/src/cli.ts render --job job.json --out папка        # так зо
   "title": "Мой канал",
   "brand": "канал",
   "look": { "subsColor": "cyan", "accent": "#5cc8ff" },
-  "spell": { "юзедж": "usage" },
+  "spell": { "докер": "Docker" },
   "highlight": ["очередь"],
   "voice": { "argv": ["./voice.sh", "{in}", "{out}"], "timeoutMin": 60 }
 }
