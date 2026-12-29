@@ -34,8 +34,8 @@ export function CommandMenu({ pages }: { pages: Array<{ to: string; label: strin
   return (
     <>
       <button type="button" onClick={show} aria-label="Найти" aria-haspopup="dialog" aria-keyshortcuts="Control+K"
-        className="btn !min-w-0 text-mute max-md:btn-icon max-md:!border-transparent max-md:!bg-transparent md:w-56 md:justify-start lg:w-64">
-        <IconSearch /><span className="hidden flex-1 text-left md:inline">Найти</span><span aria-hidden className="kbd -mr-1 hidden md:inline-grid">Ctrl K</span>
+        title="Найти: Ctrl+K" className="btn !min-w-0 !px-2.5 text-mute max-xl:!border-transparent max-xl:!bg-transparent xl:w-52 xl:justify-start">
+        <IconSearch /><span className="hidden flex-1 text-left xl:inline">Найти</span><span aria-hidden className="kbd -mr-1 hidden xl:inline-grid">Ctrl K</span>
       </button>
       {open && <Dialog pages={pages} onClose={hide} />}
     </>

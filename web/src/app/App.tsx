@@ -1,16 +1,16 @@
 import { useEffect } from 'react'
-import { BrowserRouter, Outlet, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router'
 import { feedInterval, useRuns } from '@/entities/run/model/store'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { useExecutor } from '@/entities/executor/model/store'
 import { AppShell } from './AppShell'
 import { Page } from '@/shared/ui/Page'
-import { ActionsPage } from '@/pages/actions/ActionsPage'
 import { MapPage } from '@/pages/map/MapPage'
 import { JournalPage } from '@/pages/journal/JournalPage'
 import { NewRunPage } from '@/pages/new-run/NewRunPage'
 import { PipelinesPage } from '@/pages/pipelines/PipelinesPage'
-import { FeedPage } from '@/pages/feed/FeedPage'
+import { CreatePage } from '@/pages/create/CreatePage'
+import { WorksPage } from '@/pages/works/WorksPage'
 import { ComparePage } from '@/pages/compare/ComparePage'
 import { FileComparePage } from '@/pages/compare/FileComparePage'
 import { RunComparePage } from '@/pages/run-compare/RunComparePage'
@@ -44,13 +44,15 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route element={<Layout />}>
-          <Route index element={<FeedPage />} />
+          <Route index element={<CreatePage />} />
+          <Route path="works" element={<WorksPage />} />
           <Route path="new" element={<NewRunPage />} />
           <Route path="runs/:id" element={<RunDetailPage />} />
           <Route path="compare" element={<ComparePage />} />
           <Route path="compare/file/:name" element={<FileComparePage />} />
           <Route path="runs/:id/compare" element={<RunComparePage />} />
-          <Route path="actions" element={<ActionsPage />} />
+          {/* Прежний адрес «Все действия»: задачи теперь в верхнем меню, каталог — здесь. */}
+          <Route path="actions" element={<Navigate to="/pipelines" replace />} />
           <Route path="pipelines" element={<PipelinesPage />} />
           <Route path="map" element={<MapPage />} />
           <Route path="journal" element={<JournalPage />} />

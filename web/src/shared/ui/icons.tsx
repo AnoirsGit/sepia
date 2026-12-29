@@ -44,3 +44,17 @@ export const IconSearch = (p: P) => <Svg {...p}><circle cx="11" cy="11" r="6.5" 
 export const IconChevronDown = (p: P) => <Svg {...p}><path d="M7 10l5 5 5-5" /></Svg>
 export const IconChevronRight = (p: P) => <Svg {...p}><path d="M10 7l5 5-5 5" /></Svg>
 export const IconPin = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></Svg>
+// Задачи (docs/ui.md, «Верхнее меню»): по значку на дело, чтобы список читался и без картинок.
+export const IconUpscale = (p: P) => <Svg {...p}><rect x="4" y="12" width="8" height="8" rx="1.5" /><path d="M8 4h10a2 2 0 0 1 2 2v10M13 11l5-5M14 6h4v4" /></Svg>
+export const IconVideoUp = (p: P) => <Svg {...p}><rect x="3" y="6" width="12" height="12" rx="2" /><path d="M15 10.5l6-3.5v10l-6-3.5M9 15v-5M6.8 12L9 9.8l2.2 2.2" /></Svg>
+export const IconBrush = (p: P) => <Svg {...p}><path d="M20 4c-5 1.5-9 5-11 9l2 2c4-2 7.500-6 9-11zM9 13c-2.500 0-4 1.500-4 4 0 1.500-1 2.500-2 3 4 .5 8-.5 8-5" /></Svg>
+export const IconFace = (p: P) => <Svg {...p}><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9.500v1M15 9.500v1M9 14.500c1.700 1.700 4.300 1.700 6 0" /></Svg>
+export const IconBox = (p: P) => <Svg {...p}><path d="M12 3l8 4.500v9L12 21l-8-4.500v-9L12 3zM4 7.500l8 4.500 8-4.500M12 12v9" /></Svg>
+export const IconBanner = (p: P) => <Svg {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 9.500h6M7 12.500h4M15 15.500l2-3 2 3" /></Svg>
+export const IconFilm = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M8 4v16M16 4v16M3 9h5M3 15h5M16 9h5M16 15h5" /></Svg>
+export const IconSpark = (p: P) => <Svg {...p}><path d="M12 4l1.800 5.200L19 11l-5.200 1.800L12 18l-1.800-5.200L5 11l5.200-1.800L12 4z" /></Svg>
+export const IconModel = (p: P) => <Svg {...p}><path d="M12 3l8 4.500-8 4.500-8-4.500L12 3zM4 12l8 4.500 8-4.500M4 16.500L12 21l8-4.500" /></Svg>
+export const IconImage = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.500" cy="9.500" r="1.500" /><path d="M4 18l5.500-5.500 3.500 3.500 2.500-2.500L20 18" /></Svg>
+export const IconGrid = (p: P) => <Svg {...p}><rect x="4" y="4" width="7" height="7" rx="1.500" /><rect x="13" y="4" width="7" height="7" rx="1.500" /><rect x="4" y="13" width="7" height="7" rx="1.500" /><rect x="13" y="13" width="7" height="7" rx="1.500" /></Svg>
+export const IconSliders = (p: P) => <Svg {...p}><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></Svg>
+export const IconRepeat = (p: P) => <Svg {...p}><path d="M4 12a8 8 0 0 1 13.700-5.600L20 8.500M20 4v4.500h-4.500M20 12a8 8 0 0 1-13.700 5.600L4 15.500M4 20v-4.500h4.500" /></Svg>

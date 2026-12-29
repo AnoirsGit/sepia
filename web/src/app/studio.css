@@ -1,9 +1,9 @@
 /*
  * studio.css — общий вид панелей: цвета, размеры и простые детали (кнопка, поле, карточка, таблица, вкладки).
  *
- * Приёмы взяты у Supabase Studio: ступени поверхности вместо теней, тонкие рамки, обычный вес текста, зелёный только
- * там, где действие или выбор. Код их панели открыт под Apache 2.0; здесь ничего не скопировано файлом — свои правила
- * по их палитре и их же правилам раскладки (apps/design-system в репозитории supabase/supabase).
+ * С 29.12.2026 вид — по образцу рабочих экранов Higgsfield: почти чёрная страница, поверхности ступенями, крупные
+ * скругления, белый 5–10 % вместо серых рамок и один яркий цвет — у кнопки запуска и у выбранного. Взяты приёмы и
+ * размеры; их значков, картинок, логотипа и шрифта для заголовков здесь нет.
  *
  * Файл — обычный CSS: ни Tailwind, ни React он не требует, поэтому его можно положить в соседний проект как есть.
  * Своё у проекта — один оттенок `--hue` и его экраны. Вид «выбрано» берётся из aria-атрибутов, а не из отдельного
@@ -12,79 +12,77 @@
 
 :root {
   color-scheme: light dark;
-  --hue: 157.5;
+  --hue: 122;
 
-  --bg: oklch(0.985 0.001 var(--hue));      /* страница, шапка, боковая полоса */
-  --panel: oklch(1 0 0);                    /* карточка */
-  --head: oklch(0.975 0.001 var(--hue));    /* шапка таблицы, подвал карточки */
-  --raise: oklch(0.955 0.002 var(--hue));   /* под мышью, подложка картинки */
-  --press: oklch(0.925 0.003 var(--hue));   /* выбрано */
-  --field: oklch(1 0 0);
-  --line: oklch(0.915 0.002 var(--hue));
-  --line-strong: oklch(0.845 0.003 var(--hue));
-  --ink: oklch(0.2 0.003 var(--hue));
-  --mute: oklch(0.47 0.004 var(--hue));
+  --bg: #f3f4f5;                            /* страница */
+  --panel: #ffffff;                         /* карточка, панель */
+  --head: #f8f8f9;                          /* шапка таблицы, подвал карточки */
+  --raise: #ececee;                         /* под мышью, подложка картинки */
+  --press: #dfe0e3;                         /* выбрано */
+  --field: #f3f4f5;
+  --line: rgb(0 0 0 / 0.09);
+  --line-strong: rgb(0 0 0 / 0.18);
+  --ink: #131517;
+  --mute: #5b5f66;
 
-  --accent: oklch(0.5 0.12 var(--hue));     /* ссылка, отметка, выбранный кружок */
-  --accent-ink: oklch(0.99 0.003 var(--hue));
-  --accent-soft: oklch(0.955 0.035 var(--hue));
-  --solid: oklch(0.5 0.12 var(--hue));      /* главная кнопка */
-  --solid-hover: oklch(0.45 0.11 var(--hue));
-  --solid-line: oklch(0.42 0.1 var(--hue));
-  --solid-ink: oklch(0.99 0.003 var(--hue));
+  --accent: oklch(0.47 0.12 var(--hue));    /* ссылка, отметка, выбранное — текстом по фону */
+  --accent-ink: #ffffff;
+  --accent-soft: oklch(0.95 0.06 var(--hue));
+  --go: oklch(0.91 0.205 var(--hue));       /* кнопка запуска: яркая в обеих темах, текст на ней тёмный */
+  --go-top: oklch(0.96 0.17 var(--hue));
+  --go-low: oklch(0.77 0.18 var(--hue));
+  --go-ink: #14160a;
 
   --st-running: #1d5fd6;
   --st-queued: #5f6368;
   --st-approval: #7c3aed;
   --st-cancelling: #9a5b00;
-  --st-ok: oklch(0.5 0.12 var(--hue));
+  --st-ok: #17784a;
   --st-fail: #c62a1c;
   --st-stopped: #5f6368;
   --st-unknown: #b3155a;
-  --stage: #e4e4e7;                         /* фон под картинкой в окне сравнения */
+  --stage: #0b0c0d;                         /* вокруг фото и видео — тёмное в обеих темах */
   --under: var(--bg);                       /* на чём стоим: им закрашена прилипшая колонка таблицы */
 
-  --shadow: 0 8px 24px -6px rgb(0 0 0 / 0.16), 0 2px 6px -2px rgb(0 0 0 / 0.1);
-  --ctl: 2rem;                              /* высота кнопки и поля: мышь */
-  --r: 6px;
-  --r-lg: 8px;
+  --shadow: 0 16px 40px -12px rgb(0 0 0 / 0.22), 0 2px 8px -2px rgb(0 0 0 / 0.1);
+  --ctl: 2.25rem;                           /* высота кнопки и поля: мышь */
+  --r: 10px;                                /* кнопка, поле */
+  --r-md: 12px;                             /* карточка внутри панели, плитка */
+  --r-lg: 16px;                             /* панель, карточка */
+  --r-xl: 20px;                             /* выпадающая панель, просмотр */
 }
 /* Пальцу нужна цель крупнее, чем мыши; ширина экрана тут ни при чём — бывает планшет. */
 @media (pointer: coarse) {
-  :root { --ctl: 2.5rem; }
+  :root { --ctl: 2.75rem; }
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: oklch(0.19 0.005 var(--hue));
-    --panel: oklch(0.215 0.005 var(--hue));
-    --head: oklch(0.235 0.005 var(--hue));
-    --raise: oklch(0.26 0.005 var(--hue));
-    --press: oklch(0.31 0.006 var(--hue));
-    --field: oklch(0.235 0.005 var(--hue));
-    --line: oklch(0.29 0.005 var(--hue));
-    --line-strong: oklch(0.37 0.006 var(--hue));
-    --ink: oklch(0.95 0.003 var(--hue));
-    --mute: oklch(0.715 0.005 var(--hue));
+    --bg: #0a0b0c;
+    --panel: #131416;
+    --head: #17191b;
+    --raise: #212327;
+    --press: #2c2f34;
+    --field: #1c1e21;
+    --line: rgb(255 255 255 / 0.07);
+    --line-strong: rgb(255 255 255 / 0.15);
+    --ink: #f7f7f8;
+    --mute: #9b9ea5;
 
-    --accent: oklch(0.765 0.155 var(--hue));
-    --accent-ink: oklch(0.2 0.04 var(--hue));
-    --accent-soft: oklch(0.29 0.045 var(--hue));
-    --solid: oklch(0.44 0.105 var(--hue));
-    --solid-hover: oklch(0.49 0.115 var(--hue));
-    --solid-line: oklch(0.56 0.125 var(--hue));
-    --solid-ink: oklch(0.985 0.005 var(--hue));
+    --accent: oklch(0.91 0.205 var(--hue));
+    --accent-ink: #14160a;
+    --accent-soft: oklch(0.3 0.06 var(--hue));
 
     --st-running: #6cb2ff;
-    --st-queued: #a3a9a6;
+    --st-queued: #a3a7ad;
     --st-approval: #bfa2f7;
     --st-cancelling: #e6b84d;
-    --st-ok: oklch(0.765 0.155 var(--hue));
+    --st-ok: #5fd39a;
     --st-fail: #f5806f;
-    --st-stopped: #a3a9a6;
+    --st-stopped: #a3a7ad;
     --st-unknown: #f08bcb;
     --stage: #000000;
 
-    --shadow: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.4);
+    --shadow: 0 24px 60px -16px rgb(0 0 0 / 0.75), 0 2px 8px -2px rgb(0 0 0 / 0.5);
   }
 }
 
@@ -102,6 +100,7 @@
     background: var(--field);
     color: var(--ink);
     font-size: 0.8125rem;
+    font-weight: 500;
     line-height: 1.25rem;
     white-space: nowrap;
     text-decoration: none;
@@ -111,8 +110,29 @@
   .btn:hover { background: var(--raise); border-color: color-mix(in oklab, var(--line-strong) 70%, var(--ink)); }
   .btn[aria-pressed='true'], .btn[aria-expanded='true'] { background: var(--press); border-color: color-mix(in oklab, var(--line-strong) 60%, var(--ink)); }
   .btn:disabled, .btn[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
-  .btn-primary { background: var(--solid); border-color: var(--solid-line); color: var(--solid-ink); }
-  .btn-primary:hover { background: var(--solid-hover); border-color: var(--solid-line); }
+  .btn-primary { background: var(--go); border-color: transparent; color: var(--go-ink); font-weight: 600; }
+  .btn-primary:hover { background: var(--go-top); border-color: transparent; }
+  /* Запуск: самая заметная вещь на экране, поэтому она одна. Цена стоит на ней же, справа от глагола. */
+  .btn-go {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 3rem;
+    padding: 0.375rem 1rem;
+    border-radius: var(--r-md);
+    background: linear-gradient(180deg, var(--go-top), var(--go) 62%, var(--go-low));
+    color: var(--go-ink);
+    font-size: 0.9375rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: filter 0.15s, opacity 0.15s;
+  }
+  .btn-go:hover { filter: brightness(1.05); }
+  .btn-go:active { filter: brightness(0.94); }
+  .btn-go:disabled { background: var(--raise); color: var(--mute); cursor: not-allowed; filter: none; }
   .btn-danger { background: color-mix(in oklab, var(--st-fail) 10%, var(--field)); border-color: color-mix(in oklab, var(--st-fail) 45%, transparent); color: var(--st-fail); }
   .btn-danger:hover { background: color-mix(in oklab, var(--st-fail) 18%, var(--field)); border-color: var(--st-fail); }
   .btn-plain { background: transparent; border-color: transparent; color: var(--mute); }
@@ -129,7 +149,7 @@
     min-height: var(--ctl);
     padding: 0.125rem 0.75rem;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r);
     background: transparent;
     color: var(--mute);
     font-size: 0.8125rem;
@@ -161,12 +181,44 @@
   .option:hover { background: var(--raise); }
   .option:is([aria-pressed='true'], [aria-selected='true'], [aria-current='true']) { background: var(--raise); border-color: color-mix(in oklab, var(--line-strong) 60%, var(--ink)); }
 
+  /* Строка панели: подпись, значение и «›» — за ней окно выбора (задача, модель, стиль) или меню. */
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: 3.25rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--r-md);
+    background: var(--field);
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s;
+  }
+  .row:hover, .row[aria-expanded='true'] { background: var(--raise); }
+
+  /* Плитка с картинкой: задача, стиль, работа. Выбранная — яркая рамка, имя видно всегда, не только под мышью. */
+  .tile {
+    position: relative;
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    border-radius: var(--r-md);
+    background: var(--raise);
+    text-align: left;
+    cursor: pointer;
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+    transition: outline-color 0.15s;
+  }
+  .tile:is([aria-pressed='true'], [aria-current='true']) { outline-color: var(--accent); }
+
   /* Переключатель: одно из двух-четырёх. */
-  .seg { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--r); background: var(--head); }
+  .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--r); background: var(--field); }
   .seg > button {
     min-height: calc(var(--ctl) - 6px);
-    padding: 0 0.6875rem;
-    border-radius: 4px;
+    padding: 0 0.75rem;
+    border-radius: 7px;
     color: var(--mute);
     font-size: 0.8125rem;
     white-space: nowrap;
@@ -273,12 +325,12 @@
     line-height: 1rem;
     white-space: nowrap;
   }
-  .pop { border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--panel); box-shadow: var(--shadow); }
-  .menu-item { display: flex; align-items: center; gap: 0.625rem; width: 100%; min-height: var(--ctl); padding: 0.25rem 0.625rem; border-radius: 4px; color: var(--ink); font-size: 0.8125rem; text-align: left; cursor: pointer; }
+  .pop { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); box-shadow: var(--shadow); }
+  .menu-item { display: flex; align-items: center; gap: 0.625rem; width: 100%; min-height: var(--ctl); padding: 0.25rem 0.625rem; border-radius: 8px; color: var(--ink); font-size: 0.8125rem; text-align: left; cursor: pointer; }
   .menu-item:hover, .menu-item[aria-selected='true'] { background: var(--raise); }
   .kbd { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3125rem; border: 1px solid var(--line); border-radius: 4px; background: var(--head); color: var(--mute); font-size: 0.6875rem; line-height: 1; }
   .bar { height: 4px; overflow: hidden; border-radius: 999px; background: var(--raise); }
-  .bar > * { height: 100%; background: var(--st-running); transition: width 0.7s; }
+  .bar > * { height: 100%; background: var(--accent); transition: width 0.7s; }
   .quiet { color: var(--mute); font-size: 0.75rem; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; cursor: pointer; }
   .quiet:hover { color: var(--ink); text-decoration-color: currentColor; }
 }

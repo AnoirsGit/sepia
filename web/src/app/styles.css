@@ -40,8 +40,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Выпадающая панель и окно выбора: выезжают коротко и мягко, без прыжка. */
+@keyframes menu-in { from { opacity: 0; transform: translateY(-6px) scale(0.985); } }
+@utility menu-in {
+  transform-origin: top left;
+  animation: menu-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 /* Якорь (#steps) не прячется под прилипшей шапкой. */
-html { scroll-padding-top: 4rem; }
+html { scroll-padding-top: 4.5rem; }
 body {
   margin: 0;
   background: var(--bg);
