@@ -6,7 +6,6 @@ import { IconCheck, IconFolder, IconFolderPlus, IconStar } from '@/shared/ui/ico
 import { crumbs, fsItemName, joinPath, placeText, writablePlaces } from '../model/paths'
 import { useFsList, usePlaces, useVisible } from '../model/useFs'
 
-const chip = 'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[13px] transition'
 
 /** Миниатюра файла с сервера; сломанная ссылка — тихая плашка, а не значок «битая картинка». */
 export function Thumb({ root, path, kind, className = '' }: { root: string; path: string; kind: 'image' | 'video'; className?: string }) {
@@ -110,41 +109,40 @@ export function FsBrowser({ mode, where, onGo, onListing, selected, onToggleFile
       {/* Места: корни, избранное, недавние. На телефоне — одна прокручиваемая полоса. */}
       <nav aria-label="Места" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1">
         {roots.map((r) => (
-          <button key={r.id} type="button" onClick={() => onGo(r.id, '')} aria-current={where.root === r.id && where.path === '' ? 'true' : undefined}
-            className={`${chip} ${where.root === r.id && where.path === '' ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-panel hover:bg-raise'}`}>
-            <IconFolder size={16} />{r.label}{r.mode === 'ro' && <span className="text-[11px] text-mute">чтение</span>}
+          <button key={r.id} type="button" onClick={() => onGo(r.id, '')} aria-current={where.root === r.id && where.path === '' ? 'true' : undefined} className="chip">
+            <IconFolder size={14} />{r.label}{r.mode === 'ro' && <span className="text-[11px] text-mute">чтение</span>}
           </button>
         ))}
         {favs.map((f) => (
           <button key={f.id} type="button" onClick={() => onGo(f.root, f.path)} title={placeText(places?.roots ?? [], f.root, f.path)}
-            className={`${chip} border-line bg-panel hover:bg-raise`}><span className="text-st-cancelling"><IconStar filled size={14} /></span>{f.label}</button>
+            className="chip"><span className="text-st-cancelling"><IconStar filled size={14} /></span>{f.label}</button>
         ))}
         {recent.map((r) => (
           <button key={`${r.root}:${r.path}`} type="button" onClick={() => onGo(r.root, r.path)} title={placeText(places?.roots ?? [], r.root, r.path)}
-            className={`${chip} border-dashed border-line bg-panel text-mute hover:bg-raise hover:text-ink`}>недавно: {r.path.split('/').pop()}</button>
+            className="chip border-dashed">недавно: {r.path.split('/').pop()}</button>
         ))}
       </nav>
 
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <ol className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 text-[14px]" aria-label="Путь">
-          <li><button type="button" onClick={() => onGo(where.root, '')} className="cursor-pointer rounded px-1 font-medium hover:bg-raise">{rootLabel}</button></li>
+        <ol className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 text-[13px]" aria-label="Путь">
+          <li><button type="button" onClick={() => onGo(where.root, '')} className="cursor-pointer rounded px-1 text-mute hover:bg-raise hover:text-ink">{rootLabel}</button></li>
           {crumbs(where.path).map((c, i, all) => (
             <li key={c.path} className="flex items-center gap-1 text-mute">
-              <span aria-hidden>›</span>
+              <span aria-hidden className="text-line-strong">/</span>
               {i === all.length - 1
-                ? <span className="px-1 font-medium text-ink" aria-current="page">{c.name}</span>
+                ? <span className="px-1 text-ink" aria-current="page">{c.name}</span>
                 : <button type="button" onClick={() => onGo(where.root, c.path)} className="cursor-pointer rounded px-1 hover:bg-raise hover:text-ink">{c.name}</button>}
             </li>
           ))}
         </ol>
         <div className="flex items-center gap-1">
           {where.path !== '' && (
-            <button type="button" onClick={() => void toggleFav()} aria-pressed={!!fav} className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[13px] text-mute hover:bg-raise hover:text-ink">
+            <button type="button" onClick={() => void toggleFav()} aria-pressed={!!fav} className="btn btn-plain">
               <span className={fav ? 'text-st-cancelling' : ''}><IconStar filled={!!fav} size={16} /></span>{fav ? 'в избранном' : 'в избранное'}
             </button>
           )}
           {mode === 'folder' && data?.mode === 'rw' && (
-            <button type="button" onClick={() => setMaking((v) => !v)} aria-expanded={making} className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[13px] text-mute hover:bg-raise hover:text-ink">
+            <button type="button" onClick={() => setMaking((v) => !v)} aria-expanded={making} className="btn btn-plain">
               <IconFolderPlus size={16} />папка
             </button>
           )}
@@ -154,8 +152,8 @@ export function FsBrowser({ mode, where, onGo, onListing, selected, onToggleFile
       {making && (
         <form onSubmit={(e) => { e.preventDefault(); void makeDir() }} className="flex gap-2">
           <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="название новой папки" aria-label="Название новой папки" autoComplete="off"
-            className="num min-h-10 min-w-0 flex-1 rounded border border-line bg-bg px-2 py-1.5 font-sans text-ink placeholder:text-mute" />
-          <button type="submit" disabled={!newName.trim()} className="min-h-10 cursor-pointer rounded border border-accent bg-accent-soft px-3 text-accent disabled:opacity-50">Создать</button>
+            className="field flex-1" />
+          <button type="submit" disabled={!newName.trim()} className="btn">Создать</button>
         </form>
       )}
       {note && <p role="alert" className="text-st-fail">{note}</p>}
@@ -164,7 +162,7 @@ export function FsBrowser({ mode, where, onGo, onListing, selected, onToggleFile
       {/* Папка: что лежит внутри (последние файлы), потом подпапки. */}
       {mode === 'folder' && files.length > 0 && (
         <section aria-label="Последние файлы в этой папке">
-          <div className="mb-1 text-[11px] font-semibold uppercase tracking-widest text-mute">Здесь лежит</div>
+          <div className="mb-1.5 text-[12px] text-mute">Здесь лежит</div>
           <ul className="flex gap-1.5 overflow-hidden">
             {files.slice(0, 8).map((f) => (
               <li key={f.name} title={f.name} className="shrink-0"><Thumb root={where.root} path={here(f)} kind={f.kind === 'video' ? 'video' : 'image'} className="size-14 rounded" /></li>
@@ -174,22 +172,22 @@ export function FsBrowser({ mode, where, onGo, onListing, selected, onToggleFile
         </section>
       )}
 
-      <ul className={`flex flex-col gap-1 ${loading ? 'opacity-60' : ''}`} aria-busy={loading} aria-label="Папки">
+      <ul className={`card rows overflow-hidden ${loading ? 'opacity-60' : ''}`} aria-busy={loading} aria-label="Папки">
         {dirs.map((d) => {
           const m = mark(d)
           return (
-            <li key={d.name} className="flex items-center gap-1">
+            <li key={d.name} className="flex items-center">
               {mode === 'files' && (d.media ?? 0) > 0 && (
                 <button type="button" role="checkbox" aria-checked={m === 'all' ? true : m === 'some' ? 'mixed' : false} aria-label={`Выбрать все файлы из «${d.name}»`} onClick={() => onToggleFolder?.(d, where.path)}
-                  className={`grid size-9 shrink-0 cursor-pointer place-items-center rounded border ${m === 'none' ? 'border-line bg-panel' : 'border-accent bg-accent text-accent-ink'}`}>
-                  {m === 'all' ? <IconCheck size={16} /> : m === 'some' ? <span aria-hidden>–</span> : null}
+                  className={`ml-3 grid size-5 shrink-0 cursor-pointer place-items-center rounded border pointer-coarse:size-9 ${m === 'none' ? 'border-line-strong' : 'border-accent bg-accent text-accent-ink'}`}>
+                  {m === 'all' ? <IconCheck size={14} /> : m === 'some' ? <span aria-hidden>–</span> : null}
                 </button>
               )}
               <button type="button" onClick={() => onGo(where.root, here(d))}
-                className="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md border border-line bg-panel px-3 text-left hover:bg-raise">
-                <span className="shrink-0 text-accent"><IconFolder size={20} /></span>
+                className="flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-1 text-left hover:bg-raise">
+                <span className="shrink-0 text-mute"><IconFolder size={18} /></span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{d.name}</span>
+                  <span className="block truncate text-[13px]">{d.name}</span>
                   <span className="block text-[12px] text-mute">{(d.media ?? 0) > 0 ? countWord(d.media!, 'файл', 'файла', 'файлов') : 'нет картинок и видео'}</span>
                 </span>
                 {(d.media ?? 0) > 0 && <FolderPeek root={where.root} path={here(d)} count={d.media ?? 0} />}
@@ -198,7 +196,7 @@ export function FsBrowser({ mode, where, onGo, onListing, selected, onToggleFile
           )
         })}
         {!loading && !error && dirs.length === 0 && (mode === 'folder' || files.length === 0) && (
-          <li className="px-1 py-2 text-mute">{where.path ? 'Подпапок нет.' : 'В корне пока пусто.'}{mode === 'folder' && ' Можно сохранять сюда или создать папку.'}</li>
+          <li className="px-4 py-3 text-[13px] text-mute">{where.path ? 'Подпапок нет.' : 'В корне пока пусто.'}{mode === 'folder' && ' Можно сохранять сюда или создать папку.'}</li>
         )}
       </ul>
 
@@ -227,7 +225,7 @@ export function FsBrowser({ mode, where, onGo, onListing, selected, onToggleFile
         </section>
       )}
       {mode === 'folder' && data?.truncated && <p className="text-[12px] text-st-cancelling">Показаны не все записи.</p>}
-      <button type="button" onClick={reload} className="self-start text-[12px] text-mute underline hover:text-ink">обновить список</button>
+      <button type="button" onClick={reload} className="quiet self-start">обновить список</button>
     </div>
   )
 }

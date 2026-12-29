@@ -21,17 +21,17 @@ export function QueuedRow({ detail, pipeline }: { detail: RunDetail; pipeline: P
   const est = (pipeline?.estSeconds ?? 0) * run.steps
   const isFile = pipeline?.each && pipeline.params.find((p) => p.name === pipeline.each!.param)?.type !== 'seed'
   return (
-    <Link to={`/runs/${run.id}`} className="flex items-center gap-3 rounded-lg border border-line bg-panel p-2 hover:bg-raise">
-      <span className="flex shrink-0 -space-x-2">
+    <Link to={`/runs/${run.id}`} className="flex items-center gap-3 px-4 py-2 hover:bg-raise">
+      <span className="flex shrink-0 -space-x-2 empty:hidden">
         {isFile && names.slice(0, 4).map((n) => (
           kindVideo
-            ? <video key={n} src={`${originalUrl(n)}#t=0.1`} muted preload="metadata" className="size-10 rounded border-2 border-panel bg-stage object-cover" />
-            : <img key={n} src={originalUrl(n)} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-10 rounded border-2 border-panel bg-stage object-cover" />
+            ? <video key={n} src={`${originalUrl(n)}#t=0.1`} muted preload="metadata" className="size-9 rounded border-2 border-panel bg-stage object-cover" />
+            : <img key={n} src={originalUrl(n)} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-9 rounded border-2 border-panel bg-stage object-cover" />
         ))}
-        {isFile && names.length > 4 && <span className="num grid size-10 place-items-center rounded border-2 border-panel bg-raise text-[11px] text-mute">+{names.length - 4}</span>}
+        {isFile && names.length > 4 && <span className="num grid size-9 place-items-center rounded border-2 border-panel bg-raise text-[11px] text-mute">+{names.length - 4}</span>}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{runTitle(run, pipeline)}</span>
+        <span className="block truncate text-[13px]">{runTitle(run, pipeline)}</span>
         {run.reason && <span className="block truncate text-[12px] text-mute">{run.reason}</span>}
       </span>
       <span className="shrink-0 text-[12px] text-mute">

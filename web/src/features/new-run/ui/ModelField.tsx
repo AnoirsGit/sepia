@@ -34,24 +34,21 @@ export function ModelField({ param, value, onChange, vary, onVary }: {
     try { await useModelStore.getState().setFamily(param.kind, chosen.name, f === '' ? null : f) } catch (e) { setErr(errorText(e)) }
   }
 
-  return (
-    <div>
-      {files === null ? <p className="text-mute">Загружаю список «{param.label}»…</p>
-        : onVary && param.compare
-          ? <CompareSelectField param={enriched} value={value} onChange={onChange} vary={vary ?? null} onVary={onVary} word="модели" optionLabel={optionLabel} blocked={blocked} />
-          : <SelectField param={enriched} value={value} onChange={onChange} optionLabel={optionLabel} blocked={blocked} />}
+  // Про выбранный файл: чьё семейство, откуда известно, подойдёт ли. Стоит под самим списком, внутри его строки.
+  const about = (
+    <>
       {(hiddenCount > 0 || showAll) && (
-        <label className="mt-1 flex min-h-9 cursor-pointer items-center gap-2 text-[12px] text-mute">
-          <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="size-4 accent-[var(--accent)]" />
+        <label className="mt-2 flex w-fit cursor-pointer items-center gap-2 text-[12px] text-mute">
+          <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="size-4" />
           показать все файлы{hiddenCount > 0 && !showAll ? ` (ещё ${hiddenCount} — другого семейства или формата)` : ''}
         </label>
       )}
       {chosen && !noFamily(param.kind) && (
-        <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-mute">
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-mute">
           <span>{chosen.family ? `${label(chosen.family)} · ${chosen.familySource === 'manual' ? sourceText('manual') : sourceText('folder')}` : 'семейство не указано — подойдёт любому, но лучше выбрать'}</span>
           <label className="ml-auto flex items-center gap-1">
             семейство
-            <select value={chosen.familySource === 'manual' ? chosen.family ?? '' : ''} onChange={(e) => void change(e.target.value)} aria-label={`Семейство: ${chosen.name}`} className="min-h-9 rounded border border-line bg-bg px-2 text-ink">
+            <select value={chosen.familySource === 'manual' ? chosen.family ?? '' : ''} onChange={(e) => void change(e.target.value)} aria-label={`Семейство: ${chosen.name}`} className="field !w-auto !text-[12px]">
               <option value="">{chosen.familySource === 'manual' ? 'как в папке' : chosen.family ? `${label(chosen.family)} (по папке)` : 'не указано'}</option>
               {families.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
             </select>
@@ -60,6 +57,15 @@ export function ModelField({ param, value, onChange, vary, onVary }: {
       )}
       {chosen && !modelFits(param, chosen) && <p role="alert" className="mt-1 text-[12px] text-st-fail">{modelFits({ ...param, kind: undefined }, chosen) ? `Загрузчик этого пайплайна не откроет «${chosen.name}»: нужен другой формат файла.` : `Это файл семейства «${label(chosen.family!)}», а пайплайну нужно «${label(param.family!)}».`}</p>}
       {err && <p role="alert" className="mt-1 text-[12px] text-st-fail">{err}</p>}
-    </div>
+    </>
+  )
+
+  return (
+    <>
+      {files === null ? <p className="text-mute">Загружаю список «{param.label}»…</p>
+        : onVary && param.compare
+          ? <CompareSelectField param={enriched} value={value} onChange={onChange} vary={vary ?? null} onVary={onVary} word="модели" optionLabel={optionLabel} blocked={blocked}>{about}</CompareSelectField>
+          : <SelectField param={enriched} value={value} onChange={onChange} optionLabel={optionLabel} blocked={blocked}>{about}</SelectField>}
+    </>
   )
 }

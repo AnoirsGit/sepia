@@ -3,6 +3,7 @@ import type { Candidate } from '@/features/compare/lib/files'
 import { CompareViewer } from '@/features/compare/ui/CompareViewer'
 import { Link } from 'react-router'
 import { useSources } from '@/features/compare/model/useSources'
+import { Page } from '@/shared/ui/Page'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { IconUpload } from '@/shared/ui/icons'
 import { formatBytes } from '@/shared/lib/format'
@@ -50,23 +51,23 @@ export function ComparePage() {
   const { sources, error: sourcesError } = useSources(picking)
   const ready = a && b
   return (
-    <>
-      <h1 className="mb-1 text-lg font-semibold">Сравнение</h1>
-      <p className="mb-4 text-mute">Два файла с диска: левый — «до», правый — «после». Файлы никуда не уходят из браузера.</p>
+    <Page size="full" title="Сравнение" note="Два файла с диска: левый — «до», правый — «после». Файлы никуда не уходят из браузера." aside={
+      <button type="button" aria-expanded={picking} onClick={() => setPicking((v) => !v)} title="Все результаты одного файла из любых прогонов" className="btn">Выбрать исходник</button>
+    }>
 
       <div
         onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); put([...e.dataTransfer.files]) }}
-        className={`mb-4 grid gap-3 rounded-md border border-dashed p-3 sm:grid-cols-2 ${over ? 'border-accent bg-raise' : 'border-line bg-panel'}`}
+        className={`mb-4 grid gap-x-8 gap-y-3 rounded-lg border border-dashed p-4 sm:grid-cols-2 ${over ? 'border-accent bg-accent-soft' : 'border-line-strong'}`}
       >
         {([['a', 'До', a], ['b', 'После', b]] as const).map(([slot, title, c]) => (
-          <div key={slot} className="flex min-h-16 items-center gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-md bg-accent-soft text-accent"><IconUpload /></span>
+          <div key={slot} className="flex items-center gap-3">
+            <span className="shrink-0 text-mute"><IconUpload size={18} /></span>
             <div className="min-w-0 flex-1">
-              <div className="font-medium">{title}</div>
+              <div className="text-[13px]">{title}</div>
               <div className="truncate text-[12px] text-mute">{c ? `${c.label} · ${formatBytes(c.media!.bytes!)}` : 'перетащи сюда или выбери'}</div>
             </div>
-            <label className="min-h-9 cursor-pointer rounded-md border border-line px-3 py-1.5 hover:bg-raise focus-within:outline-2">
+            <label className="btn focus-within:outline-2 focus-within:outline-accent">
               {c ? 'Заменить' : 'Выбрать'}
               <input type="file" accept="image/*,video/*" className="sr-only" onChange={(e) => { put([...(e.target.files ?? [])], slot); e.target.value = '' }} />
             </label>
@@ -75,13 +76,10 @@ export function ComparePage() {
         <p className="text-[12px] text-mute sm:col-span-2">Можно перетащить оба сразу. С телефона файлы берутся из галереи.</p>
       </div>
 
-      <div className="mb-4">
-        <button type="button" aria-expanded={picking} onClick={() => setPicking((v) => !v)} className="min-h-9 cursor-pointer rounded-md border border-line px-3 py-1.5 hover:bg-raise">
-          Выбрать исходник
-        </button>
-        <span className="ml-3 text-[12px] text-mute">все результаты одного файла из любых прогонов</span>
+      <div className="mb-4 empty:hidden">
         {picking && (
-          <Panel className="mt-3 p-3">
+          <Panel className="p-4">
+            <p className="mb-3 text-[13px] text-mute">Все результаты одного файла из любых прогонов.</p>
             {sourcesError ? <Notice tone="error">{sourcesError}</Notice>
               : !sources ? <p className="text-mute">Ищу файлы с результатами…</p>
               : sources.length === 0 ? <p className="text-mute">Пока нет ни одного файла с готовым результатом.</p>
@@ -89,11 +87,11 @@ export function ComparePage() {
                 <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2">
                   {sources.map((s) => (
                     <li key={s.name}>
-                      <Link to={`/compare/file/${encodeURIComponent(s.name)}`} className="flex items-center gap-2 rounded-md border border-line bg-panel p-1.5 hover:bg-raise">
+                      <Link to={`/compare/file/${encodeURIComponent(s.name)}`} className="flex items-center gap-2 rounded-md border border-line p-1.5 text-[13px] hover:bg-raise">
                         {s.kind === 'video'
                           ? <video src={`${s.url}#t=0.1`} muted preload="metadata" className="size-12 shrink-0 rounded bg-stage object-cover" />
                           : <img src={s.url} alt="" className="size-12 shrink-0 rounded bg-stage object-cover" />}
-                        <span className="min-w-0"><span className="block truncate font-medium">{s.title}</span><span className="num block text-[12px] text-mute">{s.results} рез. · {s.runs} {s.runs === 1 ? 'прогон' : 'прогона'}</span></span>
+                        <span className="min-w-0"><span className="block truncate">{s.title}</span><span className="num block text-[12px] text-mute">{s.results} рез. · {s.runs} {s.runs === 1 ? 'прогон' : 'прогона'}</span></span>
                       </Link>
                     </li>
                   ))}
@@ -107,8 +105,8 @@ export function ComparePage() {
       {ready ? (
         <CompareViewer candidates={[a, b]} aId={a.id} bId={b.id} fileKey={`${a.url}|${b.url}`} sideLabels={['До', 'После']} />
       ) : (
-        <Panel className="p-6 text-center text-mute">Выбери два файла — здесь появится окно сравнения.</Panel>
+        <Panel className="px-6 py-16 text-center text-[13px] text-mute">Выбери два файла — здесь появится окно сравнения.</Panel>
       )}
-    </>
+    </Page>
   )
 }

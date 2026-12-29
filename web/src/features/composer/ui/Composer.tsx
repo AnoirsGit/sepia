@@ -24,10 +24,6 @@ import { mergePicked, uploadOfFile } from '@/features/fs-browser/model/paths'
 import { parsePc } from '@/entities/comfy/lib/feed'
 import { accepts, draftFromRun, loadLast, mediaParam, needsStyle, pickedStyles, rememberLast, withUploads } from '../model/composer'
 
-const big = 'min-h-11 cursor-pointer rounded-lg border px-4 py-2 text-[15px] font-medium transition'
-const idle = 'border-line bg-panel text-ink hover:bg-raise'
-const on = 'border-accent bg-accent-soft text-accent'
-
 /**
  * Полоса постановки сверху ленты: кинул файлы → видишь миниатюры → «Что сделать» (задача) и «Модель» → «Запустить».
  * Стиль — чипами; сид, сила LoRA, размер, папка и имя — в «Настройках» со значениями по умолчанию.
@@ -218,39 +214,39 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
       aria-label="Постановка"
       onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); void take([...e.dataTransfer.files]) }}
-      className={`rounded-lg border border-dashed p-3 md:p-4 ${over ? 'border-accent bg-accent-soft' : 'border-line bg-panel'}`}
+      className={`rounded-lg border p-4 transition-colors ${over ? 'border-dashed border-accent bg-accent-soft' : uploads.length ? 'border-line bg-panel' : 'border-dashed border-line-strong'}`}
     >
       <input ref={input} type="file" multiple accept="image/*,video/*,.zip,application/zip" className="sr-only" aria-label="Выбрать файлы" onChange={(e) => void take([...(e.target.files ?? [])])} />
 
       {uploads.length === 0 ? (
         <div className="flex flex-wrap items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-lg bg-accent-soft text-accent"><IconUpload /></span>
+          <span className="text-mute"><IconUpload size={20} /></span>
           <div className="min-w-0 flex-1">
-            <div className="font-medium">Перетащи картинки или видео сюда</div>
+            <div className="text-[14px]">Перетащи картинки или видео сюда</div>
             <div className="text-[12px] text-mute">Можно сразу много, можно zip с картинками. С телефона — из галереи.</div>
           </div>
-          <button type="button" disabled={busy} onClick={() => input.current?.click()} className={`${big} ${idle} w-full sm:w-auto`}>{busy ? 'Загружаю…' : 'Выбрать файлы'}</button>
+          <button type="button" disabled={busy} onClick={() => input.current?.click()} className="btn w-full sm:w-auto">{busy ? 'Загружаю…' : 'Выбрать файлы'}</button>
           <PcFilesPicker onPick={addPicked} className="w-full sm:w-auto" />
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-5">
           <div className="flex flex-wrap items-center gap-2">
             <ul className="flex min-w-0 flex-1 basis-full gap-2 overflow-x-auto px-1 pb-1 pt-2 sm:basis-0" aria-label="Загруженные файлы">
               {uploads.map((u) => (
                 <li key={u.name} className="relative shrink-0">
                   {u.thumb
-                    ? <img src={u.thumb} alt={u.original} onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-16 rounded-md bg-raise object-cover" />
+                    ? <img src={u.thumb} alt={u.original} onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-14 rounded-md bg-raise object-cover" />
                     : u.kind === 'video'
-                    ? <video src={`${u.url}#t=0.1`} muted preload="metadata" className="size-16 rounded-md bg-stage object-cover" />
-                    : <img src={u.url} alt={u.original} onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-16 rounded-md bg-raise object-cover" />}
+                    ? <video src={`${u.url}#t=0.1`} muted preload="metadata" className="size-14 rounded-md bg-stage object-cover" />
+                    : <img src={u.url} alt={u.original} onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-14 rounded-md bg-raise object-cover" />}
                   <button type="button" aria-label={`Убрать ${u.original}`} onClick={() => setUploads((x) => x.filter((y) => y !== u))}
                     className="absolute -right-1.5 -top-1.5 grid size-5 cursor-pointer place-items-center rounded-full bg-ink text-[11px] text-bg">×</button>
                 </li>
               ))}
             </ul>
-            <button type="button" disabled={busy} onClick={() => input.current?.click()} className="min-h-9 cursor-pointer rounded-md border border-line px-3 text-mute hover:bg-raise hover:text-ink">{busy ? 'Загружаю…' : '+ ещё'}</button>
-            <PcFilesPicker compact onPick={addPicked} />
-            <button type="button" onClick={reset} className="cursor-pointer text-[12px] text-mute underline hover:text-ink">убрать всё</button>
+            <button type="button" disabled={busy} onClick={() => input.current?.click()} className="btn">{busy ? 'Загружаю…' : 'Ещё файлы'}</button>
+            <PcFilesPicker onPick={addPicked} />
+            <button type="button" onClick={reset} className="btn btn-plain">Убрать всё</button>
           </div>
 
           <TaskPicker tasks={offer} pick={pick} onPick={choose} compare={compare}
@@ -263,21 +259,14 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
                   <span className="mr-1 text-[13px] text-mute">Стиль</span>
                   {pipeline.presets.map((p) => (
                     <button key={p.id} type="button" title={p.hint} aria-pressed={pickedStyles(draft).includes(p.id)} onClick={() => toggleStyle(p.id)}
-                      className={`min-h-9 cursor-pointer rounded-full border px-3 py-1 ${pickedStyles(draft).includes(p.id) ? on + ' font-medium' : 'border-line text-mute hover:bg-raise hover:text-ink'}`}>{p.label}</button>
+                      className="chip">{p.label}</button>
                   ))}
                   <button type="button" aria-pressed={pickedStyles(draft).length === pipeline.presets.length} onClick={() => setDraft((d) => setPresetVary(d, pipeline.presets!.map((p) => p.id)))}
-                    className={`min-h-9 cursor-pointer rounded-full border px-3 ${pickedStyles(draft).length === pipeline.presets.length ? on + ' font-medium' : 'border-line text-mute hover:bg-raise hover:text-ink'}`}>Все</button>
-                  {pickedStyles(draft).length > 0 && <button type="button" onClick={() => setDraft((d) => selectPreset(pipeline, { ...d, vary: null }, null))} className="cursor-pointer text-[12px] text-mute underline hover:text-ink">снять</button>}
+                    className="chip">Все</button>
+                  {pickedStyles(draft).length > 0 && <button type="button" onClick={() => setDraft((d) => selectPreset(pipeline, { ...d, vary: null }, null))} className="quiet ml-1">снять</button>}
                 </div>
               ) : null}
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className="num min-w-0 flex-1 basis-full text-[13px] sm:basis-0" aria-live="polite">{estimate()}</p>
-                <button type="button" aria-expanded={fine} onClick={() => setFine((v) => !v)} className="ml-auto min-h-10 cursor-pointer rounded-md px-2 text-mute hover:text-ink">Настройки</button>
-                <button type="button" disabled={!ready || sending} onClick={() => void launch()} className={`${big} border-transparent bg-accent text-accent-ink hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50`}>
-                  {sending ? 'Ставлю…' : overLimit ? 'Разрешить и запустить' : runs.length > 1 ? `Запустить ${runs.length}` : 'Запустить'}
-                </button>
-              </div>
               {runs.length > 1 && plan?.skipped.length ? (
                 <p className="text-[12px] text-mute">Не пойдут: {plan.skipped.map((s) => `${label(s.models)} — ${s.why}`).join('; ')}.</p>
               ) : null}
@@ -288,13 +277,20 @@ export function Composer({ onCreated }: { onCreated: () => void }) {
                     : <>Дороже лимита: {overRuns.map((r) => { const q = quotes[runs.indexOf(r)]!; return `${label(r.models)} — ~${formatDuration(q.seconds)} при лимите ${formatDuration(q.budget)}` }).join('; ')}. Кнопка — согласие на эти запуски и до этих цен.</>}
                 </p>
               )}
+              <div className={`-mx-4 flex flex-wrap items-center gap-2 border-line bg-head px-4 py-3 ${fine || error ? 'border-y' : '-mb-4 rounded-b-[7px] border-t'}`}>
+                <p className="num min-w-0 flex-1 basis-full text-[13px] sm:basis-0" aria-live="polite">{estimate()}</p>
+                <button type="button" aria-expanded={fine} onClick={() => setFine((v) => !v)} className="btn ml-auto">Настройки</button>
+                <button type="button" disabled={!ready || sending} onClick={() => void launch()} className="btn btn-primary">
+                  {sending ? 'Ставлю…' : overLimit ? 'Разрешить и запустить' : runs.length > 1 ? `Запустить ${runs.length}` : 'Запустить'}
+                </button>
+              </div>
               {fine && (
-                <div className="flex flex-col gap-4 border-t border-line pt-3">
+                <div className="flex flex-col gap-4">
                   {/* Модель выбрана выше списком «Модель» — здесь её поля нет, чтобы выбор был в одном месте. */}
-                  <ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft}
-                    skip={(p) => p.name === eachParam?.name || p.type === 'image' || p.type === 'video' || (p.name === MODEL_PARAM && (target?.params[MODEL_PARAM] !== undefined || compare))} />
+                  <div className="card form empty:hidden"><ParamFieldList pipeline={pipeline} draft={draft} setDraft={setDraft}
+                    skip={(p) => p.name === eachParam?.name || p.type === 'image' || p.type === 'video' || (p.name === MODEL_PARAM && (target?.params[MODEL_PARAM] !== undefined || compare))} /></div>
                   <SaveBlock save={draft.save} compare={!!draft.vary || runs.length > 1} req={runs[0]?.req ?? null} onChange={(save) => { rememberSave(pipeline.id, save); setDraft((d) => ({ ...d, save })) }} />
-                  <p className="text-[12px] text-mute">Значения по умолчанию; последние выборы запоминаются. <Link to={`/new?${new URLSearchParams({ pipeline: pipeline.id, ...(pick ? { model: pick.models[0]! } : {}) })}`} className="underline hover:text-ink">Подробная форма</Link></p>
+                  <p className="text-[12px] text-mute">Значения по умолчанию; последние выборы запоминаются. <Link to={`/new?${new URLSearchParams({ pipeline: pipeline.id, ...(pick ? { model: pick.models[0]! } : {}) })}`} className="quiet">Подробная форма</Link></p>
                 </div>
               )}
             </>

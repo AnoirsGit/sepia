@@ -1,0 +1,288 @@
+/*
+ * studio.css — общий вид панелей: цвета, размеры и простые детали (кнопка, поле, карточка, таблица, вкладки).
+ *
+ * Приёмы взяты у Supabase Studio: ступени поверхности вместо теней, тонкие рамки, обычный вес текста, зелёный только
+ * там, где действие или выбор. Код их панели открыт под Apache 2.0; здесь ничего не скопировано файлом — свои правила
+ * по их палитре и их же правилам раскладки (apps/design-system в репозитории supabase/supabase).
+ *
+ * Файл — обычный CSS: ни Tailwind, ни React он не требует, поэтому его можно положить в соседний проект как есть.
+ * Своё у проекта — один оттенок `--hue` и его экраны. Вид «выбрано» берётся из aria-атрибутов, а не из отдельного
+ * класса: кнопка не может выглядеть нажатой и не сказать об этом читалке с экрана.
+ */
+
+:root {
+  color-scheme: light dark;
+  --hue: 157.5;
+
+  --bg: oklch(0.985 0.001 var(--hue));      /* страница, шапка, боковая полоса */
+  --panel: oklch(1 0 0);                    /* карточка */
+  --head: oklch(0.975 0.001 var(--hue));    /* шапка таблицы, подвал карточки */
+  --raise: oklch(0.955 0.002 var(--hue));   /* под мышью, подложка картинки */
+  --press: oklch(0.925 0.003 var(--hue));   /* выбрано */
+  --field: oklch(1 0 0);
+  --line: oklch(0.915 0.002 var(--hue));
+  --line-strong: oklch(0.845 0.003 var(--hue));
+  --ink: oklch(0.2 0.003 var(--hue));
+  --mute: oklch(0.47 0.004 var(--hue));
+
+  --accent: oklch(0.5 0.12 var(--hue));     /* ссылка, отметка, выбранный кружок */
+  --accent-ink: oklch(0.99 0.003 var(--hue));
+  --accent-soft: oklch(0.955 0.035 var(--hue));
+  --solid: oklch(0.5 0.12 var(--hue));      /* главная кнопка */
+  --solid-hover: oklch(0.45 0.11 var(--hue));
+  --solid-line: oklch(0.42 0.1 var(--hue));
+  --solid-ink: oklch(0.99 0.003 var(--hue));
+
+  --st-running: #1d5fd6;
+  --st-queued: #5f6368;
+  --st-approval: #7c3aed;
+  --st-cancelling: #9a5b00;
+  --st-ok: oklch(0.5 0.12 var(--hue));
+  --st-fail: #c62a1c;
+  --st-stopped: #5f6368;
+  --st-unknown: #b3155a;
+  --stage: #e4e4e7;                         /* фон под картинкой в окне сравнения */
+  --under: var(--bg);                       /* на чём стоим: им закрашена прилипшая колонка таблицы */
+
+  --shadow: 0 8px 24px -6px rgb(0 0 0 / 0.16), 0 2px 6px -2px rgb(0 0 0 / 0.1);
+  --ctl: 2rem;                              /* высота кнопки и поля: мышь */
+  --r: 6px;
+  --r-lg: 8px;
+}
+/* Пальцу нужна цель крупнее, чем мыши; ширина экрана тут ни при чём — бывает планшет. */
+@media (pointer: coarse) {
+  :root { --ctl: 2.5rem; }
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: oklch(0.19 0.005 var(--hue));
+    --panel: oklch(0.215 0.005 var(--hue));
+    --head: oklch(0.235 0.005 var(--hue));
+    --raise: oklch(0.26 0.005 var(--hue));
+    --press: oklch(0.31 0.006 var(--hue));
+    --field: oklch(0.235 0.005 var(--hue));
+    --line: oklch(0.29 0.005 var(--hue));
+    --line-strong: oklch(0.37 0.006 var(--hue));
+    --ink: oklch(0.95 0.003 var(--hue));
+    --mute: oklch(0.715 0.005 var(--hue));
+
+    --accent: oklch(0.765 0.155 var(--hue));
+    --accent-ink: oklch(0.2 0.04 var(--hue));
+    --accent-soft: oklch(0.29 0.045 var(--hue));
+    --solid: oklch(0.44 0.105 var(--hue));
+    --solid-hover: oklch(0.49 0.115 var(--hue));
+    --solid-line: oklch(0.56 0.125 var(--hue));
+    --solid-ink: oklch(0.985 0.005 var(--hue));
+
+    --st-running: #6cb2ff;
+    --st-queued: #a3a9a6;
+    --st-approval: #bfa2f7;
+    --st-cancelling: #e6b84d;
+    --st-ok: oklch(0.765 0.155 var(--hue));
+    --st-fail: #f5806f;
+    --st-stopped: #a3a9a6;
+    --st-unknown: #f08bcb;
+    --stage: #000000;
+
+    --shadow: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.4);
+  }
+}
+
+@layer components {
+  /* ---------- Кнопка ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4375rem;
+    min-height: var(--ctl);
+    padding: 0.1875rem 0.75rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r);
+    background: var(--field);
+    color: var(--ink);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+  }
+  .btn:hover { background: var(--raise); border-color: color-mix(in oklab, var(--line-strong) 70%, var(--ink)); }
+  .btn[aria-pressed='true'], .btn[aria-expanded='true'] { background: var(--press); border-color: color-mix(in oklab, var(--line-strong) 60%, var(--ink)); }
+  .btn:disabled, .btn[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--solid); border-color: var(--solid-line); color: var(--solid-ink); }
+  .btn-primary:hover { background: var(--solid-hover); border-color: var(--solid-line); }
+  .btn-danger { background: color-mix(in oklab, var(--st-fail) 10%, var(--field)); border-color: color-mix(in oklab, var(--st-fail) 45%, transparent); color: var(--st-fail); }
+  .btn-danger:hover { background: color-mix(in oklab, var(--st-fail) 18%, var(--field)); border-color: var(--st-fail); }
+  .btn-plain { background: transparent; border-color: transparent; color: var(--mute); }
+  .btn-plain:hover { background: var(--raise); border-color: transparent; color: var(--ink); }
+  .btn-icon { width: var(--ctl); padding: 0; }
+  .btn-lg { min-height: 2.5rem; padding-inline: 1rem; font-size: 0.875rem; }
+
+  /* Выбор из нескольких: задача, стиль, вкладка места. Невыбранное тише, выбранное — светлее и с рамкой. */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-shrink: 0;
+    min-height: var(--ctl);
+    padding: 0.125rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--mute);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+  }
+  .chip:hover { border-color: var(--line-strong); color: var(--ink); }
+  .chip:is([aria-pressed='true'], [aria-current='true']) { background: var(--press); border-color: color-mix(in oklab, var(--line-strong) 60%, var(--ink)); color: var(--ink); }
+  .chip-sm { min-height: 1.625rem; padding-inline: 0.5rem; font-size: 0.75rem; }
+  @media (pointer: coarse) { .chip-sm { min-height: 2rem; } }
+
+  /* Строка выбора с отметкой: модель, вариант. Зелёная — только сама отметка. */
+  .option {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.625rem;
+    width: 100%;
+    min-height: var(--ctl);
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    background: var(--panel);
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.12s, border-color 0.12s;
+  }
+  .option:hover { background: var(--raise); }
+  .option:is([aria-pressed='true'], [aria-selected='true'], [aria-current='true']) { background: var(--raise); border-color: color-mix(in oklab, var(--line-strong) 60%, var(--ink)); }
+
+  /* Переключатель: одно из двух-четырёх. */
+  .seg { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--r); background: var(--head); }
+  .seg > button {
+    min-height: calc(var(--ctl) - 6px);
+    padding: 0 0.6875rem;
+    border-radius: 4px;
+    color: var(--mute);
+    font-size: 0.8125rem;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s, color 0.12s;
+  }
+  .seg > button:hover { color: var(--ink); }
+  .seg > button[aria-pressed='true'] { background: var(--press); color: var(--ink); }
+
+  /* Вкладки с чертой снизу. */
+  .tabs { display: flex; gap: 1.25rem; overflow-x: auto; border-bottom: 1px solid var(--line); }
+  .tabs > [role='tab'] { min-height: calc(var(--ctl) + 0.25rem); margin-bottom: -1px; border-bottom: 1px solid transparent; color: var(--mute); font-size: 0.8125rem; white-space: nowrap; cursor: pointer; }
+  .tabs > [role='tab']:hover { color: var(--ink); }
+  .tabs > [role='tab'][aria-selected='true'] { border-bottom-color: var(--ink); color: var(--ink); }
+
+  /* ---------- Поле ---------- */
+  .field {
+    width: 100%;
+    min-width: 0;
+    min-height: var(--ctl);
+    padding: 0.25rem 0.625rem;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r);
+    background-color: var(--field);
+    color: var(--ink);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    transition: border-color 0.12s;
+  }
+  .field::placeholder { color: var(--mute); opacity: 1; }
+  .field:hover { border-color: color-mix(in oklab, var(--line-strong) 70%, var(--ink)); }
+  .field:focus-visible { outline: 2px solid color-mix(in oklab, var(--accent) 45%, transparent); outline-offset: 0; border-color: var(--accent); }
+  .field[aria-invalid='true'] { border-color: var(--st-fail); }
+  textarea.field { padding-block: 0.4375rem; }
+  /* Своя стрелка: у системной на каждом компьютере свой вид и свои отступы. Серый виден в обеих темах. */
+  select.field {
+    appearance: none;
+    padding-right: 1.875rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.5 8 9.5l3-3'/%3E%3C/svg%3E");
+    background-position: right 0.5rem center;
+    background-repeat: no-repeat;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  select.field option { background: var(--panel); color: var(--ink); }
+
+  /* ---------- Карточка ---------- */
+  .card { --under: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); }
+  .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 0.75rem; padding: 0.625rem 1rem; border-bottom: 1px solid var(--line); }
+  .card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem 1rem; padding: 0.75rem 1rem; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-lg) var(--r-lg); background: var(--head); }
+  .rows > * + * { border-top: 1px solid var(--line); }
+  .rows :focus-visible { outline-offset: -2px; } /* карточка обрезает края: рамка фокуса — внутрь */
+
+  /* ---------- Форма: подпись и пояснение слева, поле справа; в узком месте — столбиком ---------- */
+  .form { container-type: inline-size; }
+  .form > * { padding: 0.875rem 1rem; }
+  .form > * + * { border-top: 1px solid var(--line); }
+  .form-row { display: grid; gap: 0.375rem 2rem; grid-template-columns: minmax(0, 1fr); grid-template-areas: 'label' 'control' 'hint'; }
+  .form-label { grid-area: label; font-size: 0.8125rem; }
+  .form-control { grid-area: control; min-width: 0; }
+  .form-hint { grid-area: hint; color: var(--mute); font-size: 0.75rem; line-height: 1.125rem; }
+  @container (min-width: 38rem) {
+    .form-row { grid-template-columns: 13rem minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: 'label control' 'hint control'; }
+    .form-label { padding-top: 0.375rem; }
+  }
+
+  /* ---------- Таблица ---------- */
+  .tbl { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.8125rem; }
+  .tbl th { padding: 0.5rem 1rem; background: var(--head); color: var(--mute); font-size: 0.75rem; font-weight: 400; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  .tbl thead tr:first-child th:first-child { border-top-left-radius: calc(var(--r-lg) - 1px); }
+  .tbl thead tr:first-child th:last-child { border-top-right-radius: calc(var(--r-lg) - 1px); }
+  .tbl td { padding: 0.5625rem 1rem; vertical-align: top; }
+  .tbl tbody tr + tr > td { border-top: 1px solid var(--line); }
+  .tbl tbody tr:hover > td { background: color-mix(in oklab, var(--raise) 55%, transparent); }
+  .tbl .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* ---------- Мелочи ---------- */
+  /* Раскрывашка (<summary class="fold">): своя стрелка вместо системного треугольника. */
+  .fold { display: flex; align-items: center; gap: 0.375rem; width: fit-content; list-style: none; cursor: pointer; }
+  .fold::-webkit-details-marker { display: none; }
+  .fold::before {
+    content: '';
+    flex: none;
+    width: 0.375rem;
+    height: 0.375rem;
+    margin: 0 0.1875rem 0 0.0625rem;
+    border: solid var(--mute);
+    border-width: 1.5px 1.5px 0 0;
+    rotate: 45deg;
+    transition: rotate 0.12s;
+  }
+  details[open] > .fold::before { rotate: 135deg; }
+  /* Цвет задаёт текст, фон и рамка — его же доли: новое состояние не требует трёх новых цветов. */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 1.375rem;
+    padding: 0 0.5rem;
+    border: 1px solid color-mix(in oklab, currentColor 32%, transparent);
+    border-radius: 999px;
+    background: color-mix(in oklab, currentColor 9%, transparent);
+    font-size: 0.75rem;
+    line-height: 1rem;
+    white-space: nowrap;
+  }
+  .pop { border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--panel); box-shadow: var(--shadow); }
+  .menu-item { display: flex; align-items: center; gap: 0.625rem; width: 100%; min-height: var(--ctl); padding: 0.25rem 0.625rem; border-radius: 4px; color: var(--ink); font-size: 0.8125rem; text-align: left; cursor: pointer; }
+  .menu-item:hover, .menu-item[aria-selected='true'] { background: var(--raise); }
+  .kbd { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3125rem; border: 1px solid var(--line); border-radius: 4px; background: var(--head); color: var(--mute); font-size: 0.6875rem; line-height: 1; }
+  .bar { height: 4px; overflow: hidden; border-radius: 999px; background: var(--raise); }
+  .bar > * { height: 100%; background: var(--st-running); transition: width 0.7s; }
+  .quiet { color: var(--mute); font-size: 0.75rem; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; cursor: pointer; }
+  .quiet:hover { color: var(--ink); text-decoration-color: currentColor; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

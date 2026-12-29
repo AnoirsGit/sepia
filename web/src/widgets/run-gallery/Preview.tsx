@@ -50,7 +50,7 @@ export function Preview({ tile, aspect, size, count, onOpen, onStar }: { tile: T
       ) : dead ? (
         <Link to={`/runs/${tile.runId}#steps`} className={`${wrap} grid place-items-center gap-1 p-3 text-center text-ink/75 hover:bg-line`} style={style}>
           <span className={`text-[13px] ${tile.state === 'failed' ? 'text-st-fail' : ''}`}>{tile.state === 'failed' ? `упало${tile.error ? `: ${tile.error.slice(0, 80)}` : ''}` : TILE_WORD[tile.state]}</span>
-          <span className="text-[11px] underline">как шёл прогон →</span>
+          <span className="text-[11px] underline">как шёл прогон</span>
         </Link>
       ) : (
         <div className={`${wrap} grid place-items-center border-dashed ${tile.state === 'running' ? 'animate-pulse' : ''}`} style={style} aria-label={`${tile.label}: ${TILE_WORD[tile.state]}`}>
@@ -58,7 +58,7 @@ export function Preview({ tile, aspect, size, count, onOpen, onStar }: { tile: T
         </div>
       )}
       <figcaption className="mt-1 flex max-w-full items-baseline justify-between gap-2 text-[12px]">
-        <span className={`truncate font-medium ${tile.cid === 'orig' ? 'text-mute' : ''}`} title={tile.label}>{tile.label}</span>
+        <span className={`truncate ${tile.cid === 'orig' ? 'text-mute' : ''}`} title={tile.label}>{tile.label}</span>
         {tile.gpuSeconds != null && <span className="shrink-0 text-mute">{formatDuration(tile.gpuSeconds)}</span>}
       </figcaption>
     </figure>

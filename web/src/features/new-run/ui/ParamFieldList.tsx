@@ -87,14 +87,15 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
       {styleCompare && <p className="text-[12px] text-mute">При сравнении стилей эти поля у каждого стиля свои — серые поля менять нельзя.</p>}
       {main.map(field)}
       {advanced.length > 0 && (
-        <details className="rounded border border-line bg-panel p-2">
-          <summary className="cursor-pointer font-medium">Дополнительно <span className="font-normal text-mute">· текстовый кодировщик, VAE</span></summary>
-          <div className="mt-3 flex flex-col gap-4">{advanced.map(field)}</div>
+        <details>
+          <summary className="fold text-[13px]">Дополнительно <span className="text-mute">— текстовый кодировщик, VAE</span></summary>
+          <div className="mt-4 flex flex-col gap-5">{advanced.map(field)}</div>
         </details>
       )}
 
       <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />
-      <NodesSection pipeline={pipeline} draft={draft} setDraft={setDraft} />
+      {/* У пайплайна-команды графа нет — открывать нечего. */}
+      {!pipeline.runner && <NodesSection pipeline={pipeline} draft={draft} setDraft={setDraft} />}
     </>
   )
 }

@@ -14,7 +14,7 @@ export interface Tile {
   state: TileState
   media: Media | null
   path: string | null
-  gpuSeconds: number | null
+  gpuSeconds: number | null // null — карта не считала: оригинал, неготовый шаг или программа без карты (шаг 10)
   seq: number | null // номер шага; у оригинала null
   runId: string
   starred: boolean // отмечен как лучший
@@ -46,18 +46,18 @@ export function buildRows(detail: RunDetail, pipeline: Pipeline | undefined, ori
   const fileKind = each?.type === 'image' ? 'image' : each?.type === 'video' ? 'video' : null
   // Шаг 9б: шаг — строка текста. Подпись плитки — сама строка; пока результата нет, плитка уже знает, что ждёт звук или текст.
   const lines = each?.type === 'text'
-  const expected: Media['kind'] = fileKind ?? (pipeline?.kind === 'audio' ? 'audio' : lines ? 'text' : 'image')
+  const expected: Media['kind'] = fileKind ?? (pipeline?.kind === 'audio' || pipeline?.kind === 'video' ? pipeline.kind : lines ? 'text' : 'image')
   const finished = run.status === 'succeeded' || run.status === 'failed' || run.status === 'cancelled'
   const tileOf = (s: Step): Tile => {
     const r = s.result
     const label = run.command ? run.command.argv[0]!.split('/').at(-1)! : lines
       ? [String(s.item ?? ''), s.variant === null ? '' : stepCaption(s, run, pipeline)].filter(Boolean).join(' · ')
-      : s.variant === null && fileKind === null ? `сид ${s.item}` : stepCaption(s, run, pipeline)
+      : s.variant === null && fileKind === null && s.item != null ? `сид ${s.item}` : stepCaption(s, run, pipeline)
     // В законченном прогоне шаг без результата уже не «ждёт»: он ничего не получит — так и говорим.
     const state: TileState = run.command && s.status === 'succeeded' ? 'done' : !r && finished && s.status !== 'failed' && s.status !== 'cancelled' && s.status !== 'skipped' ? 'noresult' : STATE[s.status]
     return {
       id: `${run.id}:${s.seq}`, cid: String(s.variant ?? 'result'), label, kind: r?.kind ?? expected, url: r?.url ?? null, state,
-      media: r ?? null, path: r?.path ?? null, gpuSeconds: r?.gpuSeconds ?? null, seq: s.seq, runId: run.id, starred: !!s.starred, error: s.error,
+      media: r ?? null, path: r?.path ?? null, gpuSeconds: r && r.wallSeconds === undefined ? r.gpuSeconds : null, seq: s.seq, runId: run.id, starred: !!s.starred, error: s.error,
     }
   }
   if (!fileKind) {
@@ -86,6 +86,9 @@ export function buildRows(detail: RunDetail, pipeline: Pipeline | undefined, ori
 /** Сколько секунд карты ушло на прогон — по готовым шагам. */
 export const gpuTotal = (detail: RunDetail) => detail.steps.reduce((a, s) => a + (s.result?.gpuSeconds ?? 0), 0)
 
+/** Сколько шёл готовый шаг: секунды карты, а у программы без карты (шаг 10) — её время на часах. null — шаг не готов. */
+export const stepSeconds = (s: Step): number | null => s.result ? s.result.wallSeconds ?? s.result.gpuSeconds : null
+
 /** Какое слово день получает в ленте: «Сегодня», «Вчера» или дата. */
 export function dayTitle(iso: string, now: number): string {
   const d = new Date(iso)
@@ -107,7 +110,7 @@ export const starredCount = (detail: RunDetail): number => detail.steps.filter((
 /** Сколько осталось считать, секундами: оставшиеся шаги × средняя длина готового шага (или оценка пайплайна). */
 export function secondsLeft(detail: RunDetail, pipeline: Pipeline | undefined): number {
   const done = detail.steps.filter((s) => s.result)
-  const avg = done.length ? done.reduce((a, s) => a + (s.result?.gpuSeconds ?? 0), 0) / done.length : pipeline?.estSeconds ?? 0
+  const avg = done.length ? done.reduce((a, s) => a + (stepSeconds(s) ?? 0), 0) / done.length : pipeline?.estSeconds ?? 0
   const left = detail.steps.filter((s) => s.status !== 'succeeded' && s.status !== 'failed' && s.status !== 'cancelled' && s.status !== 'skipped').length
   return Math.round(left * (avg || pipeline?.estSeconds || 0))
 }

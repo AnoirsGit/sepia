@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { useTasks } from '@/entities/task/model/store'
+import { api, errorText } from '@/shared/api'
 import { NewRunForm } from '@/features/new-run/ui/NewRunForm'
 import type { Draft } from '@/features/new-run/model/request'
 import { carryVariant } from '@/features/new-run/model/variants'
-import { emptyDraft } from '@/features/composer/model/composer'
+import { draftFromRun, emptyDraft } from '@/features/composer/model/composer'
 import { withTarget } from '@/features/composer/model/compare'
 import { TaskPicker } from '@/features/task-pick/ui/TaskPicker'
-import { loadPick, pickOfAddress, pickTask, primaryTarget, type TaskPick } from '@/features/task-pick/model/pick'
+import { loadPick, pickOfAddress, pickOfRun, pickTask, primaryTarget, type TaskPick } from '@/features/task-pick/model/pick'
+import { Page } from '@/shared/ui/Page'
 import { Notice } from '@/shared/ui/Panel'
 
 /**
@@ -25,6 +27,23 @@ export function NewRunPage() {
   const [carry, setCarry] = useState<{ pipelineId: string; draft: Draft } | null>(null)
   const latest = useRef<Draft | null>(null)
   const onDraft = useCallback((d: Draft) => { latest.current = d }, [])
+
+  // «Повторить с другими настройками» у прогона без файла на входе (шаг 10): `?repeat=<прогон>` кладёт его поля в форму.
+  const repeat = params.get('repeat')
+  const [repeatError, setRepeatError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!repeat || !pipelines.length || !tasks.length) return
+    let dead = false
+    api.getRun(repeat).then(({ run }) => {
+      if (dead) return
+      const p = pipelines.find((x) => x.id === run.pipelineId)
+      const model = pickOfRun(tasks, run)?.pick.models[0]
+      if (p) setCarry({ pipelineId: p.id, draft: draftFromRun(p, run).draft })
+      setRepeatError(p ? null : `Пайплайна «${run.pipelineId}» больше нет — повторить прогон нечем.`)
+      setParams(p ? { pipeline: p.id, ...(model ? { model } : {}) } : {}, { replace: true })
+    }, (e) => { if (!dead) { setRepeatError(errorText(e)); setParams({}, { replace: true }) } })
+    return () => { dead = true }
+  }, [repeat, pipelines, tasks, setParams])
 
   const pid = params.get('pipeline')
   const pick: TaskPick | null = (pid ? pickOfAddress(tasks, pid, params.get('model')) : null) ?? (tasks[0] ? pickTask(tasks[0], loadPick(tasks[0].id)) : null)
@@ -45,16 +64,17 @@ export function NewRunPage() {
   }
 
   return (
-    <>
-      <h1 className="mb-4 text-lg font-semibold">Новый прогон</h1>
-      {(error || tasksState.error) && <Notice tone="error">{error ?? tasksState.error}</Notice>}
+    <Page title="Новый прогон" note="Все поля пайплайна на одной странице.">
+      {(error || tasksState.error || repeatError) && <Notice tone="error">{error ?? tasksState.error ?? repeatError}</Notice>}
       {(!loaded || !tasksState.loaded) && <p className="text-mute">Загружаю пайплайны…</p>}
-      {pipeline && target && pick && (
-        <div className="grid gap-6 md:grid-cols-[20rem_1fr]">
+      {/* Пока прогон не пришёл, форму не показываем: она взяла бы пустой черновик и второй раз его не прочла бы. */}
+      {repeat && loaded && tasksState.loaded && <p className="text-mute">Загружаю прогон…</p>}
+      {!repeat && pipeline && target && pick && (
+        <div className="grid gap-6 lg:grid-cols-[19rem_minmax(0,1fr)] lg:gap-8">
           <div className="min-w-0">
             <TaskPicker tasks={tasks} pick={pick} onPick={choose} cols={1} />
           </div>
-          <div className="min-w-0 max-w-xl">
+          <div className="min-w-0">
             {/* key: другая строка «Модель» — новая форма; черновик переносит `carry`, а не перетёкшие значения. */}
             <NewRunForm key={`${pipeline.id}:${pick.models[0]}`} pipeline={pipeline} onDraft={onDraft}
               initial={withTarget(carry?.pipelineId === pipeline.id ? carry.draft : emptyDraft(pipeline), target)}
@@ -62,6 +82,6 @@ export function NewRunPage() {
           </div>
         </div>
       )}
-    </>
+    </Page>
   )
 }

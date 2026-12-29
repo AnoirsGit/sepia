@@ -70,13 +70,13 @@ function Cell({ tile, orig, aspect, onOpen, onStar }: { tile: Tile; orig: Tile |
  * первый столбец (оригинал с названием файла) приклеен слева, чтобы на телефоне было видно, чей это ряд.
  */
 export function ResultTable({ layout, limit, onOpen, onStar }: { layout: TableLayout; limit: number; onOpen: (file: string, cid: string) => void; onStar: (t: Tile) => void }) {
-  const head = 'px-1 pb-1 text-left text-[12px] font-medium text-mute'
+  const head = 'px-1 pb-1 text-left text-[12px] font-normal text-mute'
   return (
     <div className="max-w-full overflow-x-auto" role="region" aria-label="Результаты: файлы по строкам, варианты по столбцам" tabIndex={0}>
-      <table className="border-separate border-spacing-x-2 border-spacing-y-1.5">
+      <table className="-mx-2 border-separate border-spacing-x-2 border-spacing-y-1.5">
         <thead>
           <tr>
-            <th scope="col" className={`${head} sticky left-0 z-10 w-36 min-w-36 bg-panel md:w-52 md:min-w-52`}>оригинал</th>
+            <th scope="col" className={`${head} sticky left-0 z-10 w-36 min-w-36 bg-[var(--under)] md:w-52 md:min-w-52`}>оригинал</th>
             {layout.cols.map((c) => <th key={c.cid} scope="col" className={`${head} w-36 min-w-36 md:w-52 md:min-w-52`}><span className="block truncate" title={c.label}>{c.label}</span></th>)}
           </tr>
         </thead>
@@ -85,7 +85,7 @@ export function ResultTable({ layout, limit, onOpen, onStar }: { layout: TableLa
             const aspect = rowAspect([r.orig, ...r.cells.filter((x): x is Tile => !!x)])
             return (
               <tr key={r.name}>
-                <th scope="row" className="sticky left-0 z-10 bg-panel p-0 pr-0 text-left align-top font-normal">
+                <th scope="row" className="sticky left-0 z-10 bg-[var(--under)] p-0 pr-0 text-left align-top font-normal">
                   <Cell tile={r.orig} orig={null} aspect={aspect} onOpen={() => onOpen(r.name, 'orig')} />
                   <div className="mt-1 max-w-36 truncate text-[12px] text-mute md:max-w-52" title={r.title}>{r.title}</div>
                 </th>

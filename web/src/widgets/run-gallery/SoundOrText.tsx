@@ -25,11 +25,11 @@ export function SoundOrText({ tile, onStar, compact }: { tile: Tile; onStar?: ()
         {ready && tile.kind === 'text' && (
           <>
             <p className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-panel px-2 py-1.5 text-[13px] leading-snug">{tile.media?.text ?? ''}</p>
-            <a href={tile.url!} target="_blank" rel="noreferrer" className="self-start text-[12px] text-mute underline hover:text-ink">весь текст →</a>
+            <a href={tile.url!} target="_blank" rel="noreferrer" className="quiet self-start">весь текст</a>
           </>
         )}
         {!ready && (dead
-          ? <Link to={`/runs/${tile.runId}#steps`} className={`text-[13px] hover:underline ${tile.state === 'failed' ? 'text-st-fail' : 'text-ink/75'}`}>{word} · как шёл прогон →</Link>
+          ? <Link to={`/runs/${tile.runId}#steps`} className={`text-[13px] hover:underline ${tile.state === 'failed' ? 'text-st-fail' : 'text-ink/75'}`}>{word} · как шёл прогон</Link>
           : <span className="text-[13px] text-ink/75">{word}</span>)}
         {onStar && tile.seq !== null && ready && (
           <button

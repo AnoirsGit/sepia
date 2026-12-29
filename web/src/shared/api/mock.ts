@@ -398,7 +398,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     for (const r of recs.values()) if (r.run.status !== 'queued') r.run.position = null
     // Пока ComfyUI не готов, у ждущего прогона причина — про карту, а не про очередь (как у настоящего сервера).
     const holdWhy = ex.state === 'held' ? `пауза до ${new Date(ex.holdUntil!).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}` : ex.state === 'sleeping' || ex.state === 'starting' || ex.state === 'failed' ? `жду ComfyUI: ${REASONS[ex.state]}` : null
-    for (const r of recs.values()) r.run.reason = r.run.status !== 'queued' ? null : holdWhy ?? (r.run.position! > 1 ? `жду очереди: впереди ${r.run.position! - 1}` : 'жду свободную карту')
+    for (const r of recs.values()) r.run.reason = r.run.status !== 'queued' ? null : holdWhy ?? (r.run.position! > 1 ? `жду очереди: впереди ${r.run.position! - 1}` : 'следующий в очереди')
   }
 
   function makeRec(pipelineId: string, params: Run['params'], items: Array<string | number>, createdAt: number, status: Run['status'], vary: Vary | null = null, save: SaveOptions | null = null, at: Date = new Date(now())): Rec {

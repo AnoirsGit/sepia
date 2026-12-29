@@ -4,6 +4,7 @@ import { api, errorText } from '@/shared/api'
 import { countWord, formatBytes, formatDuration } from '@/shared/lib/format'
 import { PcFilesPicker } from '@/features/pc-files/ui/PcFilesPicker'
 import { mergePicked } from '@/features/fs-browser/model/paths'
+import { FormRow } from '@/shared/ui/FormRow'
 
 interface Props {
   param: PipelineParam
@@ -66,33 +67,29 @@ export function MediaField({ param, many, max, value, onChange }: Props) {
 
   const shown = value.slice(0, 12)
   return (
-    <div>
-      <label htmlFor={id} className="mb-1 block font-medium">
-        {param.label}{param.required && <span className="text-accent"> *</span>}
-      </label>
+    <FormRow label={param.label} htmlFor={id} required={param.required} hint={param.hint}>
       <div
         onDragOver={(e) => { e.preventDefault(); setOver(true) }}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); void take([...e.dataTransfer.files]) }}
-        className={`rounded-md border border-dashed p-3 transition ${over ? 'border-accent bg-raise' : 'border-line bg-panel'}`}
+        className={`rounded-md border border-dashed p-3 transition ${over ? 'border-accent bg-accent-soft' : 'border-line-strong'}`}
       >
         <input
           ref={input} id={id} type="file" className="sr-only" multiple={many}
           accept={kind === 'video' ? 'video/*' : many ? 'image/*,.zip,application/zip' : 'image/*'}
           onChange={(e) => void take([...(e.target.files ?? [])])}
         />
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button" onClick={() => input.current?.click()} disabled={busy}
-            className="min-h-9 cursor-pointer rounded border border-line px-3 py-1.5 hover:bg-raise disabled:opacity-50"
+            className="btn"
           >
             {busy ? 'Загружаю…' : kind === 'video' ? (many ? 'Выбрать видео' : 'Выбрать видео') : many ? 'Выбрать файлы или архив' : 'Выбрать картинку'}
           </button>
-          <PcFilesPicker compact only={kind} onPick={pickFromPc} />
-          <span className="text-mute">или перетащи сюда{kind === 'video' ? ' (mp4, mov, webm)' : many ? ' (картинки или zip)' : ''}</span>
+          <PcFilesPicker only={kind} onPick={pickFromPc} />
+          <span className="ml-1 text-[13px] text-mute">или перетащи сюда{kind === 'video' ? ' (mp4, mov, webm)' : many ? ' (картинки или zip)' : ''}</span>
         </div>
-        {param.hint && <p className="mt-2 text-[12px] text-mute">{param.hint}</p>}
-        {note && <p className="num mt-2 text-accent" aria-live="polite">{note}</p>}
+        {note && <p className="num mt-2 text-[13px]" aria-live="polite">{note}</p>}
         {value.length > 0 && (
           <>
             <ul className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2">
@@ -110,14 +107,14 @@ export function MediaField({ param, many, max, value, onChange }: Props) {
             </ul>
             <div className="mt-2 flex items-center justify-between text-[12px] text-mute">
               <span className="num">{value.length > shown.length ? `и ещё ${value.length - shown.length}` : ' '}</span>
-              <button type="button" className="cursor-pointer underline hover:text-ink" onClick={() => { onChange([]); setNote(null) }}>
+              <button type="button" className="quiet" onClick={() => { onChange([]); setNote(null) }}>
                 убрать всё
               </button>
             </div>
           </>
         )}
-        {error && <p role="alert" className="mt-2 text-st-fail">{error}</p>}
+        {error && <p role="alert" className="mt-2 text-[13px] text-st-fail">{error}</p>}
       </div>
-    </div>
+    </FormRow>
   )
 }

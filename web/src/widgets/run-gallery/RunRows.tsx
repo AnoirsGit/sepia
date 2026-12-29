@@ -38,12 +38,12 @@ export function RunRows({ detail, pipeline, size, collapseAfter, starredOnly }: 
         )
       })}
       {hidden > 0 && (
-        <button type="button" onClick={() => setOpen(true)} className="self-start cursor-pointer rounded-md border border-line px-3 py-1.5 text-[13px] hover:bg-raise">
+        <button type="button" onClick={() => setOpen(true)} className="btn self-start">
           показать ещё {countWord(hidden, 'файл', 'файла', 'файлов')}
         </button>
       )}
       {open && collapseAfter && rows.length > collapseAfter && (
-        <button type="button" onClick={() => setOpen(false)} className="self-start cursor-pointer text-[12px] text-mute underline hover:text-ink">свернуть</button>
+        <button type="button" onClick={() => setOpen(false)} className="quiet self-start">свернуть</button>
       )}
     </div>
   )

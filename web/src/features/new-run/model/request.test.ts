@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import type { Pipeline, Upload } from '@contract'
+import type { Pipeline, Quote, Upload } from '@contract'
 import upscale from '@pipelines/upscale/pipeline.json'
 import scene from '@pipelines/product-scene/pipeline.json'
 import styleEdit from '@pipelines/style-edit/pipeline.json'
-import { buildRequest, clampInt, compareParam, defaultValues, editValue, missingFields, presetKeys, presetLabel, saveErrorField, selectPreset, setPresetVary, stepsFormula, type Draft } from './request'
+import film from '@pipelines/film/pipeline.json'
+import { buildRequest, clampInt, compareParam, costText, defaultValues, editValue, missingFields, presetKeys, presetLabel, saveErrorField, selectPreset, setPresetVary, stepsFormula, type Draft } from './request'
 
 const up = (name: string): Upload => ({ name, original: name, bytes: 1, url: '', kind: 'image', width: null, height: null, seconds: null })
 const U = upscale as unknown as Pipeline
 const S = scene as unknown as Pipeline
+const F = film as unknown as Pipeline
 
 describe('форма → запрос', () => {
   it('апскейл: каждая картинка — шаг, модель — в params', () => {
@@ -35,6 +37,20 @@ describe('форма → запрос', () => {
     expect(clampInt(w, 100)).toBe(512)
     expect(clampInt(w, 9999)).toBe(1536)
     expect(clampInt(w, NaN)).toBe(1024)
+  })
+
+  it('шаг 10: описание ролика уходит текстом, слово в слово; оба формата — одним прогоном', () => {
+    const text = '{\n  "film": 1\n}'
+    const base = { values: defaultValues(F), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: { dir: '', pattern: '' } }
+    expect(missingFields(F, base)).toEqual(['Описание ролика (JSON)'])
+    expect(buildRequest(F, { ...base, values: { ...base.values, film: text } })).toEqual({ pipelineId: 'film', params: { film: text, format: '16x9', quality: 'final' } })
+    expect(compareParam(F)?.name).toBe('format')
+    expect(buildRequest(F, { ...base, values: { ...base.values, film: text }, vary: { param: 'format', values: ['16x9', '9x16'] } }))
+      .toEqual({ pipelineId: 'film', params: { film: text, quality: 'final' }, vary: { param: 'format', values: ['16x9', '9x16'] } })
+  })
+  it('цена словами: секунды карты; программе без карты — сколько она пойдёт на часах, а не «~0 с карты»', () => {
+    expect(costText({ seconds: 90, wallSeconds: 100 } as Quote)).toBe('~1 мин 30 с карты')
+    expect(costText({ seconds: 0, wallSeconds: 300 } as Quote)).toBe('без видеокарты, ~5 мин на часах')
   })
 
   describe('сравнение вариантов', () => {

@@ -3,7 +3,7 @@
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { TASKS, type CommandSpec, type Pipeline } from '../../shared/types.ts'
+import { TASKS, type CommandSpec, type Pipeline, type PipelineParam } from '../../shared/types.ts'
 import { buildTasks, isDiskChoice, MODEL_PARAM } from '../../shared/tasks.ts'
 import { checkValue } from './quote.ts'
 import { familyFromName } from './families.ts'
@@ -25,6 +25,8 @@ const paramSchema = z.object({
   max: z.number().optional(),
   options: z.array(z.string()).optional(),
   compare: z.boolean().optional(),
+  json: z.boolean().optional(),
+  exampleFile: z.string().min(1).optional(),
   hint: z.string().optional(),
 })
 
@@ -56,7 +58,7 @@ export const pipelineSchema = z.object({
   presets: z.array(presetSchema).optional(),
   lora: z.object({ family: z.string().regex(/^[a-z0-9_-]{1,40}$/), after: z.string().min(1) }).optional(),
   output: z.object({ node: z.string().min(1), input: z.string().min(1) }),
-  runner: z.strictObject({ kind: z.literal('command'), argv: z.array(z.string()).min(1), ext: z.string().regex(/^[a-z0-9]{1,8}$/) }).optional(),
+  runner: z.strictObject({ kind: z.literal('command'), argv: z.array(z.string()).min(1), ext: z.string().regex(/^[a-z0-9]{1,8}$/), card: z.boolean().optional() }).optional(),
   vramGb: z.number(),
   estSeconds: z.number(),
   estPerChar: z.number().positive().optional(),
@@ -183,8 +185,35 @@ export function checkRunner(p: Pipeline): string[] {
   }
   if (!p.runner!.argv[0] || /\{[^{}]*\}/.test(p.runner!.argv[0])) errors.push('runner.argv: первым идёт сама программа, без подстановок')
   if (p.lora) errors.push('lora: свои LoRA встраиваются в граф ComfyUI, у команды графа нет')
+  // Шаг 10: «карта не нужна» и «нужно N ГБ её памяти» вместе — враньё в одном из двух мест, и замка карты такой шаг не взял бы.
+  if (p.runner!.card === false && p.vramGb > 0) errors.push(`runner.card: false — видеокарта не нужна, а vramGb — ${p.vramGb}: одно из двух неверно`)
   if (p.kind === 'audio' && !AUDIO_EXT.has(p.runner!.ext)) errors.push(`runner.ext: пайплайн звука пишет звук (${[...AUDIO_EXT].join(', ')}), а не «.${p.runner!.ext}»`)
   return errors
+}
+
+type RawPipeline = z.infer<typeof pipelineSchema>
+
+/**
+ * Пример значения (шаг 10): в описании — путь к файлу от папки пайплайна, наружу — сам текст. Так пример живёт в одном
+ * месте, рядом с программой, которая его понимает, и своего адреса ему не нужно: он приходит вместе с каталогом. Нет
+ * файла — нет примера: без кнопки «Вставить пример» пайплайн работает. Файл есть, а в параметр не годится — ошибка
+ * описания: форма предлагала бы то, что сервер не примет.
+ */
+async function withExamples(raw: RawPipeline, dir: string): Promise<{ pipeline: Pipeline; errors: string[] }> {
+  const errors: string[] = []
+  const params: PipelineParam[] = []
+  for (const { exampleFile, ...spec } of raw.params) {
+    const at = `параметр «${spec.name}»`
+    if (spec.json && spec.type !== 'text') errors.push(`${at}: json — только у параметра text`)
+    if (exampleFile === undefined) { params.push(spec); continue }
+    // Пример — только у JSON: файл читается с диска и уходит в каталог, и проверка «это JSON-объект» не даёт показать чужой.
+    if (!spec.json) { errors.push(`${at}: exampleFile — только у параметра с json`); params.push(spec); continue }
+    const text = await readFile(join(dir, exampleFile), 'utf8').catch(() => null)
+    const err = text === null ? null : checkValue(spec, text, `${at}, exampleFile`)
+    if (err) errors.push(err)
+    params.push(text === null || err ? spec : { ...spec, example: text })
+  }
+  return { pipeline: { ...raw, params }, errors }
 }
 
 /** Семейство значения по одному имени, как у файлов моделей: первая папка пути, в корне — догадка по имени. */
@@ -255,10 +284,12 @@ async function loadDir(dir: string, optional: boolean): Promise<Catalog> {
       if (parsed.data.id !== name) throw new Error(`id «${parsed.data.id}» не совпадает с именем папки`)
       // `{dir}` (шаг 9г) — настоящий путь папки: абсолютный, даже если папка своих задана относительно, и без ссылок —
       // `..` в argv тогда ведёт туда же, куда его поведёт ядро.
-      const { pipeline, errors: dirErrors } = withDir(parsed.data, await realpath(join(dir, name)))
+      const home = await realpath(join(dir, name))
+      const { pipeline: described, errors: exampleErrors } = await withExamples(parsed.data, home)
+      const { pipeline, errors: dirErrors } = withDir(described, home)
       // Пайплайн-команда (шаг 9а) графа не имеет: вместо него — `job.json` шага, одна «нода» с заголовком `job`.
       const workflow = pipeline.runner ? jobNode(pipeline) : JSON.parse(await readFile(join(dir, name, 'workflow.api.json'), 'utf8')) as Workflow
-      const errors = [...dirErrors, ...checkAgainstWorkflow(pipeline, workflow), ...(pipeline.runner ? checkRunner(pipeline) : [])]
+      const errors = [...exampleErrors, ...dirErrors, ...checkAgainstWorkflow(pipeline, workflow), ...(pipeline.runner ? checkRunner(pipeline) : [])]
       if (errors.length) throw new Error(errors.join('; '))
       catalog.items.set(name, { pipeline, workflow })
     } catch (e) {

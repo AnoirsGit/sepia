@@ -15,8 +15,8 @@ export const toneBg = (t: Tone) => DOT[t]
 
 export function StateBadge({ tone, label, pulse }: { tone: Tone; label: string; pulse?: boolean }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap font-medium ${TEXT[tone]}`}>
-      <span aria-hidden className={`size-2 rounded-full ${DOT[tone]} ${pulse ? 'animate-pulse' : ''}`} />
+    <span className={`badge ${TEXT[tone]}`}>
+      <span aria-hidden className={`size-1.5 rounded-full ${DOT[tone]} ${pulse ? 'animate-pulse' : ''}`} />
       {label}
     </span>
   )

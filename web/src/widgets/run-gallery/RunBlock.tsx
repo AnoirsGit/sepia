@@ -14,33 +14,37 @@ const joinHeading = (h: { who: string; extra: string; loras: string }) => [h.ext
 /** Блок прогона в ленте: заголовок, при необходимости ход со временем «ещё ~6 мин», и ряды крупных превью. */
 export function RunBlock({ detail, pipeline, onChanged, starredOnly }: { detail: RunDetail; pipeline: Pipeline | undefined; onChanged: () => void; starredOnly?: boolean }) {
   const { run } = detail
-  const h = runHeading(run, pipeline)
+  const h = runHeading(run, pipeline), rest = joinHeading(h)
   const active = run.status === 'running' || run.status === 'cancelling'
   const pct = run.steps ? Math.round((run.doneSteps / run.steps) * 100) : 0
   const gpu = gpuTotal(detail) || run.spentCredits
   const left = active ? secondsLeft(detail, pipeline) : 0
   return (
-    <article className="rounded-lg border border-line bg-panel p-3 md:p-4" aria-label={`${h.what} ${h.who}`}>
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Link to={`/runs/${run.id}`} className="min-w-0 basis-full truncate text-[15px] font-semibold hover:underline sm:basis-0 sm:flex-1">
-          {h.what}<span className="font-normal text-mute"> · {joinHeading(h)}</span>
+    <article className="card" aria-label={`${h.what} ${h.who}`}>
+      <header className={`card-head relative ${active ? '!border-b-0' : ''}`}>
+        <Link to={`/runs/${run.id}`} className="min-w-[45%] flex-1 basis-0 truncate text-[14px] font-medium underline-offset-4 hover:underline">
+          {h.what}{rest && <span className="font-normal text-mute"> · {rest}</span>}
         </Link>
-        {run.status !== 'succeeded' && <RunStatusBadge status={run.status} />}
-        {isPartial(run) && <span className="text-st-cancelling">готово частично: {run.doneSteps} из {run.steps}</span>}
-        <span className="text-[12px] text-mute">{formatClock(run.createdAt)}{gpu ? ` · видеокарта: ${formatDuration(gpu)}` : ''}</span>
-        {active && <StopButton run={run} onDone={onChanged} />}
-        <RunMenu detail={detail} />
+        {/* На телефоне состояние уходит строкой ниже, а «Стоп» и меню остаются справа от названия. */}
+        <div className="order-last flex basis-full flex-wrap items-center gap-x-3 gap-y-1 sm:order-none sm:basis-auto">
+          {run.status !== 'succeeded' && <RunStatusBadge status={run.status} />}
+          {isPartial(run) && <span className="badge text-st-cancelling">готово частично: {run.doneSteps} из {run.steps}</span>}
+          {active && <span className="num text-[12px]">{run.doneSteps} из {run.steps}{left > 0 ? `, ещё ~${formatDuration(left)}` : ''}</span>}
+          <span className="num text-[12px] text-mute">{formatClock(run.createdAt)}{gpu ? ` · видеокарта: ${formatDuration(gpu)}` : ''}</span>
+        </div>
+        <div className="flex items-start gap-2">
+          {active && <StopButton run={run} onDone={onChanged} />}
+          <RunMenu detail={detail} />
+        </div>
       </header>
+      {/* Ход прогона — сама линия под заголовком: у законченного на её месте обычная рамка, и блок не меняет высоту. */}
       {active && (
-        <div className="mt-2 flex items-center gap-3">
-          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-raise" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Ход прогона">
-            <div className="h-full bg-st-running transition-[width] duration-700" style={{ width: `${pct}%` }} />
-          </div>
-          <span className="shrink-0 text-[12px] text-mute">{run.doneSteps} из {run.steps}{left > 0 ? ` · ещё ~${formatDuration(left)}` : ''}</span>
+        <div className="bar !h-0.5 !rounded-none !bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Ход прогона">
+          <div style={{ width: `${pct}%` }} />
         </div>
       )}
-      {run.error && run.status !== 'succeeded' && <p className="mt-2 text-st-fail">{run.error}</p>}
-      <div className="mt-3"><RunRows detail={detail} pipeline={pipeline} size="feed" collapseAfter={3} starredOnly={starredOnly} /></div>
+      {run.error && run.status !== 'succeeded' && <p className="border-b border-line px-4 py-2 text-[13px] text-st-fail">{run.error}</p>}
+      <div className="p-3 md:p-4"><RunRows detail={detail} pipeline={pipeline} size="feed" collapseAfter={3} starredOnly={starredOnly} /></div>
     </article>
   )
 }

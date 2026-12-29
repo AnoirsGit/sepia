@@ -33,7 +33,7 @@ export function checkValue(spec: PipelineParam, value: unknown, label: string, m
   }
   if (typeof value !== 'string') return `${label} должно быть строкой`
   // Предел — только явный `max` описания: промпты графов до шага 9б длины не знали, и без слова владельца это не меняется.
-  if (spec.type === 'text') return spec.max === undefined ? null : tooLong(value, spec.max, label)
+  if (spec.type === 'text') return (spec.max === undefined ? null : tooLong(value, spec.max, label)) ?? (spec.json ? notJson(value, label) : null)
   if (spec.type === 'model') return models ? models(spec, value, label) : null // файл на диске: проверка у слоя с диском
   if (spec.type === 'lora') return loras ? loras(spec, value, label) : null
   if (spec.type === 'select' && !spec.options?.includes(value)) return `${label}: значение «${value}» не из списка (${spec.options?.join(', ')})`
@@ -86,6 +86,17 @@ function tooLong(value: string, max: number, label: string): string | null {
 }
 
 /**
+ * Значение — JSON-объект строкой (шаг 10). Путь к файлу, ключ программы, список и число сюда не подходят: до программы
+ * доходит только само описание. Что внутри объекта, sepia не разбирает — это проверяет программа, которой он предназначен.
+ * Слова разборщика оставлены: в них место ошибки (`position N`), а искать её в длинном описании глазами долго.
+ */
+function notJson(value: string, label: string): string | null {
+  let parsed: unknown
+  try { parsed = JSON.parse(value) } catch (e) { return `${label} — не JSON: ${(e as Error).message}` }
+  return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? null : `${label} — не JSON-объект: нужно описание в фигурных скобках`
+}
+
+/**
  * Строки текста (шаг 9б): у `each` по параметру `text` элементы `items` — сами строки. Каждая — текст, не пустой и не
  * длиннее предела параметра; номер — с единицы, как его видит человек. Сколько строк можно — `each.max`, ниже.
  */
@@ -97,7 +108,7 @@ function checkLines(spec: PipelineParam, items: unknown[]): string[] {
     else if (v.trim() === '') errors.push(`${label} пустая`)
     else {
       // Строка шага — новый вход, у неё предел есть всегда: без `max` — MAX_TEXT, как у правок нод.
-      const err = tooLong(v, spec.max ?? MAX_TEXT, label)
+      const err = tooLong(v, spec.max ?? MAX_TEXT, label) ?? (spec.json ? notJson(v, label) : null)
       if (err) errors.push(err)
     }
   })

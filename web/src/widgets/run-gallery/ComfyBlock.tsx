@@ -8,7 +8,7 @@ import { SafeImg } from '@/shared/ui/SafeMedia'
 import { countWord } from '@/shared/lib/format'
 
 const SHOWN = 8 // дальше пачка сворачивается: пакет из пятидесяти не должен съесть ленту
-const act = 'min-h-9 cursor-pointer min-w-0 whitespace-nowrap rounded-md border border-line px-1 text-[12px] text-mute hover:bg-raise hover:text-ink'
+const act = 'btn !min-w-0 !px-1 !text-[12px]'
 
 /** Чужой для sepia файл → просмотр на весь экран: только смотреть, без «лучший» и без скрытия. */
 const lightboxFiles = (b: ComfyBatch): LbFile[] =>
@@ -49,12 +49,13 @@ export function ComfyBlock({ batch }: { batch: ComfyBatch }) {
   const go = (i: ComfyResult, pipeline?: string) => { nav(composeLink(i, pipeline)); window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const files = lightboxFiles(batch)
   return (
-    <article className="rounded-lg border border-line border-l-4 border-l-mute bg-panel p-3 md:p-4" aria-label={batchTitle(batch)}>
-      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 className="m-0 min-w-0 basis-full text-[15px] sm:basis-0 sm:flex-1 sm:truncate font-semibold text-ink/80">{batchTitle(batch)}</h3>
-        <span className="text-[12px] text-mute">{batchCount(batch.items)} · сделано в самом ComfyUI</span>
+    <article className="card" aria-label={batchTitle(batch)}>
+      <header className="card-head">
+        <h3 className="m-0 min-w-0 basis-full text-[14px] font-medium sm:basis-0 sm:flex-1 sm:truncate">{batchTitle(batch)}</h3>
+        <span className="badge text-mute">сделано в самом ComfyUI</span>
+        <span className="text-[12px] text-mute">{batchCount(batch.items)}</span>
       </header>
-      <ul className="m-0 mt-3 grid list-none grid-cols-2 gap-3 p-0 sm:grid-cols-3 lg:grid-cols-4">
+      <ul className="m-0 grid list-none grid-cols-2 gap-3 p-3 sm:grid-cols-3 md:p-4 lg:grid-cols-4">
         {shown.map((i) => (
           <li key={i.fsItem} className="flex min-w-0 flex-col gap-1.5">
             <button type="button" onClick={() => openAt(files, i.fsItem, i.fsItem)} aria-label={`Открыть: ${i.name}`}
@@ -64,7 +65,7 @@ export function ComfyBlock({ batch }: { batch: ComfyBatch }) {
                 : <SafeImg src={i.thumb} alt={i.name} path={i.name} loading="lazy" className="size-full" />}
             </button>
             <div className="truncate text-[12px] text-mute" title={i.name}>{i.name}</div>
-            <button type="button" onClick={() => go(i, 'upscale')} className="min-h-9 cursor-pointer rounded-md border border-accent bg-accent-soft px-2.5 text-[13px] font-medium text-accent hover:brightness-95">Увеличить это</button>
+            <button type="button" onClick={() => go(i, 'upscale')} className="btn !min-w-0 !px-2">Увеличить это</button>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               <button type="button" onClick={() => go(i)} className={act}>В sepia…</button>
               <button type="button" aria-expanded={inside === i.fsItem} onClick={() => setInside(inside === i.fsItem ? null : i.fsItem)} className={act}>Что внутри</button>
@@ -74,7 +75,7 @@ export function ComfyBlock({ batch }: { batch: ComfyBatch }) {
         ))}
       </ul>
       {batch.items.length > SHOWN && (
-        <button type="button" onClick={() => setAll((v) => !v)} className="mt-3 cursor-pointer rounded-md border border-line px-3 py-1.5 text-[13px] hover:bg-raise">
+        <button type="button" onClick={() => setAll((v) => !v)} className="btn mb-4 ml-3 md:ml-4">
           {all ? 'свернуть' : `показать ещё ${countWord(batch.items.length - SHOWN, 'файл', 'файла', 'файлов')}`}
         </button>
       )}

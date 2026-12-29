@@ -4,6 +4,8 @@ import styleEdit from '@pipelines/style-edit/pipeline.json'
 import upscale from '@pipelines/upscale/pipeline.json'
 import video from '@pipelines/upscale-video/pipeline.json'
 import scene from '@pipelines/product-scene/pipeline.json'
+import film from '@pipelines/film/pipeline.json'
+import { repeatPath } from '@/entities/pipeline/lib/media'
 import { accepts, draftFromRun, emptyDraft, needsStyle, pickedStyles, requestOf, withUploads } from './composer'
 import { selectPreset, setPresetVary } from '@/features/new-run/model/request'
 
@@ -11,6 +13,7 @@ const S = styleEdit as unknown as Pipeline
 const U = upscale as unknown as Pipeline
 const V = video as unknown as Pipeline
 const P = scene as unknown as Pipeline
+const F = film as unknown as Pipeline
 const up = (name: string, kind: 'image' | 'video' = 'image'): Upload => ({ name, original: name, bytes: 1, url: '', kind, width: null, height: null, seconds: null })
 
 describe('полоса постановки', () => {
@@ -46,6 +49,21 @@ describe('полоса постановки', () => {
     expect(draft.save.dir).toBe('клиент')
     const withVary = draftFromRun(S, { ...run, params: {}, vary: { param: 'preset', values: ['anime', 'oil'] } } as unknown as Run)
     expect(pickedStyles(withVary.draft)).toEqual(['anime', 'oil'])
+  })
+})
+
+describe('шаг 10: пайплайн без файла на входе', () => {
+  it('в полосе его нет — она начинается с файлов; «повторить» ведёт в подробную форму', () => {
+    expect(accepts(F, 'video', 1)).toBe(false)
+    expect(repeatPath(F, 'r1')).toBe('/new?repeat=r1')
+    expect(repeatPath(U, 'r1')).toBe('/?repeat=r1')
+    expect(repeatPath(undefined, 'r1')).toBe('/?repeat=r1') // каталог ещё не пришёл
+  })
+  it('черновик из прогона: описание, качество и сравнение форматов — те же', () => {
+    const run = { pipelineId: 'film', items: [], params: { film: '{"film":1}', quality: 'draft' }, vary: { param: 'format', values: ['16x9', '9x16'] } } as unknown as Run
+    const { draft, uploads } = draftFromRun(F, run)
+    expect(uploads).toEqual([])
+    expect(requestOf(F, draft)).toEqual({ pipelineId: 'film', params: { film: '{"film":1}', quality: 'draft' }, vary: { param: 'format', values: ['16x9', '9x16'] } })
   })
 })
 

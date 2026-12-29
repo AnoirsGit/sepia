@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
-// Значки — свои, линией в 1.75: пакет значков ради десятка картинок не нужен.
-function Svg({ children, size = 18 }: { children: ReactNode; size?: number }) {
+// Значки — свои, линией в 1.5: пакет значков ради десятка картинок не нужен.
+function Svg({ children, size = 16 }: { children: ReactNode; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
       {children}
     </svg>
   )
@@ -21,7 +21,7 @@ export const IconChevronsLeft = (p: P) => <Svg {...p}><path d="M11 17l-5-5 5-5M1
 export const IconChevronsRight = (p: P) => <Svg {...p}><path d="M13 7l5 5-5 5M6 7l5 5-5 5" /></Svg>
 export const IconExternal = (p: P) => <Svg {...p}><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></Svg>
 export const IconStar = ({ filled, ...p }: P & { filled?: boolean }) => (
-  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+  <svg width={p.size ?? 16} height={p.size ?? 16} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
     <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.5 9.7l5.9-.8L12 3.5z" />
   </svg>
 )
@@ -40,3 +40,7 @@ export const IconFolder = (p: P) => <Svg {...p}><path d="M3 7a2 2 0 0 1 2-2h4l2 
 export const IconFolderPlus = (p: P) => <Svg {...p}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM12 10v5M9.5 12.5h5" /></Svg>
 export const IconMonitor = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></Svg>
 export const IconCheck = (p: P) => <Svg {...p}><path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>
+export const IconSearch = (p: P) => <Svg {...p}><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></Svg>
+export const IconChevronDown = (p: P) => <Svg {...p}><path d="M7 10l5 5 5-5" /></Svg>
+export const IconChevronRight = (p: P) => <Svg {...p}><path d="M10 7l5 5-5 5" /></Svg>
+export const IconPin = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></Svg>
