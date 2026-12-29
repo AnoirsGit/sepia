@@ -21,6 +21,8 @@ export function StyleRow({ pipeline, draft, setDraft, covers }: { pipeline: Pipe
   const own = !picked.length && !needsStyle(pipeline, draft)
   const text = String(draft.values.prompt ?? '')
   const cover = (id: string) => covers.styles[styleKey(pipeline.id, id)]
+  // Ни одной картинки ещё нет — плитки низкие: десять пустых квадратов не говорят ничего.
+  const pictures = presets.some((p) => cover(p.id))
   const one = picked.length === 1 ? cover(picked[0]!) : undefined
 
   const pick = (ids: string[]) => setDraft((d) => (ids.length > 1 ? setPresetVary(d, ids) : selectPreset(pipeline, { ...d, vary: d.vary?.param === 'preset' ? null : d.vary }, ids[0] ?? null)))
@@ -54,11 +56,12 @@ export function StyleRow({ pipeline, draft, setDraft, covers }: { pipeline: Pipe
               const c = cover(p.id), sel = picked.includes(p.id)
               return (
                 <li key={p.id} className="min-w-0">
-                  <button type="button" aria-pressed={sel} title={p.hint} onClick={() => toggle(p.id)} className="tile group aspect-square">
-                    {c
-                      ? <BeforeAfter before={c.before} after={c.after} kind={c.kind} rest={0} className="size-full" />
-                      : <span className="line-clamp-5 block px-2.5 pt-2.5 text-[12px] leading-4 text-mute">{p.hint}</span>}
-                    <span className={`absolute inset-x-0 bottom-0 px-2.5 pb-2 pt-6 text-[13px] font-medium ${c ? 'bg-gradient-to-t from-black/80 to-transparent text-white' : ''}`}>{p.label}</span>
+                  <button type="button" aria-pressed={sel} title={p.hint} onClick={() => toggle(p.id)} className={`tile flex flex-col ${pictures ? 'aspect-square' : 'min-h-22'}`}>
+                    {c && <BeforeAfter before={c.before} after={c.after} kind={c.kind} rest={0} className="size-full" />}
+                    <span className={`block px-3 ${c ? 'absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent pb-2 pt-6 text-white' : 'py-2.5'}`}>
+                      <span className={`block text-[13px] font-medium ${sel && !c ? 'pr-6' : ''}`}>{p.label}</span>
+                      {!c && p.hint && <span className="mt-0.5 block text-[12px] leading-4 text-mute">{p.hint}</span>}
+                    </span>
                     {sel && <span className="absolute right-2 top-2 grid size-5 place-items-center rounded-full bg-accent text-accent-ink"><IconCheck size={12} /></span>}
                   </button>
                 </li>

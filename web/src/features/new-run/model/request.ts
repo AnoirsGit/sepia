@@ -78,6 +78,8 @@ export function buildRequest(p: Pipeline, d: Draft): NewRun {
       const base = Number(d.values[prm.name] ?? prm.default ?? 0)
       const n = Math.max(1, Math.min(d.seedCount, p.each!.max))
       items = Array.from({ length: n }, (_, i) => base + i)
+    } else if (prm.type === 'text' && isEach) {
+      items = String(d.values[prm.name] ?? '').split('\n').map((x) => x.trim()).filter(Boolean) // шаг 9б: строка — шаг
     } else if (!isEmpty(d.values[prm.name])) {
       params[prm.name] = d.values[prm.name]!
     }

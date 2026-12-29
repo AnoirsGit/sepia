@@ -81,6 +81,7 @@ export function draftFromRun(p: Pipeline, run: Run, urlOf: (name: string) => str
   let d = emptyDraft(p)
   d = { ...d, values: { ...d.values, ...Object.fromEntries(Object.entries(run.params).filter(([k]) => k !== 'preset' && !media.some((x) => x.name === k))) } }
   if (each?.type === 'seed' && run.items.length) d = { ...d, values: { ...d.values, [each.name]: Number(run.items[0]) }, seedCount: run.items.length }
+  if (each?.type === 'text') d = { ...d, values: { ...d.values, [each.name]: run.items.join('\n') } }
   if (run.vary?.param === 'preset') d = setPresetVary(d, run.vary.values.map(String))
   else if (run.vary) d = { ...d, vary: { param: run.vary.param, values: run.vary.values.map(String) } }
   else if (typeof run.params.preset === 'string') d = selectPreset(p, d, run.params.preset)

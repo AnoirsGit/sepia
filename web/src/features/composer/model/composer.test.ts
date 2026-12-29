@@ -71,6 +71,16 @@ describe('файлы по полям', () => {
   })
 })
 
+describe('шаг — строка текста (шаг 9б)', () => {
+  const L = { id: 'voice', title: 'Строки → звук', kind: 'audio', params: [{ name: 'text', type: 'text', label: 'Строки', required: true }], each: { param: 'text', max: 200 } } as unknown as Pipeline
+  it('каждая непустая строка поля — свой шаг, и «повторить» возвращает их в поле', () => {
+    const d = { ...emptyDraft(L), values: { text: 'Привет.\n\n  Пока.  ' } }
+    expect(requestOf(L, d)).toMatchObject({ params: {}, items: ['Привет.', 'Пока.'] })
+    const run = { pipelineId: 'voice', items: ['Привет.', 'Пока.'], params: {}, vary: null } as unknown as Run
+    expect(draftFromRun(L, run).draft.values.text).toBe('Привет.\nПока.')
+  })
+})
+
 describe('шаг 10: пайплайн без файла на входе', () => {
   it('файлов не берёт; «повторить» ведёт туда же, куда и у всех', () => {
     expect(accepts(F, 'video', 1)).toBe(false)

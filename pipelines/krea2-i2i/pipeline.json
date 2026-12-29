@@ -164,6 +164,7 @@
     {
       "id": "photo",
       "label": "Фото",
+      "hint": "живая кожа, резкость, плёночное зерно",
       "values": {
         "prompt": "Professional photograph, natural light, real skin texture, sharp focus, film grain, 8k, photographic detail.",
         "style_lora": "krea2/krea2_softwatercolor.safetensors",
@@ -175,6 +176,7 @@
     {
       "id": "watercolor",
       "label": "Акварель",
+      "hint": "мягкие размывы, фактура бумаги",
       "values": {
         "prompt": "Soft watercolor painting, delicate washes, paper texture.",
         "style_lora": "krea2/krea2_softwatercolor.safetensors",
@@ -186,6 +188,7 @@
     {
       "id": "retroanime",
       "label": "Ретро-аниме",
+      "hint": "рисованный кадр девяностых",
       "values": {
         "prompt": "Retro 1990s anime cel, hand-painted background, film grain.",
         "style_lora": "krea2/krea2_retroanime.safetensors",
@@ -197,6 +200,7 @@
     {
       "id": "darkbrush",
       "label": "Тёмная кисть",
+      "hint": "тяжёлые мазки, резкие тени",
       "values": {
         "prompt": "Dark expressive brush painting, heavy strokes, dramatic shadows.",
         "style_lora": "krea2/krea2_darkbrush.safetensors",
@@ -208,6 +212,7 @@
     {
       "id": "neondrip",
       "label": "Неон",
+      "hint": "светящиеся подтёки краски, ночь",
       "values": {
         "prompt": "Neon drip art, glowing colors, dripping paint, night.",
         "style_lora": "krea2/krea2_neondrip.safetensors",
@@ -219,6 +224,7 @@
     {
       "id": "tarot",
       "label": "Винтажное таро",
+      "hint": "старая карта с узорной рамкой",
       "values": {
         "prompt": "Vintage tarot card illustration, ornate border, aged paper.",
         "style_lora": "krea2/krea2_vintagetarot.safetensors",
@@ -230,6 +236,7 @@
     {
       "id": "kids",
       "label": "Детский рисунок",
+      "hint": "цветные мелки, простые формы",
       "values": {
         "prompt": "Child's crayon drawing, simple shapes, bright colors.",
         "style_lora": "krea2/krea2_kidsdrawing.safetensors",
@@ -241,6 +248,7 @@
     {
       "id": "dotmatrix",
       "label": "Точечная печать",
+      "hint": "точки растра, мало цветов",
       "values": {
         "prompt": "Dot matrix print, halftone dots, limited palette.",
         "style_lora": "krea2/krea2_dotmatrix.safetensors",
@@ -252,6 +260,7 @@
     {
       "id": "rainywindow",
       "label": "Дождь за стеклом",
+      "hint": "капли на стекле, мягкий фон",
       "values": {
         "prompt": "Seen through a rainy window, droplets, soft bokeh.",
         "style_lora": "krea2/krea2_rainywindow.safetensors",
@@ -263,6 +272,7 @@
     {
       "id": "sunsetblur",
       "label": "Закатный блюр",
+      "hint": "тёплая дымка, смаз движения",
       "values": {
         "prompt": "Dreamy sunset glow, soft motion blur, warm haze.",
         "style_lora": "krea2/krea2_sunsetblur.safetensors",

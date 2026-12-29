@@ -151,6 +151,7 @@
     {
       "id": "photo",
       "label": "Фото",
+      "hint": "рисунок станет настоящим фото",
       "values": {
         "prompt": "Change the picture to a realistic photograph. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Real skin texture, natural light, photographic detail, shot on a full-frame camera.",
         "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
@@ -162,6 +163,7 @@
     {
       "id": "anime",
       "label": "Аниме",
+      "hint": "линии и цвета аниме, поза та же",
       "values": {
         "prompt": "Transform into anime. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Clean 2D anime illustration, cel shading, crisp line art.",
         "style_lora": "qwen/Qwen-Image-Edit-2511-Anime-2000.safetensors",
@@ -173,6 +175,7 @@
     {
       "id": "3d",
       "label": "3D-мультфильм",
+      "hint": "герой мультфильма, большие глаза",
       "values": {
         "prompt": "Turn this into a 3D animated cartoon character render, Pixar and Disney style, big expressive eyes, smooth stylized 3D shading, toy-like CGI materials. Keep the same scene, pose and outfit, but fully change the rendering style.",
         "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
@@ -184,6 +187,7 @@
     {
       "id": "oil",
       "label": "Масло",
+      "hint": "густая краска, видны мазки",
       "values": {
         "prompt": "Repaint this entirely as a thick impasto oil painting on canvas, loose expressive brush strokes clearly visible everywhere, painterly texture, no photographic detail. Keep the same scene, pose and outfit, but fully change the rendering style.",
         "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
@@ -195,6 +199,7 @@
     {
       "id": "watercolor",
       "label": "Акварель",
+      "hint": "лёгкая краска по бумаге",
       "values": {
         "prompt": "Repaint this as a delicate watercolor painting. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Soft washes, paper texture, gentle bleeding edges.",
         "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
@@ -206,6 +211,7 @@
     {
       "id": "comic",
       "label": "Комикс",
+      "hint": "чёткий контур, заливка точками",
       "values": {
         "prompt": "Redraw this as a western comic book panel. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Bold ink outlines, halftone shading, flat vivid colors.",
         "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
@@ -217,6 +223,7 @@
     {
       "id": "cyberpunk",
       "label": "Киберпанк",
+      "hint": "ночной город, неон",
       "values": {
         "prompt": "Restyle this into a cyberpunk scene at night. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Neon magenta and cyan lighting, wet reflective surfaces, cinematic film grain.",
         "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
@@ -228,6 +235,7 @@
     {
       "id": "sketch",
       "label": "Карандаш",
+      "hint": "графит на белой бумаге",
       "values": {
         "prompt": "Redraw this as a detailed graphite pencil sketch on white paper. Keep exactly the same composition, pose, body proportions, facial expression, clothing and background layout. Cross-hatching, no color.",
         "style_lora": "qwen/anything2real_2601_A_final_patched.safetensors",
