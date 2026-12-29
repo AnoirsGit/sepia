@@ -23,7 +23,7 @@ const kit = (id: string, json: object, files: Record<string, string> = {}) => {
 };
 const film = (over: object = {}) => ({ film: 1, title: "Проба", scenes: [
   { id: "a", say: ["Раз, два, **три**."], beats: [{ items: [{ type: "big", text: "3", at: "три" }] }] },
-  { id: "b", say: ["Юзедж готов."], beats: [{ items: [{ type: "text", text: "да", at: "готов" }] }] },
+  { id: "b", say: ["Докер готов."], beats: [{ items: [{ type: "text", text: "да", at: "готов" }] }] },
 ], ...over });
 const save = (name: string, json: unknown) => { const f = path.join(root, name); writeFileSync(f, JSON.stringify(json)); return f; };
 const problems = (f: () => unknown): string[] => { try { f(); } catch (e) { if (e instanceof FilmError) return e.problems; throw e; } return []; };
@@ -83,7 +83,7 @@ test("задание из очереди: голос, кадр и вид — и�
     "voice.sh": VOICE,
     "scenes/index.tsx": `import { Backdrop, T, useS } from "@film/kit";\nconst Own = () => { const { on } = useS(); return <><Backdrop name="plain" /><T s={200} o={on("done")}>свой кадр</T></>; };\nexport const scenes = { Own };\n`,
   });
-  const f = film({ kit: "full" }); f.scenes[1] = { id: "b", say: ["Юзедж готов."], component: "Own", cues: { done: "готов" } } as never;
+  const f = film({ kit: "full" }); f.scenes[1] = { id: "b", say: ["Докер готов."], component: "Own", cues: { done: "готов" } } as never;
   const out = path.join(root, "out-full"), r = run("render", "--job", save("job.json", { params: { film: JSON.stringify(f), format: "9x16", quality: "draft" } }), "--out", out);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const report = JSON.parse(readFileSync(path.join(out, "report.json"), "utf8")) as { ok: boolean; voice: boolean; checks: { name: string; ok: boolean }[] };
