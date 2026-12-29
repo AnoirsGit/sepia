@@ -1,6 +1,5 @@
 import type { NewRun, Pipeline, Run, Upload } from '@contract'
 import { familyOfName } from '@/shared/lib/family'
-import { mediaParam } from '@/entities/pipeline/lib/media'
 import { familyFits, valueFits } from '@/features/new-run/model/models'
 import { buildRequest, defaultValues, loadSave, selectPreset, setPresetVary, type Draft } from '@/features/new-run/model/request'
 
@@ -39,12 +38,18 @@ export function rememberLast(p: Pipeline, d: Draft): void {
   try { localStorage.setItem(lastKey(p.id), JSON.stringify({ values: d.values, styles, loras: d.loras } satisfies Last)) } catch { /* ничего */ }
 }
 
-/** Файлы в черновик: в параметр «по файлам» — все, в остальные файловые — первый. */
+/**
+ * Файлы в черновик: в параметр «по файлам» — все; у отдельных полей (три товара баннера) — каждому свой по порядку.
+ * Обязательному полю без своего файла достаётся первый, необязательное остаётся пустым.
+ */
 export function withUploads(p: Pipeline, d: Draft, uploads: Upload[]): Draft {
   const next: Draft['uploads'] = {}
+  let i = 0
   for (const prm of p.params) {
     if (prm.type !== 'image' && prm.type !== 'video') continue
-    next[prm.name] = p.each?.param === prm.name ? uploads : uploads.slice(0, 1)
+    if (p.each?.param === prm.name) { next[prm.name] = uploads.slice(0, p.each.max); continue }
+    const own = uploads[i++] ?? (prm.required ? uploads[0] : undefined)
+    next[prm.name] = own ? [own] : []
   }
   return { ...d, uploads: next }
 }
@@ -64,14 +69,18 @@ export const needsStyle = (p: Pipeline, d: Draft): boolean => {
 
 export function requestOf(p: Pipeline, d: Draft): NewRun { return buildRequest(p, d) }
 
-/** «Повторить с другими настройками»: прогон → черновик и файлы для полосы. */
+/** «Повторить с другими настройками»: прогон → черновик и файлы для панели задания. */
 export function draftFromRun(p: Pipeline, run: Run, urlOf: (name: string) => string = () => ''): { draft: Draft; uploads: Upload[] } {
-  const m = mediaParam(p)
-  const uploads: Upload[] = m && p.each?.param === m.name
-    ? run.items.map((it) => ({ name: String(it), original: run.itemNames?.[String(it)] ?? String(it), bytes: 0, url: urlOf(String(it)), kind: m.type as 'image' | 'video', width: null, height: null, seconds: null }))
-    : []
+  const media = p.params.filter((x) => x.type === 'image' || x.type === 'video')
+  const each = p.params.find((x) => x.name === p.each?.param)
+  // Файлы лежат либо в шагах («каждый файл — шаг»), либо в отдельных полях; один и тот же в двух полях — один файл.
+  const names = media.includes(each!) ? run.items.map(String) : [...new Set(media.map((x) => run.params[x.name]).filter((x) => x !== undefined).map(String))]
+  const uploads: Upload[] = names.map((name) => ({
+    name, original: run.itemNames?.[name] ?? (name.startsWith('fs:') ? name.split('/').pop()! : name), bytes: 0, url: urlOf(name), kind: media[0]!.type as 'image' | 'video', width: null, height: null, seconds: null,
+  }))
   let d = emptyDraft(p)
-  d = { ...d, values: { ...d.values, ...Object.fromEntries(Object.entries(run.params).filter(([k]) => k !== 'preset' && !(m && k === m.name))) } }
+  d = { ...d, values: { ...d.values, ...Object.fromEntries(Object.entries(run.params).filter(([k]) => k !== 'preset' && !media.some((x) => x.name === k))) } }
+  if (each?.type === 'seed' && run.items.length) d = { ...d, values: { ...d.values, [each.name]: Number(run.items[0]) }, seedCount: run.items.length }
   if (run.vary?.param === 'preset') d = setPresetVary(d, run.vary.values.map(String))
   else if (run.vary) d = { ...d, vary: { param: run.vary.param, values: run.vary.values.map(String) } }
   else if (typeof run.params.preset === 'string') d = selectPreset(p, d, run.params.preset)

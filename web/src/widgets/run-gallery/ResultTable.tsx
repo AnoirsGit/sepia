@@ -70,14 +70,16 @@ function Cell({ tile, orig, aspect, onOpen, onStar }: { tile: Tile; orig: Tile |
  * первый столбец (оригинал с названием файла) приклеен слева, чтобы на телефоне было видно, чей это ряд.
  */
 export function ResultTable({ layout, limit, onOpen, onStar }: { layout: TableLayout; limit: number; onOpen: (file: string, cid: string) => void; onStar: (t: Tile) => void }) {
+  const n = layout.cols.length + 1
   const head = 'px-1 pb-1 text-left text-[12px] font-normal text-mute'
   return (
     <div className="max-w-full overflow-x-auto" role="region" aria-label="Результаты: файлы по строкам, варианты по столбцам" tabIndex={0}>
-      <table className="-mx-2 border-separate border-spacing-x-2 border-spacing-y-1.5">
+      {/* Столбцы делят ширину поровну: пять моделей видны без прокрутки, а две не раздуваются на весь экран. Уже 9rem не жмём — дальше прокрутка. */}
+      <table className="-mx-2 table-fixed border-separate border-spacing-x-2 border-spacing-y-1.5" style={{ width: 'calc(100% + 1rem)', minWidth: `${n * 9.5}rem`, maxWidth: `${n * 17}rem` }}>
         <thead>
           <tr>
-            <th scope="col" className={`${head} sticky left-0 z-10 w-36 min-w-36 bg-[var(--under)] md:w-52 md:min-w-52`}>оригинал</th>
-            {layout.cols.map((c) => <th key={c.cid} scope="col" className={`${head} w-36 min-w-36 md:w-52 md:min-w-52`}><span className="block truncate" title={c.label}>{c.label}</span></th>)}
+            <th scope="col" className={`${head} sticky left-0 z-10 bg-[var(--under)]`}>оригинал</th>
+            {layout.cols.map((c) => <th key={c.cid} scope="col" className={head}><span className="block truncate" title={c.label}>{c.label}</span></th>)}
           </tr>
         </thead>
         <tbody>
@@ -87,7 +89,7 @@ export function ResultTable({ layout, limit, onOpen, onStar }: { layout: TableLa
               <tr key={r.name}>
                 <th scope="row" className="sticky left-0 z-10 bg-[var(--under)] p-0 pr-0 text-left align-top font-normal">
                   <Cell tile={r.orig} orig={null} aspect={aspect} onOpen={() => onOpen(r.name, 'orig')} />
-                  <div className="mt-1 max-w-36 truncate text-[12px] text-mute md:max-w-52" title={r.title}>{r.title}</div>
+                  <div className="mt-1 truncate text-[12px] text-mute" title={r.title}>{r.title}</div>
                 </th>
                 {r.cells.map((t, i) => (
                   <td key={layout.cols[i]!.cid} className="p-0 align-top">

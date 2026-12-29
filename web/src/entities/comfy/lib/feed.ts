@@ -62,7 +62,7 @@ export function appendBatches(have: ComfyBatch[], more: ComfyBatch[]): ComfyBatc
   return out
 }
 
-/** Ссылка в полосу постановки: файл как вход `fs:`; `pipeline` — какой пайплайн нажать сразу (пусто — не выбирать). */
+/** Ссылка в панель задания: файл как вход `fs:`; `pipeline` — какой пайплайн нажать сразу (пусто — не выбирать). */
 export function composeLink(r: Pick<ComfyResult, 'fsItem' | 'kind'>, pipeline?: string): string {
   const q = new URLSearchParams({ pc: r.fsItem.slice('fs:'.length), kind: r.kind, ...(pipeline ? { pipeline } : {}) })
   return `/?${q}`

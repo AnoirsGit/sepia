@@ -42,6 +42,7 @@ export const IconMonitor = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" he
 export const IconCheck = (p: P) => <Svg {...p}><path d="M5 12.5l4.5 4.5L19 7.5" /></Svg>
 export const IconSearch = (p: P) => <Svg {...p}><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></Svg>
 export const IconChevronDown = (p: P) => <Svg {...p}><path d="M7 10l5 5 5-5" /></Svg>
+export const IconChevronLeft = (p: P) => <Svg {...p}><path d="M14 7l-5 5 5 5" /></Svg>
 export const IconChevronRight = (p: P) => <Svg {...p}><path d="M10 7l5 5-5 5" /></Svg>
 export const IconPin = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></Svg>
 // Задачи (docs/ui.md, «Верхнее меню»): по значку на дело, чтобы список читался и без картинок.
@@ -58,3 +59,5 @@ export const IconImage = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" heig
 export const IconGrid = (p: P) => <Svg {...p}><rect x="4" y="4" width="7" height="7" rx="1.500" /><rect x="13" y="4" width="7" height="7" rx="1.500" /><rect x="4" y="13" width="7" height="7" rx="1.500" /><rect x="13" y="13" width="7" height="7" rx="1.500" /></Svg>
 export const IconSliders = (p: P) => <Svg {...p}><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></Svg>
 export const IconRepeat = (p: P) => <Svg {...p}><path d="M4 12a8 8 0 0 1 13.700-5.600L20 8.500M20 4v4.500h-4.500M20 12a8 8 0 0 1-13.700 5.600L4 15.500M4 20v-4.500h4.500" /></Svg>
+export const IconMinus = (p: P) => <Svg {...p}><path d="M5 12h14" /></Svg>
+export const IconChevronUp = (p: P) => <Svg {...p}><path d="M7 14l5-5 5 5" /></Svg>

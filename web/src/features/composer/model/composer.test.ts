@@ -4,6 +4,7 @@ import styleEdit from '@pipelines/style-edit/pipeline.json'
 import upscale from '@pipelines/upscale/pipeline.json'
 import video from '@pipelines/upscale-video/pipeline.json'
 import scene from '@pipelines/product-scene/pipeline.json'
+import banner from '@pipelines/brand-banner/pipeline.json'
 import film from '@pipelines/film/pipeline.json'
 import { repeatPath } from '@/entities/pipeline/lib/media'
 import { accepts, draftFromRun, emptyDraft, needsStyle, pickedStyles, requestOf, withUploads } from './composer'
@@ -16,7 +17,7 @@ const P = scene as unknown as Pipeline
 const F = film as unknown as Pipeline
 const up = (name: string, kind: 'image' | 'video' = 'image'): Upload => ({ name, original: name, bytes: 1, url: '', kind, width: null, height: null, seconds: null })
 
-describe('полоса постановки', () => {
+describe('черновик задания', () => {
   it('какие пайплайны подходят к файлам', () => {
     expect(accepts(U, 'image', 5)).toBe(true)
     expect(accepts(S, 'image', 3)).toBe(true)
@@ -52,12 +53,29 @@ describe('полоса постановки', () => {
   })
 })
 
+describe('файлы по полям', () => {
+  const B = banner as unknown as Pipeline
+  it('у «Баннера» три поля: каждому свой файл, а не один и тот же', () => {
+    const names = (n: number) => { const d = withUploads(B, emptyDraft(B), ['a', 'b', 'c'].slice(0, n).map((x) => up(x))); return ['image1', 'image2', 'image3'].map((k) => d.uploads[k]?.[0]?.name) }
+    expect(names(3)).toEqual(['a', 'b', 'c'])
+    expect(names(2)).toEqual(['a', 'b', 'a']) // все поля обязательные: чего нет — повтор первого
+    expect(accepts(B, 'image', 3)).toBe(true)
+    expect(accepts(B, 'image', 4)).toBe(false)
+  })
+  it('«повторить» возвращает файлы и из отдельных полей, и число сидов', () => {
+    const run = { pipelineId: 'brand-banner', items: [42, 43, 44], itemNames: { a: 'духи.png' }, params: { image1: 'a', image2: 'b', image3: 'a', prompt: 'стол' }, vary: null } as unknown as Run
+    const { draft, uploads } = draftFromRun(B, run)
+    expect(uploads.map((u) => u.original)).toEqual(['духи.png', 'b'])
+    expect(draft.values).toMatchObject({ prompt: 'стол', seed: 42 })
+    expect(draft.seedCount).toBe(3)
+  })
+})
+
 describe('шаг 10: пайплайн без файла на входе', () => {
-  it('в полосе его нет — она начинается с файлов; «повторить» ведёт в подробную форму', () => {
+  it('файлов не берёт; «повторить» ведёт туда же, куда и у всех', () => {
     expect(accepts(F, 'video', 1)).toBe(false)
-    expect(repeatPath(F, 'r1')).toBe('/new?repeat=r1')
+    expect(repeatPath(F, 'r1')).toBe('/?repeat=r1')
     expect(repeatPath(U, 'r1')).toBe('/?repeat=r1')
-    expect(repeatPath(undefined, 'r1')).toBe('/?repeat=r1') // каталог ещё не пришёл
   })
   it('черновик из прогона: описание, качество и сравнение форматов — те же', () => {
     const run = { pipelineId: 'film', items: [], params: { film: '{"film":1}', quality: 'draft' }, vary: { param: 'format', values: ['16x9', '9x16'] } } as unknown as Run

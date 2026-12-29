@@ -31,4 +31,9 @@ describe('taskPath', () => {
     const q = new URLSearchParams(taskPath('upscale', { model: '4x.pth', file: { root: 'outputs', path: 'а б/c.png', kind: 'image' } }).slice(2))
     expect(Object.fromEntries(q)).toEqual({ task: 'upscale', model: '4x.pth', pc: 'outputs/а б/c.png', kind: 'image' })
   })
+  it('несколько файлов — каждый своим `pc`, вид один на всех', () => {
+    const q = new URLSearchParams(taskPath('upscale', { files: [{ root: 'outputs', path: 'a.png', kind: 'image' }, { root: 'comfy', path: 'б/c.png', kind: 'image' }] }).slice(2))
+    expect(q.getAll('pc')).toEqual(['outputs/a.png', 'comfy/б/c.png'])
+    expect(q.get('kind')).toBe('image')
+  })
 })

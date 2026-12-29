@@ -1,47 +1,17 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { useLayer } from '@/shared/lib/useLayer'
 import { IconClose } from '@/shared/ui/icons'
 
 /**
  * Окно выбора: на телефоне — на весь экран с главной кнопкой внизу, на компьютере — по центру.
- * Открытие кладёт запись в историю браузера, поэтому жест «назад» закрывает окно, а не уходит со страницы.
  */
 export function Sheet({ title, onClose, children, footer, label }: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode; label?: string }) {
-  const popped = useRef(false)
-  const pushed = useRef(false)
-  const onCloseRef = useRef(onClose)
-  onCloseRef.current = onClose
-
-  useEffect(() => {
-    // Запись в историю — на следующем тике: StrictMode монтирует эффект дважды подряд, и без отсрочки
-    // первая запись «съела» бы своё же «назад». Состояние роутера копируем, чтобы он не принял запись за переход.
-    const t = setTimeout(() => {
-      history.pushState({ ...(history.state as object | null), sepiaSheet: true }, '')
-      pushed.current = true
-    }, 0)
-    const onPop = () => { popped.current = true; onCloseRef.current() }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    window.addEventListener('popstate', onPop)
-    window.addEventListener('keydown', onKey)
-    document.body.style.overflow = 'hidden'
-    return () => {
-      clearTimeout(t)
-      window.removeEventListener('popstate', onPop)
-      window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = ''
-      // Закрыли кнопкой, а не жестом: убираем свою запись, чтобы «назад» потом не оказалось лишним.
-      if (pushed.current && !popped.current && (history.state as { sepiaSheet?: boolean } | null)?.sepiaSheet) history.back()
-    }
-  }, [])
-
-  function close() {
-    if (pushed.current && !popped.current) history.back() // popstate позовёт onClose
-    else onCloseRef.current()
-  }
+  const close = useLayer(onClose)
 
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 md:items-center md:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}>
       <div role="dialog" aria-modal="true" aria-label={label ?? title}
-        className="flex min-h-0 w-full max-w-3xl flex-col bg-bg md:max-h-[90vh] md:overflow-hidden md:rounded-lg md:border md:border-line-strong md:shadow-[var(--shadow)]"
+        className="flex min-h-0 w-full max-w-3xl flex-col bg-bg md:max-h-[90vh] md:overflow-hidden md:rounded-2xl md:border md:border-line md:shadow-[var(--shadow)]"
         style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
         <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
           <h2 className="text-[14px] font-medium">{title}</h2>

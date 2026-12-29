@@ -6,9 +6,9 @@ import { pipelineById, usePipelines } from '@/entities/pipeline/model/store'
 import { Lightbox } from '@/features/lightbox/ui/Lightbox'
 import { CommandMenu } from '@/widgets/command-menu/ui/CommandMenu'
 import { GpuMenu } from '@/widgets/gpu-strip/GpuStrip'
-import { DemoBanner } from '@/widgets/demo-banner/DemoBanner'
 import { PAGES } from '@/widgets/top-nav/lib/nav'
 import { DrawerNav, TopNav } from '@/widgets/top-nav/ui/TopNav'
+import { isDemo } from '@/shared/api'
 import { IconClose, IconMenu } from '@/shared/ui/icons'
 import { crumbsOf } from './crumbs'
 
@@ -56,11 +56,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Link to="/" aria-label="sepia: главный экран" className="mr-1 flex shrink-0 items-center gap-2.5"><Logo /><span className="text-[15px] font-semibold max-md:hidden max-lg:hidden">sepia</span></Link>
         <TopNav />
         <div className="ml-auto flex min-w-0 shrink-0 items-center gap-2">
+          {isDemo && <span className="badge text-mute max-sm:hidden" title="Всё на подделке: настоящий сервер не зовётся, карта не занята">демо</span>}
           <CommandMenu pages={PAGES} />
           <GpuMenu />
         </div>
       </header>
-      <DemoBanner />
       <Crumbs />
       <main>{children}</main>
 

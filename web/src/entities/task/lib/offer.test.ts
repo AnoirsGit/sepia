@@ -21,8 +21,9 @@ describe('что можно сделать с этими файлами', () => 
     expect(offerFor(tasks, P, 'image', 1).map((t) => t.label)).toEqual(['Апскейл фото', 'Стиль', 'Лица', 'Товар в сцене', 'Баннер'])
     expect(offerFor(tasks, P, 'video', 2).map((t) => t.label)).toEqual(['Апскейл видео'])
   })
-  it('три картинки: «Товар в сцене» и «Баннер» (один файл, шаги по сидам) не предлагаются', () => {
-    expect(offerFor(tasks, P, 'image', 3).map((t) => t.id)).toEqual(['upscale', 'restyle', 'faces'])
+  it('сколько файлов, столько и предлагаем: «Товар в сцене» берёт один, «Баннер» — до трёх', () => {
+    expect(offerFor(tasks, P, 'image', 3).map((t) => t.id)).toEqual(['upscale', 'restyle', 'faces', 'banner'])
+    expect(offerFor(tasks, P, 'image', 4).map((t) => t.id)).toEqual(['upscale', 'restyle', 'faces'])
   })
   it('галочка остаётся, только если её пайплайн тоже принимает файлы', () => {
     const noFace = P.map((p) => (p.id === 'krea2-face' ? { ...p, each: undefined } : p)) as Pipeline[]

@@ -10,11 +10,12 @@ import { NodesSection } from './NodesSection'
 import { CompareSelectField, FieldFrame, IntField, SeedField, SelectField, TextField } from './ParamFields'
 
 /**
- * Поля пайплайна по его описанию — общие для подробной формы и для «⚙ тонко» в полосе постановки.
- * `skip` убирает поля, которые экран показывает сам (например, загрузку файлов).
+ * Поля пайплайна по его описанию — общие для подробной формы и для «Настроек» в панели задания.
+ * `skip` убирает поля, которые экран показывает сам (например, загрузку файлов); `bare` — только поля, без LoRA и нод графа.
  */
-export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
+export function ParamFieldList({ pipeline, draft, setDraft, skip, bare = false, onSwitch }: {
   pipeline: Pipeline; draft: Draft; setDraft: Dispatch<SetStateAction<Draft>>; skip?: (p: PipelineParam) => boolean
+  bare?: boolean
   /** Перейти на другой пайплайн вместе с черновиком (LoRA другого семейства); без него кнопки «Открыть в …» нет. */
   onSwitch?: (pipelineId: string, draft: Draft) => void
 }) {
@@ -93,9 +94,9 @@ export function ParamFieldList({ pipeline, draft, setDraft, skip, onSwitch }: {
         </details>
       )}
 
-      <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />
+      {!bare && <LoraSection pipeline={pipeline} draft={draft} setDraft={setDraft} onSwitch={onSwitch} />}
       {/* У пайплайна-команды графа нет — открывать нечего. */}
-      {!pipeline.runner && <NodesSection pipeline={pipeline} draft={draft} setDraft={setDraft} />}
+      {!bare && !pipeline.runner && <NodesSection pipeline={pipeline} draft={draft} setDraft={setDraft} />}
     </>
   )
 }

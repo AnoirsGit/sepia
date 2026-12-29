@@ -1,17 +1,27 @@
 import type { Pipeline, PipelineParam } from '@contract'
 
+const isMedia = (x: PipelineParam) => x.type === 'image' || x.type === 'video'
+
 /** Параметр, в который кладутся файлы: первый с типом image/video. */
-export const mediaParam = (p: Pipeline): PipelineParam | undefined => p.params.find((x) => x.type === 'image' || x.type === 'video')
+export const mediaParam = (p: Pipeline): PipelineParam | undefined => p.params.find(isMedia)
 
 /**
- * Куда ведёт «Повторить с другими настройками»: в полосу на главной — она начинается с файлов, — а у пайплайна без
- * файлов на входе (ролик из описания, шаг 10) — в подробную форму: полоса без файла его поля не покажет.
+ * Сколько файлов пайплайн берёт за один запуск. «Каждый файл — шаг» — сколько разрешает описание; иначе у каждого
+ * файла своё поле (три товара баннера). 0 — файлы ему не нужны: ролик из описания, картинка по тексту.
  */
-export const repeatPath = (p: Pipeline | undefined, runId: string): string => `${p && !mediaParam(p) ? '/new' : '/'}?repeat=${runId}`
-
-/** Подходит ли пайплайн к загруженным файлам: вид совпал, а если файл один-единственный параметр (не «каждый файл — шаг») — файл должен быть один. */
-export function accepts(p: Pipeline, kind: 'image' | 'video', count: number): boolean {
+export function capacity(p: Pipeline): number {
   const m = mediaParam(p)
-  if (!m || m.type !== kind) return false
-  return p.each?.param === m.name || count === 1
+  if (!m) return 0
+  return p.each?.param === m.name ? p.each.max : p.params.filter((x) => x.type === m.type).length
+}
+
+/**
+ * Куда ведёт «Повторить с другими настройками»: в панель задания на главной. Она знает и задачи без файла, поэтому
+ * адрес один на все пайплайны.
+ */
+export const repeatPath = (_p: Pipeline | undefined, runId: string): string => `/?repeat=${runId}`
+
+/** Подходит ли пайплайн к загруженным файлам: вид совпал и столько он за раз возьмёт. */
+export function accepts(p: Pipeline, kind: 'image' | 'video', count: number): boolean {
+  return mediaParam(p)?.type === kind && count <= capacity(p)
 }
