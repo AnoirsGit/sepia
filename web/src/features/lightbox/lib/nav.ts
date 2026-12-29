@@ -38,6 +38,31 @@ export function keyOf(key: string): LbKey | null {
   }
 }
 
+/** Буквы просмотра. Кириллица — те же клавиши в русской раскладке: переключать язык ради отметки никто не станет. */
+export function actionKey(key: string): 'wipe' | 'star' | null {
+  switch (key.toLowerCase()) {
+    case 'c': case 'с': return 'wipe'
+    case 'f': case 'а': return 'star'
+    default: return null
+  }
+}
+
+export type EscLayer = 'help' | 'text' | 'sheet' | 'wipe'
+/** Что закроет Esc: одно нажатие — один слой, верхний первым. null — слоёв нет, закрывается сам просмотр. */
+export const escLayer = (open: Record<EscLayer, boolean>): EscLayer | null => (['help', 'text', 'sheet', 'wipe'] as const).find((k) => open[k]) ?? null
+
+/** Под этим id в просмотре лежит исходный файл; остальные — результаты. */
+export const ORIGINAL = 'orig'
+
+/** «вариант 2 из 5 · файл 1 из 3». Оригинал — не вариант, а где считать нечего (один файл, один результат), там пусто. */
+export function whereText(files: NavFile[], pos: LbPos): string {
+  const file = files[pos.file]
+  const variants = file?.candidates.filter((c) => c.id !== ORIGINAL) ?? []
+  const n = variants.findIndex((c) => c.id === file?.candidates[pos.cand]?.id)
+  const what = n < 0 ? 'оригинал' : variants.length > 1 ? `вариант ${n + 1} из ${variants.length}` : ''
+  return [what, files.length > 1 ? `файл ${pos.file + 1} из ${files.length}` : ''].filter(Boolean).join(' · ')
+}
+
 /** Смахивание пальцем: тянешь влево — следующий вариант, вверх — следующий файл. Нужна заметная длина и явная ось. */
 export function swipeKey(dx: number, dy: number, min = 60): LbKey | null {
   const ax = Math.abs(dx)

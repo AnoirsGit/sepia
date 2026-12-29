@@ -11,7 +11,7 @@ import { addPlaceholder, PLACEHOLDER_HINT, removePart, splitPattern, unusedPlace
 
 
 /**
- * «Куда сохранить» (docs/ui.md §2): окно с местами, деревом папок и шаблоном имени из чипов.
+ * «Куда сохранить» (docs/ui.md, «Куда сохранить»): окно с местами, деревом папок и шаблоном имени из чипов.
  * Ничего не применяет, пока не нажато «Сохранять сюда»: правка шаблона и переходы по папкам — черновик.
  */
 export function FolderPicker({ value, compare, req, onApply, onClose }: { value: SaveDraft; compare: boolean; req: NewRun | null; onApply: (v: SaveDraft) => void; onClose: () => void }) {

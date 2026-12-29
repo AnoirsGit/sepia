@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Executor } from '@contract'
-import { controlsOf, elapsedText, holdPresets, nextClock, parseClock, stripOf } from './strip'
+import type { Executor, GpuStatus, Pipeline, Run } from '@contract'
+import { busyOf, cardHelp, controlsOf, deviceName, elapsedText, holdPresets, memoryOf, nextClock, parseClock, stripOf } from './strip'
 
 const ex = (p: Partial<Executor>): Executor => ({
   name: 'pc', state: 'ready', reason: '', since: '2026-12-02T12:00:00Z', comfyOwned: true, vramUsedMb: null, vramTotalMb: null,
@@ -25,8 +25,16 @@ describe('полоса состояния', () => {
     expect(s.detail).toBe('доделываю шаг')
   })
   it('чужой ComfyUI: «занят не нами», когда там идёт чужая работа', () => {
-    expect(stripOf(ex({ state: 'external', reason: 'занят не нами' }), NOW).word).toBe('занят не нами')
+    expect(stripOf(ex({ state: 'external', reason: 'занят не нами' }), NOW).word).toBe('занята не нами')
     expect(stripOf(ex({ state: 'external', reason: 'запущен не нами · пользуюсь, не трогаю' }), NOW).word).toBe('работает')
+  })
+  it('«работает» — слишком общо: когда известно, занята ли карта, так и говорим', () => {
+    expect(stripOf(ex({}), NOW, null, 'none').word).toBe('свободна')
+    expect(stripOf(ex({}), NOW, null, 'mine')).toMatchObject({ word: 'считает', pulse: true })
+    expect(stripOf(ex({}), NOW, null, 'foreign').word).toBe('занята не нами')
+    expect(stripOf(ex({ state: 'external', reason: 'запущен не нами · пользуюсь, не трогаю' }), NOW, null, 'none').word).toBe('свободна')
+    // Пауза, сон и поломка важнее того, что в очереди.
+    expect(stripOf(ex({ state: 'sleeping' }), NOW, null, 'mine').word).toBe('спит')
   })
   it('не запускается и не в сети несут причину', () => {
     expect(stripOf(ex({ state: 'failed', reason: 'некому запустить ComfyUI: служба sepia-comfy не установлена (ops/install.sh)' }), NOW).detail).toMatch(/не установлена/)
@@ -43,6 +51,40 @@ describe('полоса состояния', () => {
     expect(elapsedText('2026-12-02T12:00:00Z', NOW)).toBe('0:23')
     expect(elapsedText('2026-12-02T11:47:55Z', NOW)).toBe('12:28')
     expect(elapsedText(null, NOW)).toBe('0:00')
+  })
+})
+
+describe('чем занята карта', () => {
+  const run = (status: string, pipelineId = 'up') => ({ status, pipelineId }) as unknown as Run
+  const P = [{ id: 'up' }, { id: 'cpu', runner: { kind: 'command', argv: [], ext: 'mp4', card: false } }] as unknown as Pipeline[]
+  it('своё задание, чужая задача или ничего', () => {
+    expect(busyOf([run('running')], P, 1)).toBe('mine')
+    expect(busyOf([run('queued')], P, 1)).toBe('foreign')
+    expect(busyOf([run('queued'), run('succeeded')], P, 0)).toBe('none')
+  })
+  it('программа без карты идёт, а карта свободна', () => expect(busyOf([run('running', 'cpu')], P, 0)).toBe('none'))
+})
+
+describe('память карты', () => {
+  const gpu = (p: Partial<GpuStatus>): GpuStatus => ({ comfy: 'up', device: null, vramTotalMb: 16384, vramFreeMb: 4096, queueRunning: 0, queuePending: 0, ...p })
+  it('одно число на все экраны: сначала замер gate, нет его — ответ ComfyUI', () => {
+    expect(memoryOf(ex({ vramUsedMb: 8192, vramTotalMb: 16384 }), gpu({}))).toEqual({ usedMb: 8192, totalMb: 16384, percent: 50 })
+    expect(memoryOf(ex({}), gpu({}))).toEqual({ usedMb: 12288, totalMb: 16384, percent: 75 })
+    expect(memoryOf(ex({}), gpu({ vramTotalMb: null }))).toBeNull()
+    expect(memoryOf(null, null)).toBeNull()
+  })
+  it('имя карты — без номера устройства и распределителя памяти', () => {
+    expect(deviceName('cuda:0 NVIDIA GeForce RTX 5060 Ti : cudaMallocAsync')).toBe('NVIDIA GeForce RTX 5060 Ti')
+    expect(deviceName('RTX 5060 Ti')).toBe('RTX 5060 Ti')
+    expect(deviceName(null)).toBeNull()
+  })
+})
+
+describe('что это значит для заданий', () => {
+  it('у каждого состояния есть ответ, у поломки — с причиной', () => {
+    for (const state of ['ready', 'starting', 'sleeping', 'held', 'external', 'failed', 'offline'] as const) expect(cardHelp(ex({ state, reason: 'причина' }), 'none')).toBeTruthy()
+    expect(cardHelp(ex({ state: 'failed', reason: 'ComfyUI не запускается: служба не установлена' }), 'none')).toMatch(/служба не установлена/)
+    expect(cardHelp(null, 'none', 'Сервис не отвечает')).toBe('Сервис не отвечает')
   })
 })
 

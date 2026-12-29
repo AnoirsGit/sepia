@@ -6,14 +6,18 @@ import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
 import { FAILURE_TEXT } from '@/entities/run/lib/failure'
 import { Page } from '@/shared/ui/Page'
 import { Notice, Panel, SectionTitle } from '@/shared/ui/Panel'
-import { formatDuration, formatShortDate } from '@/shared/lib/format'
-import { summaryRows } from './lib/summary'
+import { countWord, formatDuration, formatShortDate } from '@/shared/lib/format'
+import { incidentRows, summaryTiles } from './lib/summary'
 
-const PERIODS = [{ days: 1, label: 'сутки' }, { days: 7, label: 'неделя' }, { days: 0, label: 'всё время' }]
+const PERIODS = [
+  { days: 1, label: 'сутки', empty: 'За сутки' },
+  { days: 7, label: 'неделя', empty: 'За неделю' },
+  { days: 0, label: 'всё время', empty: 'Пока' },
+]
 
 /**
- * Журнал (шаг 6): что было с прогонами за период. Сверху — пять чисел урока 06, ниже — упавшие шаги по видам из
- * закрытого списка (с последним случаем, чтобы открыть и прочитать), то, что провалом не стало, и карта по пайплайнам.
+ * Журнал: как прошла неделя у видеокарты. Сверху — четыре числа, ниже — что падало (с последним случаем, чтобы открыть
+ * и прочитать), заминки, которые ничего не сломали, и на какие пайплайны ушло время.
  */
 export function JournalPage() {
   const [days, setDays] = useState(7)
@@ -28,76 +32,79 @@ export function JournalPage() {
     api.journal(days).then((x) => { if (!dead) setJ(x) }, (e) => { if (!dead) setError(errorText(e)) })
     return () => { dead = true }
   }, [days])
-  const title = (id: string) => pipelineById(pipelines, id)?.title ?? id
+  const incidents = j ? incidentRows(j) : []
 
   return (
-    <Page title="Журнал" note="Что было с прогонами: сколько дошло до конца, что падало и на что ушла карта." aside={
+    <Page title="Журнал" note="Сколько прогонов дошло до конца, что падало и на что ушло время видеокарты." aside={
       <div role="group" aria-label="За какой срок" className="seg">
         {PERIODS.map((p) => <button key={p.days} type="button" aria-pressed={days === p.days} onClick={() => setDays(p.days)}>{p.label}</button>)}
       </div>
     }>
       {error && <Notice tone="error">{error}</Notice>}
       {!j && !error && <p className="text-mute">Считаю…</p>}
-      {j && (
+      {j && !error && j.runs.total === 0 && (
+        <Notice>{PERIODS.find((p) => p.days === days)!.empty} прогонов нет. <Link to="/" className="text-ink underline underline-offset-4">Поставь задание</Link> — здесь появится, сколько оно заняло и чем кончилось.</Notice>
+      )}
+      {j && !error && j.runs.total > 0 && (
         <>
-          <Panel className="rows text-[13px]">
-            {summaryRows(j).map((r) => (
-              <div key={r.what} className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 px-4 py-2.5 sm:grid-cols-[12rem_7.5rem_1fr]">
-                <span>{r.what}</span>
-                <span className="num text-[14px] font-medium">{r.value}</span>
-                <span className="text-mute max-sm:col-span-2 max-sm:text-[12px]">{r.note}</span>
+          <dl className="m-0 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {summaryTiles(j).map((r) => (
+              <div key={r.what} className="card p-3 sm:p-4">
+                <dt className="text-[13px] text-mute">{r.what}</dt>
+                <dd className="m-0">
+                  <span className="num mt-1 block text-[20px] font-medium leading-8 sm:text-[22px]">{r.value}</span>
+                  <span className="mt-1 block text-[12px] leading-4 text-mute">{r.note}</span>
+                </dd>
               </div>
             ))}
-          </Panel>
+          </dl>
 
-          <SectionTitle>Сбои по видам</SectionTitle>
-          {j.failures.length === 0 ? <Notice>Упавших шагов за этот срок нет.</Notice> : (
-            <div className="card overflow-x-auto">
-              <table className="tbl min-w-[46rem]">
-                <thead>
-                  <tr><th>Что случилось</th><th>Что делает система</th><th className="n">Шагов</th><th className="n">Прогонов</th><th className="n">Карта</th><th>Последний</th></tr>
-                </thead>
-                <tbody>
-                  {j.failures.map((f) => (
-                    <tr key={f.failure}>
-                      <td className="text-st-fail">{FAILURE_TEXT[f.failure].title}</td>
-                      <td className="text-mute">{FAILURE_TEXT[f.failure].does}</td>
-                      <td className="n">{f.steps}</td>
-                      <td className="n">{f.runs}</td>
-                      <td className="n">{formatDuration(f.gpuSeconds)}</td>
-                      <td className="num whitespace-nowrap">
-                        <Link to={`/runs/${f.last.runId}`} className="text-accent underline-offset-4 hover:underline" title={f.last.error ?? undefined}>{formatShortDate(f.last.at)}, шаг {f.last.seq}</Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <section className="mt-8">
+            <SectionTitle>Что падало</SectionTitle>
+            {j.failures.length === 0 ? <Notice>Ничего. Все шаги за этот срок досчитались.</Notice> : (
+              <ul className="card rows">
+                {j.failures.map((f) => (
+                  <li key={f.failure} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 px-4 py-3 text-[13px]">
+                    <div className="min-w-0 flex-1 basis-80">
+                      <p className="text-[14px] font-medium text-st-fail first-letter:uppercase">{FAILURE_TEXT[f.failure].title}</p>
+                      <p className="max-w-[80ch] text-mute first-letter:uppercase">{FAILURE_TEXT[f.failure].does}</p>
+                    </div>
+                    <div className="sm:text-right">
+                      <p className="num">
+                        {countWord(f.steps, 'шаг', 'шага', 'шагов')}{f.runs !== f.steps && ` в ${countWord(f.runs, 'прогоне', 'прогонах', 'прогонах')}`}
+                        {f.gpuSeconds > 0 && ` · карта зря считала ${formatDuration(f.gpuSeconds)}`}
+                      </p>
+                      <Link to={`/runs/${f.last.runId}#steps`} title={f.last.error ?? undefined} className="num text-mute underline decoration-line-strong underline-offset-4 hover:text-ink">
+                        {f.steps > 1 ? 'Открыть последний: ' : 'Открыть: '}{formatShortDate(f.last.at)}, шаг {f.last.seq}
+                      </Link>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-          <SectionTitle>Что случалось, но провалом не стало</SectionTitle>
-          <Panel className="rows text-[13px]">
-            {[
-              ['ComfyUI не отвечал — прогон ждал в очереди, а не падал', j.incidents.comfyDown],
-              ['воркер умирал — прогон подобрал другой и продолжил с того же шага', j.incidents.reclaimed],
-              ['человек нажал «Стоп» — готовое осталось, отработанное списано', j.incidents.stopped],
-              ['дороже лимита — система спросила согласия', j.incidents.overBudget],
-            ].map(([what, n]) => (
-              <div key={what as string} className="flex justify-between gap-4 px-4 py-2.5"><span>{what}</span><span className="num">{n}</span></div>
-            ))}
-          </Panel>
+          <section className="mt-8">
+            <SectionTitle>Заминки, которые ничего не сломали</SectionTitle>
+            {incidents.length === 0 ? <Notice>За этот срок не было.</Notice> : (
+              <Panel className="rows text-[13px]">
+                {incidents.map((x) => <div key={x.what} className="flex justify-between gap-4 px-4 py-2.5"><span>{x.what}</span><span className="num shrink-0">{x.count}</span></div>)}
+              </Panel>
+            )}
+          </section>
 
-          <SectionTitle>Карта по пайплайнам</SectionTitle>
-          {j.pipelines.length === 0 ? <Notice>Прогонов за этот срок нет.</Notice> : (
-            <div className="card overflow-x-auto">
-              <table className="tbl">
-                <thead><tr><th>Пайплайн</th><th className="n">Прогонов</th><th className="n">Карта</th></tr></thead>
-                <tbody>
-                  {j.pipelines.map((p) => <tr key={p.pipelineId}><td>{title(p.pipelineId)}</td><td className="n text-mute">{p.runs}</td><td className="n">{formatDuration(p.gpuSeconds)}</td></tr>)}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <section className="mt-8">
+            <SectionTitle>На что ушло время видеокарты</SectionTitle>
+            <Panel className="rows text-[13px]">
+              {j.pipelines.map((p) => (
+                <div key={p.pipelineId} className="grid grid-cols-[1fr_auto] items-baseline gap-x-6 px-4 py-2.5 sm:grid-cols-[1fr_8rem_8rem]">
+                  <span className="min-w-0 truncate">{pipelineById(pipelines, p.pipelineId)?.title ?? p.pipelineId}</span>
+                  <span className="num text-mute max-sm:order-last sm:text-right">{countWord(p.runs, 'прогон', 'прогона', 'прогонов')}</span>
+                  <span className="num text-right font-medium max-sm:row-span-2">{formatDuration(p.gpuSeconds)}</span>
+                </div>
+              ))}
+            </Panel>
+          </section>
         </>
       )}
     </Page>

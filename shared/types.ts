@@ -715,8 +715,8 @@ export interface Api {
   fsList(root: string, path: string, sort?: 'name' | 'new'): Promise<FsListing>
   /** Создать папку (только в корне `rw`). */
   fsMkdir(root: string, path: string): Promise<void>
-  /** Адрес маленького превью файла (JPEG). Не запрос: ничего не ждёт. */
-  fsThumbUrl(root: string, path: string): string
+  /** Адрес маленького превью файла (JPEG). Не запрос: ничего не ждёт. `size` — длинная сторона, без него 160. */
+  fsThumbUrl(root: string, path: string, size?: 96 | 160 | 320): string
   /** Результаты ComfyUI из корня `comfy`, пачками, от новых к старым. `before` — курсор из прошлой страницы. */
   comfyResults(limit?: number, before?: string): Promise<ComfyResultsPage>
   /** Модель, LoRA, сид и шаги из графа в файле ComfyUI (`fs:comfy/…`). */

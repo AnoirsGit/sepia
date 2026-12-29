@@ -2,23 +2,28 @@ import { describe, expect, it } from 'vitest'
 import { findCommands, isOpenKey, stepIndex, type Command } from './search'
 
 const list: Command[] = [
-  { id: 'p1', group: 'Страницы', label: 'Лента', to: '/' },
-  { id: 'p2', group: 'Страницы', label: 'Журнал', to: '/journal' },
-  { id: 'n1', group: 'Запустить', label: 'Апскейл видео', to: '/new?pipeline=upscale-video' },
-  { id: 'n2', group: 'Запустить', label: 'Товар в сцене', to: '/new?pipeline=product-scene' },
-  { id: 'r1', group: 'Прогоны', label: 'Товар в сцене · ёлка.png', note: 'готово, 21:32', to: '/runs/1' },
-  { id: 'r2', group: 'Прогоны', label: 'Апскейл · cafe.png', note: 'упало, 20:10', to: '/runs/2' },
+  { id: 'p1', group: 'Страницы', label: 'Работы', to: '/works' },
+  { id: 't1', group: 'Что сделать', label: 'Апскейл видео', hint: 'Каждый кадр крупнее', words: 'Увеличить', to: '/?task=upscale-video' },
+  { id: 't2', group: 'Что сделать', label: 'Товар в сцене', to: '/?task=product-scene' },
+  { id: 'm1', group: 'Модели', label: 'SeedVR2 3B', note: 'Апскейл видео', onQuery: true, to: '/?task=upscale-video&model=seedvr2-3b' },
+  { id: 'r1', group: 'Последние работы', label: 'Товар в сцене · ёлка.png', note: 'готово, 21:32', to: '/runs/1' },
+  { id: 'r2', group: 'Последние работы', label: 'Апскейл · cafe.png', note: 'упало, 20:10', to: '/runs/2' },
 ]
 const ids = (q: string) => findCommands(list, q).map((c) => c.id)
 
 describe('findCommands', () => {
-  it('пустой запрос — всё, в исходном порядке', () => expect(ids('  ')).toEqual(['p1', 'p2', 'n1', 'n2', 'r1', 'r2']))
+  it('пустой запрос — то, с чего начинают: дело, работы, страницы; без того, что показываем по запросу', () => expect(ids('  ')).toEqual(['t1', 't2', 'r1', 'r2', 'p1']))
   it('слова в любом порядке и регистре', () => expect(ids('CAFE апск')).toEqual(['r2']))
-  it('ищет и в пояснении: «упало» находит упавший прогон', () => expect(ids('упало')).toEqual(['r2']))
+  it('ищет и в пояснениях, и в скрытых словах', () => {
+    expect(ids('упало')).toEqual(['r2'])
+    expect(ids('увелич')).toEqual(['t1'])
+    expect(ids('крупнее')).toEqual(['t1'])
+  })
   it('«елка» находит «ёлка»', () => expect(ids('елка')).toEqual(['r1']))
-  it('группы идут подряд, не вперемешку', () => expect(ids('сцене')).toEqual(['n2', 'r1']))
+  it('группы идут подряд и в своём порядке', () => expect(ids('апскейл')).toEqual(['t1', 'm1', 'r2']))
+  it('название группы — не слово поиска: «работы» — это страница, а не все прогоны', () => expect(ids('работы')).toEqual(['p1']))
   it('совпадение с начала подписи — выше внутри группы', () => {
-    const l: Command[] = [{ id: 'a', group: 'Прогоны', label: 'Стиль · видео', to: '/a' }, { id: 'b', group: 'Прогоны', label: 'Видео · x2', to: '/b' }]
+    const l: Command[] = [{ id: 'a', group: 'Последние работы', label: 'Стиль · видео', to: '/a' }, { id: 'b', group: 'Последние работы', label: 'Видео · x2', to: '/b' }]
     expect(findCommands(l, 'видео').map((c) => c.id)).toEqual(['b', 'a'])
   })
   it('ничего не нашлось — пусто', () => expect(ids('биткоин')).toEqual([]))

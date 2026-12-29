@@ -37,7 +37,7 @@ export function RunBlock({ detail, pipeline, onChanged }: { detail: RunDetail; p
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {active ? <StopButton run={run} onDone={onChanged} />
-            : !run.command && <Link to={repeatPath(pipeline, run.id)} title="Те же файлы и настройки — поменяй, что нужно" aria-label="Повторить с другими настройками" className="btn btn-plain"><IconRepeat /><span className="max-sm:hidden">Повторить</span></Link>}
+            : !run.command && <Link to={repeatPath(run.id)} title="Те же файлы и настройки — поменяй, что нужно" aria-label="Повторить с другими настройками" className="btn btn-plain"><IconRepeat /><span className="max-sm:hidden">Повторить</span></Link>}
           <RunMenu detail={detail} />
         </div>
       </header>

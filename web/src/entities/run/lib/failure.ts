@@ -5,9 +5,9 @@ import type { Failure } from '@contract'
  * shared/types.ts и в ограничении базы; `Record` не даст забыть подпись для нового вида.
  */
 export const FAILURE_TEXT: Record<Failure, { title: string; does: string }> = {
-  input_too_large: { title: 'файл больше, чем принимает ComfyUI', does: 'шаг упал до отправки, карта не тронута; лечится ссылкой в input ComfyUI (COMFY_INPUT_DIR)' },
+  input_too_large: { title: 'файл больше, чем принимает ComfyUI', does: 'шаг упал до отправки, карта не тронута; возьми файл меньше или дай sepia папку входных файлов ComfyUI' },
   input_changed: { title: 'входной файл пропал или изменился', does: 'шаг упал до отправки; поставь прогон заново с тем файлом, что есть сейчас' },
-  graph_rejected: { title: 'ComfyUI не принял граф', does: 'шаг упал до карты: нет ноды или модели — npm run check:pipelines покажет какой' },
+  graph_rejected: { title: 'ComfyUI не принял граф', does: 'шаг упал до карты: нет ноды или модели; какой — в тексте ошибки и на странице «Пайплайны»' },
   out_of_memory: { title: 'не хватило памяти карты', does: 'шаг упал, отработанное списано; остальные шаги идут; поможет меньше кусок или плитки' },
   execution_error: { title: 'нода упала при расчёте', does: 'шаг упал, отработанное списано; остальные шаги идут; текст ошибки — от ComfyUI' },
   interrupted: { title: 'задачу прервали в ComfyUI', does: 'не наш «Стоп»: кто-то прервал руками; отработанное списано' },

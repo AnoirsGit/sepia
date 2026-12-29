@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { useParams } from 'react-router'
 import type { RunDetail } from '@contract'
 import { api, errorText, originalUrl } from '@/shared/api'
 import { usePipelines, pipelineById } from '@/entities/pipeline/model/store'
@@ -10,9 +10,11 @@ import { neighborIndex } from '@/features/compare/lib/keys'
 import { loadStars, saveStars, toggleStar, type Stars } from '@/features/compare/lib/stars'
 import { openAt } from '@/features/lightbox/model/store'
 import { CompareViewer } from '@/features/compare/ui/CompareViewer'
+import { BackLink } from '@/widgets/run-view/BackLink'
 import { Page } from '@/shared/ui/Page'
 import { Notice, Panel } from '@/shared/ui/Panel'
 import { IconStar } from '@/shared/ui/icons'
+import { countWord } from '@/shared/lib/format'
 
 /** Сравнение по прогону: слева файлы, сверху стороны А и Б (оригинал и варианты). */
 export function RunComparePage() {
@@ -50,13 +52,14 @@ export function RunComparePage() {
   }, [file, id])
   const onNav = useCallback((dir: 1 | -1) => setIndex((i) => neighborIndex(Math.min(i, files.length - 1), files.length, dir)), [files.length])
 
-  if (error && !detail) return <Page><Notice tone="error">{error}</Notice></Page>
+  if (error && !detail) return <Page title="Сравнение"><Notice tone="error">{error}</Notice></Page>
   if (!detail) return <Page><p className="text-mute">Загружаю…</p></Page>
   return (
-    <Page size="full" title={`Сравнение · ${runTitle(detail.run, pipeline)}`}>
-      <p className="mb-3 md:hidden"><Link to={`/runs/${id}`} className="text-[13px] text-mute hover:text-ink">← К прогону</Link></p>
+    <>
+    <BackLink to={`/runs/${id}`} label="К прогону" />
+    <Page size="full" title="Сравнение" note={runTitle(detail.run, pipeline)}>
       {!file || !sides ? (
-        <Panel className="p-6 text-mute">Пока нечего сравнивать: нет ни одного готового шага с результатом.</Panel>
+        <Panel className="p-6 text-mute">Сравнивать пока нечего: ни один файл ещё не готов. Появится первый результат — появится и сравнение.</Panel>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[13rem_1fr]">
           <ul className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-y-auto lg:pb-0" aria-label="Файлы прогона">
@@ -73,7 +76,7 @@ export function RunComparePage() {
                       : <img src={orig.url} alt="" className="size-12 shrink-0 rounded bg-stage object-cover" />}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px]">{f.title}</span>
-                      <span className="num block text-[12px] text-mute">{f.candidates.length - 1} вар.{stars[f.name] && <IconStar filled size={12} />}</span>
+                      <span className="num flex items-center gap-1 text-[12px] text-mute">{countWord(f.candidates.length - 1, 'вариант', 'варианта', 'вариантов')}{stars[f.name] && <IconStar filled size={12} />}</span>
                     </span>
                   </button>
                 </li>
@@ -91,5 +94,6 @@ export function RunComparePage() {
         </div>
       )}
     </Page>
+    </>
   )
 }

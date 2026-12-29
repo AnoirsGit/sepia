@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, NavLink, useLocation, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { sectionOf, sectionsOf, type SectionId } from '@/entities/task/lib/about'
 import { useCovers } from '@/entities/task/model/covers'
 import { useTasks } from '@/entities/task/model/store'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { IconChevronDown, IconExternal } from '@/shared/ui/icons'
-import { inMore, LINKS, MORE } from '../lib/nav'
+import { inMore, inWorks, LINKS, MORE } from '../lib/nav'
 import { TaskMenu } from './TaskMenu'
 
 // Ссылка на атлас — только если адрес задан в окружении: хоста в коде нет.
@@ -77,9 +77,9 @@ export function TopNav() {
       </li>
     )
   }
-  const link = (l: { to: string; label: string }, current?: boolean) => (
+  const link = (l: { to: string; label: string }, current: boolean) => (
     <li key={l.to}>
-      <NavLink to={l.to} end className={({ isActive }) => `${ITEM} ${current ?? isActive ? 'text-ink' : 'text-mute'}`}>{l.label}</NavLink>
+      <Link to={l.to} aria-current={current ? 'page' : undefined} className={`${ITEM} ${current ? 'text-ink' : 'text-mute'}`}>{l.label}</Link>
     </li>
   )
 
@@ -89,8 +89,8 @@ export function TopNav() {
         <ul className="flex items-center">
           {link(LINKS.create, pathname === '/' && !active)}
           {sections.filter((s) => s.id !== 'other').map((s) => menu(s.id, s.label, active === s.id, <TaskMenu tasks={s.tasks} covers={covers} onGo={close} />))}
-          {link(LINKS.works)}
-          {link(LINKS.card)}
+          {link(LINKS.works, inWorks(pathname))}
+          {link(LINKS.card, pathname === LINKS.card.to)}
           {menu('more', 'Ещё', inMore(pathname) || active === 'other', <MoreMenu onGo={close} />, false)}
         </ul>
       </nav>

@@ -99,11 +99,6 @@ export function dayTitle(iso: string, now: number): string {
   return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
 }
 
-/** Ряды только из отмеченных результатов («только отмеченные» в ленте): оригинал и неотмеченное убираем, пустые ряды — тоже. */
-export function onlyStarred(rows: Row[]): Row[] {
-  return rows.map((r) => ({ ...r, tiles: r.tiles.filter((t) => t.starred) })).filter((r) => r.tiles.length > 0)
-}
-
 /** Сколько отмеченных результатов у прогона. */
 export const starredCount = (detail: RunDetail): number => detail.steps.filter((s) => s.starred && s.result).length
 

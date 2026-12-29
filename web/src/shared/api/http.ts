@@ -74,7 +74,7 @@ export function createHttpApi(): Api {
     fsRoots: () => call('/fs/roots'),
     fsList: (root, path, sort) => call(`/fs/list?${new URLSearchParams({ root, path, ...(sort ? { sort } : {}) })}`),
     fsMkdir: async (root, path) => { await call('/fs/mkdir', json({ root, path })) },
-    fsThumbUrl: (root, path) => `${BASE}/fs/thumb?${new URLSearchParams({ root, path })}`,
+    fsThumbUrl: (root, path, size) => `${BASE}/fs/thumb?${new URLSearchParams({ root, path, ...(size && { size: String(size) }) })}`,
     listPlaces: () => call('/fs/places'),
     addPlace: (root, path, label) => call('/fs/places', json({ root, path, ...(label ? { label } : {}) })),
     deletePlace: async (id) => { await call(`/fs/places/${encodeURIComponent(id)}`, { method: 'DELETE' }) },

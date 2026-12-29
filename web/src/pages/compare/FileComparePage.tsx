@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import type { Run, Step } from '@contract'
 import { api, errorText, originalUrl } from '@/shared/api'
 import { usePipelines } from '@/entities/pipeline/model/store'
-import { buildFileResults, defaultSides } from '@/features/compare/lib/files'
+import { buildFileResults, defaultSides, sidesFrom } from '@/features/compare/lib/files'
 import { loadStars, saveStars, toggleStar, type Stars } from '@/features/compare/lib/stars'
 import { openAt } from '@/features/lightbox/model/store'
 import { CompareViewer } from '@/features/compare/ui/CompareViewer'
+import { BackLink } from '@/widgets/run-view/BackLink'
 import { Page } from '@/shared/ui/Page'
 import { Notice, Panel } from '@/shared/ui/Panel'
 
 /** Сравнение по файлу: все результаты одного исходника — из любых прогонов и пайплайнов — как варианты. */
 export function FileComparePage() {
   const name = decodeURIComponent(useParams().name ?? '')
+  const [query] = useSearchParams()
   const [results, setResults] = useState<Array<{ run: Run; step: Step }> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const pipelines = usePipelines((s) => s.pipelines)
@@ -30,15 +32,16 @@ export function FileComparePage() {
   }, [name, starKey])
 
   const file = useMemo(() => (results ? buildFileResults(name, results, pipelines, originalUrl) : null), [results, pipelines, name])
-  const sides = file ? (picked ?? defaultSides(file)) : null
+  const sides = file ? (picked ?? sidesFrom(file, query.get('a'), query.get('b')) ?? defaultSides(file)) : null
   const onStar = useCallback((variant: string) => setStars((s) => { const n = toggleStar(s, name, variant); saveStars(starKey, n); return n }), [name, starKey])
 
   return (
-    <Page size="full" title={`Все результаты · ${file?.title ?? name}`} note="Из любых прогонов и пайплайнов. Подпись варианта — «пайплайн · модель · дата».">
-      <p className="mb-3 md:hidden"><Link to="/compare" className="text-[13px] text-mute hover:text-ink">← Сравнение</Link></p>
+    <>
+    <BackLink to="/works" label="Работы" />
+    <Page size="full" title={file?.title ?? name} note="Всё, что получалось из этого файла, — в любые дни и любыми моделями.">
       {error ? <Notice tone="error">{error}</Notice>
-        : !results ? <p className="text-mute">Загружаю…</p>
-        : !file || !sides ? <Panel className="p-6 text-mute">У файла «{name}» пока нет готовых результатов.</Panel>
+        : !results ? <p className="text-mute">Ищу результаты…</p>
+        : !file || !sides ? <Panel className="p-6 text-mute">Из этого файла ещё ничего не готово. Результаты появятся здесь, когда закончится хоть один прогон с ним.</Panel>
         : (
           <CompareViewer
             candidates={file.candidates} aId={sides.a} bId={sides.b} fileKey={`file/${name}`}
@@ -47,5 +50,6 @@ export function FileComparePage() {
           />
         )}
     </Page>
+    </>
   )
 }

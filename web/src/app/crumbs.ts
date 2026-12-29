@@ -11,6 +11,6 @@ export function crumbsOf(pathname: string, titleOf: (runId: string) => string | 
     const works = { label: 'Работы', to: '/works' }
     return c === 'compare' ? [works, { label: run, to: `/runs/${b}` }, { label: 'Сравнение' }] : [works, { label: run }]
   }
-  if (a === 'compare' && b === 'file') return [{ label: SECTION.compare!, to: '/compare' }, { label: 'Все результаты файла' }]
+  if (a === 'compare' && b === 'file') return [{ label: SECTION.works!, to: '/works' }, { label: 'Все результаты файла' }]
   return [{ label: SECTION[a] ?? 'Нет такой страницы' }]
 }

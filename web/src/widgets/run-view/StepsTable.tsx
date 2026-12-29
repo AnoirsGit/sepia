@@ -17,7 +17,7 @@ export function StepsTable({ detail, presets, live }: { detail: RunDetail; prese
     <div className="card overflow-x-auto">
       <table className="tbl min-w-[36rem]">
         <thead>
-          <tr><th className="w-12">№</th><th>Шаг</th><th>Состояние</th><th>Время</th><th>Ключ</th></tr>
+          <tr><th className="w-12">№</th><th>Что считали</th><th>Состояние</th><th>Время</th><th>Ключ</th></tr>
         </thead>
         <tbody>
           {rows.map((s) => <Row key={s.seq} s={s} names={detail.run.itemNames} presets={presets} progress={s.status === 'submitted' && live?.seq === s.seq ? live.progress : null} />)}
@@ -30,14 +30,15 @@ export function StepsTable({ detail, presets, live }: { detail: RunDetail; prese
 function Row({ s, names, presets, progress }: { s: Step; names: Record<string, string> | undefined; presets: Preset[] | undefined; progress: number | null }) {
   const seconds = stepSeconds(s)
   // Шаг бывает и без входного файла (ролик из описания, шаг 10): тогда его узнают по одному варианту.
-  const what = [s.item == null ? '' : itemLabel(names, s.item), s.variant == null ? '' : variantLabel(s.variant, presets)].filter(Boolean).join(' · ')
+  const what = [s.item == null ? '' : typeof s.item === 'number' ? `сид ${s.item}` : itemLabel(names, s.item), s.variant == null ? '' : variantLabel(s.variant, presets)].filter(Boolean).join(' · ')
   return (
     <>
       <tr>
         <td className="num text-mute">{s.seq}</td>
         <td>
-          generate
-          {what && <span className="num ml-2 text-mute">{what}</span>}
+          {/* `generate` — у каждого шага, говорить о нём незачем; другой вид шага называем. */}
+          <span className="num">{what || (s.kind === 'generate' ? 'весь прогон' : '')}</span>
+          {s.kind !== 'generate' && <span className="ml-2 text-mute">{s.kind}</span>}
         </td>
         <td className="whitespace-nowrap">
           <StepStatusBadge status={s.status} />

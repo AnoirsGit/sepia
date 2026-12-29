@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Pipeline, RunDetail } from '@contract'
-import { buildRows, dayTitle, gpuTotal, onlyStarred, secondsLeft, starredCount } from './rows'
+import { buildRows, dayTitle, gpuTotal, secondsLeft, starredCount } from './rows'
 
 const pipeline = {
   id: 'style-edit', title: 'Смена стиля', params: [{ name: 'image', type: 'image' }], each: { param: 'image', max: 9 },
@@ -100,10 +100,7 @@ describe('законченный прогон и отметки', () => {
     const t = buildRows(failed, pipeline, (n) => n)[0]!.tiles[1]!
     expect([t.state, t.error]).toEqual(['failed', 'нет памяти'])
   })
-  it('только отмеченные; счёт отмеченных', () => {
-    const rows = onlyStarred(buildRows(done, pipeline, (n) => n))
-    expect(rows).toHaveLength(1)
-    expect(rows[0]!.tiles.map((t) => t.label)).toEqual(['Аниме'])
+  it('счёт отмеченных', () => {
     expect(starredCount(done)).toBe(1)
   })
   it('сколько ещё считать: оставшиеся × среднее готового', () => {

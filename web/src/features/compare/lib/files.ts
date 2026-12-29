@@ -61,6 +61,12 @@ export function defaultSides(file: CompareFile): { a: string; b: string } {
   return { a: ORIGINAL_ID, b: file.candidates[1]?.id ?? ORIGINAL_ID }
 }
 
+/** Стороны из адреса (`?a=<прогон>:<шаг>&b=…` — так приходят два выбранных в «Работах»). Нет такого варианта — null. */
+export function sidesFrom(file: CompareFile, a: string | null, b: string | null): { a: string; b: string } | null {
+  const has = (id: string | null): id is string => file.candidates.some((c) => c.id === id)
+  return has(a) && has(b) ? { a, b } : null
+}
+
 export const findCandidate = (file: CompareFile, id: string): Candidate => file.candidates.find((c) => c.id === id) ?? file.candidates[0]!
 
 /** Только варианты, без оригинала: по ним идут цифры 1–9. */

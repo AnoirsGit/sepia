@@ -2,17 +2,19 @@ import { useState } from 'react'
 import type { Run } from '@contract'
 import { api, errorText } from '@/shared/api'
 import { Button } from '@/shared/ui/Button'
-import { IconStop } from '@/shared/ui/icons'
+import { IconClose, IconStop } from '@/shared/ui/icons'
 
 /**
  * «Стоп»: сначала спрашивает на месте («Остановить? Готовое останется»), потом просит сервер. Прогон сначала
  * «останавливается», потом «остановлен» — это делает сервер. На телефоне кнопка — значок, чтобы не съедать строку.
+ * У того, что ещё не начинали, останавливать нечего: та же кнопка зовётся «Отменить».
  */
 export function StopButton({ run, onDone, className = '', showLabel = false }: { run: Run; onDone?: () => void; className?: string; showLabel?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [ask, setAsk] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const can = ['queued', 'running', 'waiting_approval'].includes(run.status)
+  const waits = run.status === 'queued' || run.status === 'waiting_approval'
   if (!can && run.status !== 'cancelling') return null
 
   async function stop() {
@@ -22,9 +24,9 @@ export function StopButton({ run, onDone, className = '', showLabel = false }: {
 
   if (ask) {
     return (
-      <span className="inline-flex flex-wrap items-center gap-2" role="group" aria-label="Подтверждение остановки">
-        <span className="text-[13px] max-sm:basis-full">Остановить? Готовое останется.</span>
-        <Button variant="danger" onClick={() => void stop()} disabled={busy}>Остановить</Button>
+      <span className="inline-flex flex-wrap items-center gap-2" role="group" aria-label={waits ? 'Подтверждение отмены' : 'Подтверждение остановки'}>
+        <span className="text-[13px] max-sm:basis-full">{waits ? 'Отменить задание?' : 'Остановить? Готовое останется.'}{waits && run.doneSteps > 0 && ' Готовое останется.'}</span>
+        <Button variant="danger" onClick={() => void stop()} disabled={busy}>{waits ? 'Отменить' : 'Остановить'}</Button>
         <Button onClick={() => setAsk(false)}>Нет</Button>
         {error && <span role="alert" className="w-full text-[12px] text-st-fail">{error}</span>}
       </span>
@@ -32,9 +34,9 @@ export function StopButton({ run, onDone, className = '', showLabel = false }: {
   }
   return (
     <span className="inline-flex flex-col items-end gap-1">
-      <Button variant="danger" method="cancelRun" className={className} aria-label="Стоп" disabled={busy || run.status === 'cancelling'} onClick={() => setAsk(true)}>
-        <IconStop size={14} />
-        <span className={showLabel ? '' : 'hidden sm:inline'}>{run.status === 'cancelling' ? 'Останавливается…' : 'Стоп'}</span>
+      <Button variant="danger" method="cancelRun" className={className} aria-label={waits ? 'Отменить' : 'Стоп'} disabled={busy || run.status === 'cancelling'} onClick={() => setAsk(true)}>
+        {waits ? <IconClose size={14} /> : <IconStop size={14} />}
+        <span className={showLabel ? '' : 'hidden sm:inline'}>{run.status === 'cancelling' ? 'Останавливается…' : waits ? 'Отменить' : 'Стоп'}</span>
       </Button>
       {error && <span role="alert" className="text-[12px] text-st-fail">{error}</span>}
     </span>

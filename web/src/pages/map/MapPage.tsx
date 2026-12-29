@@ -1,91 +1,108 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import type { ComfyJob, ComfyQueue } from '@contract'
+import type { ComfyJob, ComfyQueue, Run } from '@contract'
 import { useRuns } from '@/entities/run/model/store'
-import { useExecutor, loadQueue } from '@/entities/executor/model/store'
-import { stripOf } from '@/entities/executor/lib/strip'
-import { errorText } from '@/shared/api'
+import { pipelineById, usePipelines } from '@/entities/pipeline/model/store'
+import { loadQueue } from '@/entities/executor/model/store'
+import { queueOf, startText } from '@/entities/executor/lib/queue'
+import { deviceName } from '@/entities/executor/lib/strip'
+import { CardControls } from '@/widgets/gpu-strip/CardControls'
+import { MemoryBar } from '@/widgets/gpu-strip/MemoryBar'
+import { useCard } from '@/widgets/gpu-strip/useCard'
+import { api, errorText } from '@/shared/api'
 import { Page } from '@/shared/ui/Page'
 import { Notice, Panel, SectionTitle } from '@/shared/ui/Panel'
-import { toneBg, toneText } from '@/shared/ui/StateBadge'
-import { formatClock } from '@/shared/lib/format'
+import { toneBg } from '@/shared/ui/StateBadge'
+import { ActiveRow, AskingRow, ForeignRow, NextRow } from './ui/QueueRows'
+import { TechDetails } from './ui/TechDetails'
 
-/** Одна строка очереди. Наша — ссылкой на прогон и с процентами; чужая — серая и без кнопок (правило 8: чужое не трогаем). */
-function JobRow({ job, label }: { job: ComfyJob; label: string }) {
-  const mine = job.source === 'sepia'
-  const pct = job.progress?.percent
-  return (
-    <li className={`flex flex-col gap-2 px-4 py-2.5 text-[13px] ${mine ? '' : 'text-mute'}`}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className={`badge ${mine ? (job.status === 'running' ? 'text-st-running' : 'text-ink') : 'text-st-stopped'}`}>
-          <span aria-hidden className={`size-1.5 rounded-full ${mine ? (job.status === 'running' ? 'bg-st-running' : 'bg-st-queued') : 'bg-st-stopped'}`} />
-          {mine ? 'sepia' : 'чужая'}
-        </span>
-        {mine && job.runId ? <Link to={`/runs/${job.runId}`} className="min-w-0 truncate underline-offset-4 hover:underline">{label}</Link> : <span className="min-w-0 truncate">{label}</span>}
-        {job.createdAt && <span className="num ml-auto text-[12px] text-mute">с {formatClock(job.createdAt)}</span>}
-      </div>
-      {job.status === 'running' && mine && (
-        pct != null ? (
-          <div className="flex items-center gap-2">
-            <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className="bar min-w-0 flex-1">
-              <div style={{ width: `${pct}%` }} />
-            </div>
-            <span className="num w-10 text-right text-[12px]">{pct}%</span>
-          </div>
-        ) : <span className="text-[12px] text-mute">считается — процентов пока нет</span>
-      )}
-      {job.status === 'running' && !mine && <span className="text-[12px]">идёт — процентов у чужих задач ComfyUI не отдаёт</span>}
-    </li>
-  )
-}
-
-/** «Карта»: что сейчас делает ComfyUI и что стоит за ним в очереди. Снимок делает gate, страница спрашивает его раз в 3 с. */
+/**
+ * «Видеокарта»: ответы сверху вниз — жива ли карта, что делает, что дальше и когда. Очередь берём полным списком
+ * прогонов, а не из ленты: в ленте только последние, а первым в очереди стоит самый старый.
+ */
 export function MapPage() {
+  const card = useCard()
   const [queue, setQueue] = useState<ComfyQueue | null>(null)
+  const [all, setAll] = useState<Run[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const ex = useExecutor((s) => s.executor)
-  const runs = useRuns((s) => s.runs)
+  const recent = useRuns((s) => s.runs)
+  const pipelines = usePipelines((s) => s.pipelines)
+  const pull = useCallback(async () => {
+    try { const [q, r] = await Promise.all([loadQueue(), api.listRuns()]); setQueue(q); setAll(r); setError(null) } catch (e) { setError(errorText(e)) }
+  }, [])
   useEffect(() => {
-    let alive = true
-    const pull = async () => {
-      try { const q = await loadQueue(); if (alive) { setQueue(q); setError(null) } } catch (e) { if (alive) setError(errorText(e)) }
-    }
     void pull()
     const t = setInterval(() => void pull(), 3000)
-    return () => { alive = false; clearInterval(t) }
-  }, [])
+    return () => clearInterval(t)
+  }, [pull])
 
-  const strip = stripOf(ex, Date.now())
+  const now = Date.now()
+  const { active, next, asking, foreign, freeAt, atLeast, why } = queueOf({ runs: all ?? recent, pipelines, ex: card.ex, queue, now })
+  const pipe = (r: Run) => pipelineById(pipelines, r.pipelineId)
   const label = (j: ComfyJob) => {
-    if (j.source !== 'sepia') return 'чужая задача ComfyUI'
-    const r = runs.find((x) => x.id === j.runId)
+    if (j.source !== 'sepia') return 'задача ComfyUI'
+    const r = (all ?? recent).find((x) => x.id === j.runId)
     return `${r?.pipelineId ?? 'прогон'} · шаг ${j.seq ?? '?'}`
   }
-  const running = queue?.running ?? []
-  const pending = queue?.pending ?? []
-  const on = queue && (queue.state === 'ready' || queue.state === 'external')
+  const idle = active.length === 0 && foreign.running.length === 0
+  const changed = () => { void pull(); void useRuns.getState().refresh() }
 
   return (
-    <Page title="Карта" note={
-      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <span className={`badge ${toneText(strip.tone)}`}><span aria-hidden className={`size-1.5 rounded-full ${toneBg(strip.tone)}`} />{strip.word}</span>
-        {strip.detail && <span>{strip.detail}</span>}
-      </span>
-    }>
-      {error && <div className="mb-4"><Notice tone="error">{error}</Notice></div>}
+    <Page title="Видеокарта" note={deviceName(card.gpu?.device ?? null) ?? 'Одна на все задания: считает их по очереди.'}>
+      <Panel className="grid items-center gap-x-10 gap-y-5 p-5 md:grid-cols-[minmax(0,1fr)_20rem] md:p-6">
+        <div className="min-w-0">
+          <p className="flex items-center gap-3 text-[24px] font-medium leading-8">
+            <span aria-hidden className={`size-3 shrink-0 rounded-full ${toneBg(card.strip.tone)} ${card.strip.pulse ? 'animate-pulse' : ''}`} />
+            <span className="num first-letter:uppercase">{card.strip.word}</span>
+          </p>
+          <p className="mt-1.5 max-w-[60ch] break-words text-[14px] text-mute">{card.help}</p>
+        </div>
+        <div className="flex flex-col gap-4">
+          {card.memory && <MemoryBar memory={card.memory} />}
+          <CardControls />
+        </div>
+      </Panel>
+      {error && <div className="mt-4"><Notice tone="error">Очередь не обновилась: {error}</Notice></div>}
 
       <SectionTitle>Сейчас</SectionTitle>
       <Panel>
-        {running.length ? <ul className="rows">{running.map((j) => <JobRow key={j.id} job={j} label={label(j)} />)}</ul>
-          : <p className="px-4 py-3 text-[13px] text-mute">{on ? 'ComfyUI свободен.' : queue ? `ComfyUI не работает: ${strip.detail || strip.word}.` : 'Спрашиваю…'}</p>}
+        {idle ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 text-[13px] text-mute">
+            <span>Ничего не считается.</span>
+            {next.length === 0 && <Link to="/" className="btn">Поставить задание</Link>}
+          </div>
+        ) : (
+          <ul className="rows">
+            {active.map((a) => <ActiveRow key={a.run.id} item={a} pipeline={pipe(a.run)} onChanged={changed} />)}
+            {foreign.running.map((j) => <ForeignRow key={j.id} job={j} />)}
+          </ul>
+        )}
       </Panel>
 
-      <SectionTitle aside={<span className="num text-[12px] text-mute">{pending.length}</span>}>Очередь</SectionTitle>
+      <SectionTitle aside={next.length > 0 ? <span className="num text-[13px] text-mute">{next.length}</span> : undefined}>Дальше</SectionTitle>
       <Panel>
-        {pending.length ? <ul className="rows">{pending.map((j) => <JobRow key={j.id} job={j} label={label(j)} />)}</ul>
-          : <p className="px-4 py-3 text-[13px] text-mute">За текущей задачей никого нет.</p>}
+        {next.length + foreign.pending.length > 0 ? (
+          <ol className="rows">
+            {foreign.pending.map((j) => <ForeignRow key={j.id} job={j} />)}
+            {next.map((n, i) => <NextRow key={n.run.id} item={n} place={i + 1} pipeline={pipe(n.run)} atLeast={atLeast} now={now} onChanged={changed} />)}
+          </ol>
+        ) : <p className="px-4 py-3.5 text-[13px] text-mute">В очереди пусто.</p>}
       </Panel>
-      <p className="mt-4 max-w-[75ch] text-[12px] text-mute">Проценты видны только у задач sepia: ComfyUI присылает их лишь тому, кто поставил задачу. Чужие задачи серые и без кнопок — sepia их не трогает.</p>
+      {(!idle || next.length > 0) && (
+        <p className="mt-2.5 max-w-[80ch] text-[13px] text-mute">
+          {freeAt != null && <>Новое задание начнётся <span className="num">{startText(freeAt, atLeast, now)}</span>. </>}
+          {why ? `Точнее не скажу: ${why}.` : 'Время примерное: по готовым шагам, а пока их нет — по описанию пайплайна.'}
+        </p>
+      )}
+
+      {asking.length > 0 && (
+        <>
+          <SectionTitle>Ждут твоего ответа</SectionTitle>
+          <Panel><ul className="rows">{asking.map((r) => <AskingRow key={r.id} run={r} pipeline={pipe(r)} />)}</ul></Panel>
+        </>
+      )}
+
+      <TechDetails ex={card.ex} gpu={card.gpu} queue={queue} label={label} />
     </Page>
   )
 }

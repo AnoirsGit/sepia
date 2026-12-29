@@ -79,7 +79,7 @@ export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, 
   const centerZoom = (f: number) => zoom(f, { x: 0, y: 0 }, paneBox)
   const atFit = view.zoom <= 1.01
 
-  // Клавиши (docs/ui.md §5). Поля ввода и списки клавиши не забирают.
+  // Клавиши (docs/ui.md, «Сравнение»). Поля ввода и списки клавиши не забирают.
   const keysRef = useRef({ candidates, onPick, onNav, sync, paneBox, mode })
   keysRef.current = { candidates, onPick, onNav, sync, paneBox, mode }
   useEffect(() => {
@@ -120,7 +120,8 @@ export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, 
   )
   const paneProps = { onPan: pan, onZoom: zoom, onToggleZoom: toggleZoom, atFit, onSwipe: onNav, onBox: setPaneBox }
   const tall = 'h-[56vh] min-h-72 md:h-[min(68vh,680px)]'
-  const lab = (i: 0 | 1, c: Candidate) => (sideLabels ? `${sideLabels[i]} · ${c.label}` : `${i === 0 ? 'А' : 'Б'} · ${c.label}`)
+  // Букву стороны рисует сама бирка — в подписи её не повторяем.
+  const lab = (i: 0 | 1, c: Candidate) => (sideLabels ? `${sideLabels[i]} · ${c.label}` : c.label)
 
   return (
     <div className="flex flex-col gap-3">
@@ -152,8 +153,8 @@ export function CompareViewer({ candidates, aId, bId, onPick, fileKey, starred, 
               <>
                 {layer(a, 'a', box)}
                 <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${x}px)` }}>{layer(b, 'b', box)}</div>
-                <Tag side="А" text={lab(0, a)} className="left-2 top-2" />
-                <Tag side="Б" text={lab(1, b)} className="right-2 top-2" />
+                <Tag side="А" text={lab(0, a)} className="left-2 top-2 !max-w-[calc(50%-0.75rem)]" />
+                <Tag side="Б" text={lab(1, b)} className="right-2 top-2 !max-w-[calc(50%-0.75rem)]" />
                 <WipeHandle x={x} onMove={(clientX, left, width) => setFrac(wipeFraction(clientX, left, width))} />
               </>
             )

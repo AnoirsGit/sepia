@@ -16,5 +16,8 @@ export const MORE: Array<{ to: string; label: string; note: string }> = [
 /** Страницы для поиска (Ctrl+K). */
 export const PAGES = [...Object.values(LINKS), ...MORE].map(({ to, label }) => ({ to, label }))
 
+/** Подсвечены ли «Работы»: прогон и «все результаты файла» открывают оттуда, туда же ведут и крошки. */
+export const inWorks = (pathname: string): boolean => /^\/(works$|runs\/|compare\/file\/)/.test(pathname)
+
 /** Подсвечен ли «Ещё»: открыта одна из его страниц. */
-export const inMore = (pathname: string): boolean => MORE.some((m) => pathname === m.to || pathname.startsWith(`${m.to}/`))
+export const inMore = (pathname: string): boolean => !inWorks(pathname) && MORE.some((m) => pathname === m.to || pathname.startsWith(`${m.to}/`))

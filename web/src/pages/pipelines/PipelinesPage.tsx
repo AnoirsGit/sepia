@@ -1,59 +1,45 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Link } from 'react-router'
-import { needsCard } from '@tasks'
 import { usePipelines } from '@/entities/pipeline/model/store'
-import { checkText } from '@/entities/pipeline/ui/PipelineCard'
+import { PipelineCard } from '@/entities/pipeline/ui/PipelineCard'
+import { useTasks } from '@/entities/task/model/store'
+import { TaskIcon } from '@/entities/task/ui/TaskIcon'
+import { rememberPick } from '@/features/task-pick/model/pick'
 import { Page } from '@/shared/ui/Page'
-import { Notice } from '@/shared/ui/Panel'
-import { toneBg, toneText } from '@/shared/ui/StateBadge'
-import { formatDuration } from '@/shared/lib/format'
+import { Notice, SectionTitle } from '@/shared/ui/Panel'
+import { cardsBySection, perRun } from './lib/cards'
 
+/** Каталог: что sepia умеет, готово ли это к работе и как начать. Выбирают модель на главном экране, здесь — смотрят. */
 export function PipelinesPage() {
   const { pipelines, loaded, error, load } = usePipelines()
-  useEffect(() => { void load() }, [load])
+  const { tasks, loaded: tasksLoaded, load: loadTasks } = useTasks()
+  useEffect(() => { void load(); void loadTasks() }, [load, loadTasks])
+  const sections = useMemo(() => cardsBySection(pipelines, tasks), [pipelines, tasks])
   return (
-    <Page title="Пайплайны" note="Что умеет каждый, сколько памяти карты ему нужно и всё ли на месте.">
+    <Page title="Пайплайны" note="Готовые рецепты для видеокарты: что умеет каждый, сколько занимает и всё ли для него на месте.">
       {error && <Notice tone="error">{error}</Notice>}
-      {!loaded && <p className="text-mute">Загружаю…</p>}
-      {pipelines.length > 0 && (
-        <div className="card rows">
-          {pipelines.map((p) => {
-            const c = checkText(p)
-            return (
-              <article key={p.id} className="px-4 py-3.5">
-                <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-                  <div className="min-w-0 flex-1 basis-80">
-                    <h2 className="text-[14px] font-medium">{p.title}</h2>
-                    <p className="mt-0.5 max-w-[80ch] text-[13px] text-mute">{p.description}</p>
-                  </div>
-                  <Link to={`/new?pipeline=${p.id}`} className="btn">Запустить с этим</Link>
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12px] text-mute">
-                  <span className={`badge !whitespace-normal ${toneText(c.tone)}`}><span aria-hidden className={`size-1.5 shrink-0 rounded-full ${toneBg(c.tone)}`} />{c.text}</span>
-                  <span className="num">{needsCard(p) ? `память карты ${p.vramGb} ГБ` : 'без видеокарты'}</span>
-                  {/* Своих замеров у фронта нет (их нет в типе Pipeline), поэтому честно: это оценка из описания. */}
-                  <span className="num" title="По описанию, своих замеров пока нет">шаг ~{formatDuration(p.estSeconds)} по описанию</span>
-                </div>
-                <details className="mt-2 text-[12px]">
-                  <summary className="fold py-1 text-mute hover:text-ink">Модели и параметры</summary>
-                  <dl className="m-0 mt-1.5 grid gap-x-6 gap-y-1.5 sm:grid-cols-[6rem_1fr]">
-                    {p.models.length > 0 && <dt className="text-mute">Модели</dt>}
-                    {p.models.length > 0 && <dd className="m-0"><ul className="break-all font-mono">{p.models.map((m) => <li key={m}>{m}</li>)}</ul></dd>}
-                    <dt className="text-mute">Параметры</dt>
-                    <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1">
-                      {p.params.map((x) => (
-                        <span key={x.name} className="whitespace-nowrap">
-                          {x.label}{x.required && <span className="text-accent">*</span>} <span className="text-mute">{x.type}{p.each?.param === x.name ? ', по шагам' : ''}</span>
-                        </span>
-                      ))}
-                    </dd>
-                  </dl>
-                </details>
-              </article>
-            )
-          })}
-        </div>
-      )}
+      {(!loaded || !tasksLoaded) && <p className="text-mute">Загружаю…</p>}
+      {loaded && !error && pipelines.length === 0 && <Notice>Пайплайнов нет. Каждый — папка в «pipelines» рядом с сервером: добавь её и перезапусти сервер.</Notice>}
+      {tasksLoaded && sections.map((s) => (
+        <section key={s.id} className="mt-8 first:mt-0">
+          <SectionTitle>{s.label}</SectionTitle>
+          {/* Карточки в ряду одной высоты; раскрыли подробности — соседние не тянутся за ней пустотой. */}
+          <ul className="grid gap-3 has-[details[open]]:items-start md:grid-cols-2 xl:grid-cols-3">
+            {s.cards.map((c) => (
+              <li key={c.p.id} className="grid">
+                <PipelineCard p={c.p} icon={<TaskIcon id={c.pick ? tasks.find((t) => t.id === c.pick!.task)!.id : 'other'} />} phrase={c.phrase} facts={perRun(c.p)} models={c.models}
+                  // Галочку («Доводить лица») адрес не несёт — кладём выбор в память задачи, оттуда его возьмёт главный экран.
+                  action={<Link to={c.to} onClick={() => { if (c.pick) rememberPick(c.pick) }} aria-label={`Создать: ${c.p.title}`} className="btn">Создать</Link>}>
+                  {c.where && <dt>Где выбрать в «Создать»</dt>}
+                  {c.where && <dd>{c.where}</dd>}
+                  <dt>Все поля сразу</dt>
+                  <dd><Link to={`/new?pipeline=${c.p.id}`} className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">Подробная форма</Link></dd>
+                </PipelineCard>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </Page>
   )
 }

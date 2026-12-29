@@ -30,6 +30,17 @@ describe('mock api', () => {
     expect(d.steps.every((s) => s.result)).toBe(true)
   })
 
+  it('готовое можно отдать дальше: файл прогона принимается входом `fs:`, а превью — он сам', async () => {
+    const api = fresh()
+    const run = await api.createRun({ pipelineId: 'upscale', params: {}, items: ['a.png'] })
+    for (let i = 0; i < 40; i++) api.tick()
+    const r = (await api.getRun(run.id)).steps[0]!.result!
+    const next = await api.createRun({ pipelineId: 'upscale', params: {}, items: [`fs:outputs/${r.path}`] })
+    expect(next.items).toEqual([`fs:outputs/${r.path}`])
+    expect(api.fsThumbUrl('outputs', r.path)).toBe(r.url)
+    await expect(api.createRun({ pipelineId: 'upscale', params: {}, items: ['fs:outputs/нет такого.png'] })).rejects.toThrow('нет')
+  })
+
   it('«Стоп»: cancelling, затем cancelled; готовые шаги остаются', async () => {
     const api = fresh()
     const run = await api.createRun({ pipelineId: 'upscale', params: {}, items: Array.from({ length: 10 }, (_, i) => `${i}.png`) })
@@ -50,6 +61,16 @@ describe('mock api', () => {
     const run = await api.createRun(req)
     expect(run.status).toBe('waiting_approval')
     await expect(api.approveRun(run.id, 'deadbeef')).rejects.toMatchObject({ error: 'approval_mismatch' })
+    expect((await api.approveRun(run.id, q.paramsHash)).status).toBe('queued')
+  })
+
+  it('вопрос о цене несёт отпечаток оценки — и у сравнения моделей тоже', async () => {
+    const api = fresh()
+    const req = { pipelineId: 'upscale', params: {}, items: Array.from({ length: 40 }, (_, i) => `${i}.png`), vary: { param: 'model', values: ['4x-UltraSharp.pth', '4xLSDIR.pth'] } }
+    const q = await api.quote(req)
+    const run = await api.createRun(req)
+    expect(run.status).toBe('waiting_approval')
+    expect((await api.getRun(run.id)).events.at(-1)!.payload).toMatchObject({ credits: q.credits, paramsHash: q.paramsHash })
     expect((await api.approveRun(run.id, q.paramsHash)).status).toBe('queued')
   })
 

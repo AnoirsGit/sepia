@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Pipeline, RunDetail } from '@contract'
 import { originalUrl } from '@/shared/api'
-import { buildRows, onlyStarred } from '@/entities/run/lib/rows'
+import { buildRows } from '@/entities/run/lib/rows'
 import { toggleStar } from '@/entities/run/model/store'
 import { rowsToLightbox } from '@/features/lightbox/lib/fromRows'
 import { openAt } from '@/features/lightbox/model/store'
@@ -14,10 +14,9 @@ import { Preview, rowAspect, type PreviewSize } from './Preview'
  * Ряды превью прогона: по ряду на файл, оригинал первым. Показываем ВСЕ файлы: длинный прогон после `collapseAfter`
  * рядов сворачивается в «показать ещё N» на месте. Клик по картинке открывает просмотр всего прогона.
  */
-export function RunRows({ detail, pipeline, size, collapseAfter, starredOnly }: { detail: RunDetail; pipeline: Pipeline | undefined; size: PreviewSize; collapseAfter?: number; starredOnly?: boolean }) {
+export function RunRows({ detail, pipeline, size, collapseAfter }: { detail: RunDetail; pipeline: Pipeline | undefined; size: PreviewSize; collapseAfter?: number }) {
   const [open, setOpen] = useState(false)
-  const all = buildRows(detail, pipeline, originalUrl)
-  const rows = starredOnly ? onlyStarred(all) : all
+  const rows = buildRows(detail, pipeline, originalUrl)
   const files = rowsToLightbox(rows)
   const limit = collapseAfter && !open ? collapseAfter : rows.length
   const shown = rows.slice(0, limit)

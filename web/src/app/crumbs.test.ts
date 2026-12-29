@@ -19,5 +19,8 @@ describe('crumbsOf', () => {
     expect(crumbsOf('/new', title)).toEqual([{ label: 'Подробная форма' }])
     expect(crumbsOf('/pipelines', title)).toEqual([{ label: 'Пайплайны' }])
   })
+  it('все результаты файла — часть «Работ»: туда же ведёт и кнопка на телефоне', () => {
+    expect(crumbsOf('/compare/file/a.png', title)[0]).toEqual({ label: 'Работы', to: '/works' })
+  })
   it('незнакомый адрес не выдаёт себя за раздел', () => expect(crumbsOf('/zzz', title)).toEqual([{ label: 'Нет такой страницы' }]))
 })

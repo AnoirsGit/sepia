@@ -15,7 +15,7 @@ interface ExecutorState {
   release: () => Promise<void>
 }
 
-/** Состояние исполнителя читают боковая полоса, шапка телефона и страница «Карта»: один опрос на всех. */
+/** Состояние исполнителя читают шапка и страница «Видеокарта»: один опрос на всех. */
 export const useExecutor = create<ExecutorState>((set) => {
   const act = async (f: () => Promise<Executor>) => {
     set({ busy: true })

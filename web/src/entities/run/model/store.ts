@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { GpuStatus, Run, RunDetail } from '@contract'
 import { api, errorText } from '@/shared/api'
+import { useHistory } from './history'
 
 interface RunsState {
   /** Лента: последние прогоны с шагами, свежие сверху. */
@@ -37,28 +38,48 @@ export const useRuns = create<RunsState>((set) => ({
 export const feedInterval = (runs: Run[]): number =>
   runs.some((r) => r.status === 'running' || r.status === 'queued' || r.status === 'cancelling') ? 2000 : 15000
 
+const withStar = (list: RunDetail[], runId: string, seq: number, v: boolean): RunDetail[] =>
+  list.map((d) => (d.run.id === runId ? { ...d, steps: d.steps.map((x) => (x.seq === seq ? { ...x, starred: v } : x)) } : d))
+
 /**
- * Отметка «лучший» на шаге: сразу показываем в ленте (человеку не ждать ответа сервера), потом просим сервер;
- * не получилось — возвращаем как было и говорим словами.
+ * Поставить или снять отметку «лучший»: сразу показываем (человеку не ждать ответа сервера), потом просим сервер; не
+ * получилось — возвращаем как было и говорим словами. Правим и ленту, и историю: один и тот же прогон бывает в обеих,
+ * а старый — только в истории. Возвращает, что в итоге стоит.
  */
-export async function toggleStar(runId: string, seq: number): Promise<boolean> {
-  const set = (v: boolean) => useRuns.setState((s) => ({
-    feed: s.feed.map((d) => (d.run.id === runId ? { ...d, steps: d.steps.map((x) => (x.seq === seq ? { ...x, starred: v } : x)) } : d)),
-  }))
-  const cur = useRuns.getState().feed.find((d) => d.run.id === runId)?.steps.find((x) => x.seq === seq)?.starred ?? false
-  set(!cur)
+export async function setStar(runId: string, seq: number, on: boolean): Promise<boolean> {
+  const show = (v: boolean) => {
+    useRuns.setState((s) => ({ feed: withStar(s.feed, runId, seq, v) }))
+    useHistory.setState((s) => ({ list: withStar(s.list, runId, seq, v) }))
+  }
+  const was = localStar(runId, seq) ?? !on
+  show(on)
   try {
-    await api.starStep(runId, seq, !cur)
-    return !cur
+    await api.starStep(runId, seq, on)
+    return on
   } catch (e) {
-    set(cur)
+    show(was)
     useRuns.setState({ error: errorText(e) })
-    return cur
+    return was
   }
 }
 
-/** Убрать прогон из ленты: файлы на диске остаются. */
+/** Что стоит сейчас по нашим данным; undefined — такого прогона у нас нет. Лента свежее истории, поэтому первая. */
+const localStar = (runId: string, seq: number): boolean | undefined =>
+  [...useRuns.getState().feed, ...useHistory.getState().list].find((d) => d.run.id === runId)?.steps.find((x) => x.seq === seq)?.starred
+
+/** Переключить отметку. Прогон, открытый по старой ссылке, есть только у сервера — тогда спрашиваем его, а не гадаем. */
+export async function toggleStar(runId: string, seq: number): Promise<boolean> {
+  let cur = localStar(runId, seq)
+  if (cur === undefined) {
+    try { cur = !!(await api.getRun(runId)).steps.find((x) => x.seq === seq)?.starred } catch (e) { useRuns.setState({ error: errorText(e) }); return false }
+  }
+  return setStar(runId, seq, !cur)
+}
+
+/** Убрать прогон из ленты и из истории: файлы на диске остаются. */
 export async function hideRunNow(runId: string): Promise<void> {
   await api.hideRun(runId)
-  useRuns.setState((s) => ({ feed: s.feed.filter((d) => d.run.id !== runId), runs: s.runs.filter((r) => r.id !== runId) }))
+  const rest = (list: RunDetail[]) => list.filter((d) => d.run.id !== runId)
+  useRuns.setState((s) => ({ feed: rest(s.feed), runs: s.runs.filter((r) => r.id !== runId) }))
+  useHistory.setState((s) => ({ list: rest(s.list) }))
 }

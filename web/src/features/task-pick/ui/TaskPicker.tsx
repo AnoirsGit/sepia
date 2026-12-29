@@ -1,4 +1,5 @@
 import type { Task } from '@contract'
+import { modelTitle } from '@/entities/task/lib/models'
 import { clickModel, loadPick, pickTask, rememberPick, togglesOf, type TaskPick } from '../model/pick'
 
 /**
@@ -53,7 +54,7 @@ export function TaskPicker({ tasks, pick, onPick, compare = false, onCompare, co
                       {sel && <span className={`size-1.5 bg-accent-ink ${compare ? 'rounded-[1px]' : 'rounded-full'}`} />}
                     </span>
                     <span className="min-w-0">
-                      <span className="block text-[13px] text-ink">{m.label}</span>
+                      <span className="block text-[13px] text-ink">{modelTitle(m)}</span>
                       <span className="block text-[12px] leading-snug text-mute">{m.hint}</span>
                     </span>
                   </button>

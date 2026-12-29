@@ -11,7 +11,7 @@ import { saveErrorField, saveErrorText, type Draft } from '../model/request'
 import { useOutputDirs, usePlan } from '../model/useOutputs'
 
 /**
- * «Куда сохранить» (docs/ui.md §2): папка внутри корня результатов, шаблон имени и живой предпросмотр.
+ * «Куда сохранить» (docs/ui.md, «Куда сохранить»): папка внутри корня результатов, шаблон имени и живой предпросмотр.
  * Пусто — «как по умолчанию»: в запрос не попадает, сервер решит сам.
  */
 export function SaveBlock({ save, onChange, compare, req }: { save: Draft['save']; onChange: (s: Draft['save']) => void; compare: boolean; req: NewRun | null }) {

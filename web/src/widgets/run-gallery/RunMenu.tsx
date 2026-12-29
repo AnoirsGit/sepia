@@ -7,7 +7,7 @@ import { IconMore } from '@/shared/ui/icons'
 
 const item = 'menu-item'
 
-/** Меню прогона «⋯»: скачать всё, скачать отмеченное, убрать из ленты (с вопросом на месте: вернуть убранное нельзя). */
+/** Меню прогона «⋯»: скачать всё, скачать отмеченное, убрать из работ (с вопросом на месте: вернуть убранное нельзя). */
 export function RunMenu({ detail, onHidden }: { detail: RunDetail; onHidden?: () => void }) {
   const [open, setOpen] = useState(false)
   const [ask, setAsk] = useState(false)
@@ -33,10 +33,10 @@ export function RunMenu({ detail, onHidden }: { detail: RunDetail; onHidden?: ()
           {results ? <a role="menuitem" href={api.zipUrl(run.id)} className={item} download>Скачать всё (zip)</a> : <span className={`${item} !cursor-default !bg-transparent !text-mute`}>Скачать всё — результатов пока нет</span>}
           {stars > 0 ? <a role="menuitem" href={api.zipUrl(run.id, true)} className={item} download>Скачать отмеченное ({stars})</a> : <span className={`${item} !cursor-default !bg-transparent !text-mute`}>Скачать отмеченное — ничего не отмечено</span>}
           {!ask ? (
-            <button type="button" role="menuitem" onClick={() => setAsk(true)} className={`${item} !text-st-fail`}>Убрать из ленты</button>
+            <button type="button" role="menuitem" onClick={() => setAsk(true)} className={`${item} !text-st-fail`}>Убрать из работ</button>
           ) : (
             <div className="mt-1 border-t border-line p-2.5 text-[13px]">
-              <p>Убрать прогон из ленты? Файлы на диске останутся, но вернуть прогон в ленту нельзя.</p>
+              <p>Убрать прогон из ленты и «Работ»? Файлы на диске останутся, но вернуть его сюда нельзя.</p>
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={async () => { try { await hideRunNow(run.id); setOpen(false); onHidden?.() } catch { setError('Не получилось убрать. Попробуй ещё раз.') } }} className="btn btn-danger">Убрать</button>
                 <button type="button" onClick={() => setAsk(false)} className="btn">Нет</button>

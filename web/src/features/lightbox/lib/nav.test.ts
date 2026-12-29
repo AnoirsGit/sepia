@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { downloadName, fraction, keyOf, move, swipeKey } from './nav'
+import { actionKey, downloadName, escLayer, fraction, keyOf, move, swipeKey, whereText } from './nav'
 
 const f = (...ids: string[]) => ({ candidates: ids.map((id) => ({ id })) })
 const files = [f('orig', 'anime', 'oil'), f('orig', 'oil'), f('orig')]
@@ -39,5 +39,23 @@ describe('навигация просмотра', () => {
     expect(downloadName('e2e/проба/cafe__anime.png', 'cafe.png', '/x')).toBe('cafe__anime.png')
     expect(downloadName(null, 'cafe.png', '/up/u.png')).toBe('cafe.png')
     expect(downloadName(null, 'cafe', '/up/u.png?x=1')).toBe('cafe.png')
+  })
+  it('где я: оригинал — не вариант, лишнего не говорим', () => {
+    expect(whereText(files, { file: 0, cand: 2 })).toBe('вариант 2 из 2 · файл 1 из 3')
+    expect(whereText(files, { file: 0, cand: 0 })).toBe('оригинал · файл 1 из 3')
+    expect(whereText([f('orig', 'oil')], { file: 0, cand: 1 })).toBe('') // один файл, один результат — считать нечего
+    expect(whereText([f('11', '12', '13')], { file: 0, cand: 1 })).toBe('вариант 2 из 3')
+  })
+  it('буквы работают в обеих раскладках: C — «до / после», F — отметка', () => {
+    expect(['c', 'C', 'с', 'С'].map(actionKey)).toEqual(['wipe', 'wipe', 'wipe', 'wipe'])
+    expect(['f', 'F', 'а', 'А'].map(actionKey)).toEqual(['star', 'star', 'star', 'star'])
+    expect(actionKey('v')).toBeNull()
+  })
+  it('Esc снимает по одному слою, верхний первым; снимать нечего — закрывает просмотр', () => {
+    expect(escLayer({ help: true, text: true, sheet: true, wipe: true })).toBe('help')
+    expect(escLayer({ help: false, text: true, sheet: true, wipe: true })).toBe('text')
+    expect(escLayer({ help: false, text: false, sheet: true, wipe: true })).toBe('sheet')
+    expect(escLayer({ help: false, text: false, sheet: false, wipe: true })).toBe('wipe')
+    expect(escLayer({ help: false, text: false, sheet: false, wipe: false })).toBeNull()
   })
 })

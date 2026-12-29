@@ -258,6 +258,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     }
   }
 
+  /** Отпечаток того, что стоит в прогоне: тот же, что показала оценка, — иначе согласие на сравнение моделей не сошлось бы. */
+  const hashOf = (r: Run) => paramsHash({ pipelineId: r.pipelineId, params: r.params, items: r.items, vary: r.vary ?? undefined, loras: r.loras, nodes: r.nodes })
   const touch = (rec: Rec) => { rec.run.updatedAt = iso() }
   /** Копия прогона для клиента: `doneSteps` считается из шагов, чтобы список не ходил за каждым прогоном отдельно. */
   const view = (rec: Rec): Run => ({ ...structuredClone(rec.run), doneSteps: rec.steps.filter((s) => s.status === 'succeeded' || s.status === 'skipped').length })
@@ -335,6 +337,13 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     return req.vary
   }
 
+  /** Файл, который сделал сам прогон: в придуманном дереве папок его нет, а брать его в работу дальше можно, как любой. */
+  const madeAt = (root: string, path: string) => {
+    for (const rec of recs.values()) for (const s of rec.steps) if (s.result?.path === path && (s.result.root ?? 'outputs') === root) return s.result
+    return null
+  }
+  const fileUrl = (root: string, path: string) => madeAt(root, path)?.url ?? fsm.thumbUrl(root, path)
+
   /** Как сервер: `fs:`-вход — файл из белого списка или папка, которая раскрывается в свои файлы (не больше 500). */
   function expandFs(items: Array<string | number>): Array<string | number> {
     const out: Array<string | number> = []
@@ -346,6 +355,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       const root = body.slice(0, i)
       const path = body.slice(i + 1)
       if (!fsm.has(root)) throw new ApiFail({ error: 'bad_params', message: `Нет корня «${root}».` })
+      if (madeAt(root, path)) { out.push(it); continue }
       fsm.list(root, path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '') // те же отказы, что у списка: «..», скрытое
       const st = fsm.stat(root, path)
       if (!st) throw new ApiFail({ error: 'bad_params', message: `«${it}»: файла или папки нет.` })
@@ -444,7 +454,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     emit(r2, 'run.queued', {}, t - 4 * min)
     const r3 = makeRec('product-scene', { image: 'jar.png', prompt: 'белый мрамор, вода, мягкий утренний свет', width: 1024, height: 1280 }, [1, 2, 3, 4, 5, 6, 7, 8], t - 2 * min, 'waiting_approval')
     emit(r3, 'run.queued', {}, t - 2 * min)
-    emit(r3, 'run.waiting_approval', { credits: 400, budget: DEFAULT_BUDGET }, t - 2 * min + 500)
+    emit(r3, 'run.waiting_approval', { credits: 400, budget: DEFAULT_BUDGET, spent: 0, reason: 'оценка выше лимита', paramsHash: hashOf(r3.run) }, t - 2 * min + 500)
 
     // Закончены: удачный, упавший, остановленный.
     const r4 = makeRec('product-scene', { image: 'bottle.png', prompt: 'шёлк, тёплый свет', width: 1024, height: 1280 }, [11, 12, 13], t - 55 * min, 'succeeded')
@@ -700,8 +710,8 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
   return {
     tick,
     setStreamUp,
-    originalUrl: (name) => uploads.get(name)?.url ?? (isFsItem(name) ? fsm.thumbUrl(name.slice(3).split('/')[0]!, name.slice(3).split('/').slice(1).join('/')) : placeholder(name)),
-    fsThumbUrl: (root, path) => fsm.thumbUrl(root, path),
+    originalUrl: (name) => uploads.get(name)?.url ?? (isFsItem(name) ? fileUrl(name.slice(3).split('/')[0]!, name.slice(3).split('/').slice(1).join('/')) : placeholder(name)),
+    fsThumbUrl: fileUrl,
     stop() { if (timer) clearInterval(timer); if (dropper) clearInterval(dropper) },
 
     async health() { return { ok: true as const, version: 'mock', db: 'up' as const } },
@@ -936,7 +946,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
       rec.run.loras = req.loras ?? []; rec.run.nodes = req.nodes ?? {}
       rec.run.budgetCredits = budget
       emit(rec, 'run.queued')
-      if (over) emit(rec, 'run.waiting_approval', { credits: q.credits, budget })
+      if (over) emit(rec, 'run.waiting_approval', { credits: q.credits, budget, spent: 0, reason: 'оценка выше лимита', paramsHash: hashOf(rec.run) })
       renumber()
       return view(rec)
     },
@@ -1001,7 +1011,7 @@ export function createMockApi(opts: MockOptions = {}): MockApi {
     async approveRun(id, hash) {
       const r = get(id)
       if (r.run.status !== 'waiting_approval') throw new ApiFail({ error: 'bad_params', message: 'Этому прогону согласие не нужно.' })
-      if (hash !== paramsHash({ pipelineId: r.run.pipelineId, params: r.run.params, items: r.run.items })) {
+      if (hash !== hashOf(r.run)) {
         throw new ApiFail({ error: 'approval_mismatch', message: 'Параметры изменились после согласия. Разреши ещё раз.' })
       }
       r.run.status = 'queued'; touch(r)

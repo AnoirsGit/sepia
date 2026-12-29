@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Pipeline, RunDetail } from '@contract'
 import { clampPan, clampZoom, fitScale, gridColumns, panBy, percentOf, referenceSize, viewAt100, wipeFraction, zoomAt, zoomFor100, FIT } from './view'
 import { clampTime, needsSeek, stepTime, timecode } from './video'
-import { buildFiles, buildFileResults, defaultSides, variantLabel, variantsOf } from './files'
+import { buildFiles, buildFileResults, defaultSides, sidesFrom, variantLabel, variantsOf } from './files'
 import { parseStars, toggleStar } from './stars'
 import { keyAction, neighborIndex, swipeDirection } from './keys'
 
@@ -159,5 +159,11 @@ describe('по файлу: результаты из разных прогоно
   })
   it('нет готовых результатов — нет и файла', () => {
     expect(buildFileResults('x', [], pipelines, (n) => n)).toBeNull()
+  })
+  it('стороны из адреса: обе есть — берём, хоть одной нет — решает умолчание', () => {
+    const f = { name: 'x', title: 'x', candidates: [{ id: 'orig' }, { id: 'r1:1' }, { id: 'r2:3' }] } as never
+    expect(sidesFrom(f, 'r1:1', 'r2:3')).toEqual({ a: 'r1:1', b: 'r2:3' })
+    expect(sidesFrom(f, 'r1:1', 'r9:1')).toBeNull()
+    expect(sidesFrom(f, null, 'r2:3')).toBeNull()
   })
 })

@@ -1,5 +1,7 @@
-// Полоса состояния карты — чистая логика: слово + причина + цвет из строки исполнителя. Слова — из docs/ui.md.
-import type { Executor } from '@contract'
+// Состояние карты словами — чистая логика: слово + причина + цвет из строки исполнителя. Слова — из docs/ui.md.
+import { needsCard } from '@tasks'
+import type { Executor, GpuStatus, Pipeline, Run } from '@contract'
+import { isActive } from '@/entities/run/lib/status'
 import type { Tone } from '@/shared/ui/StateBadge'
 import { formatGb } from '@/shared/lib/format'
 
@@ -25,13 +27,26 @@ export const clockText = (iso: string): string => new Date(iso).toLocaleTimeStri
 
 const HOLD_PREFIX = /^пауза до \d\d:\d\d( · )?/
 
-export function stripOf(ex: Executor | null, nowMs: number, error: string | null = null): Strip {
+/** Чем занята карта: своим заданием, чужой задачей ComfyUI или ничем. */
+export type Busy = 'mine' | 'foreign' | 'none'
+
+/** `comfyRunning` — сколько задач считает ComfyUI: если своих среди идущих нет, значит, считает не наше. */
+export function busyOf(runs: Array<Pick<Run, 'status' | 'pipelineId'>>, pipelines: Pipeline[], comfyRunning: number): Busy {
+  const onCard = (id: string) => { const p = pipelines.find((x) => x.id === id); return !p || needsCard(p) }
+  if (runs.some((r) => isActive(r.status) && onCard(r.pipelineId))) return 'mine'
+  return comfyRunning > 0 ? 'foreign' : 'none'
+}
+
+/** `busy` не знаем — «работает»; знаем — говорим прямо: «считает», «свободна», «занята не нами». */
+export function stripOf(ex: Executor | null, nowMs: number, error: string | null = null, busy?: Busy): Strip {
   const make = (word: string, detail: string, tone: Tone, pulse = false): Strip => ({ word, detail, tone, pulse, line: detail ? `${word} · ${detail}` : word })
+  const alive = (detail: string): Strip =>
+    busy === 'mine' ? make('считает', detail, 'running', true) : busy === 'foreign' ? make('занята не нами', detail, 'cancelling') : make(busy ? 'свободна' : 'работает', detail, 'ok')
   if (!ex) return error ? make('нет связи', 'с сервисом sepia', 'fail') : make('проверяю карту…', '', 'stopped')
   switch (ex.state) {
     case 'ready': {
       const vram = ex.vramTotalMb != null && ex.vramUsedMb != null ? `память ${formatGb(ex.vramUsedMb)} из ${formatGb(ex.vramTotalMb)} ГБ` : ''
-      return make('работает', vram, 'ok')
+      return alive(vram)
     }
     case 'starting': return make(`запускается… ${elapsedText(ex.since, nowMs)}`, '', 'running', true)
     case 'sleeping': return make('спит', ex.reason, 'stopped')
@@ -41,11 +56,46 @@ export function stripOf(ex: Executor | null, nowMs: number, error: string | null
       return make(until ? `пауза до ${until}` : 'пауза', rest === ex.reason && !until ? ex.reason : rest, 'approval')
     }
     case 'external':
-      return ex.reason === 'занят не нами' ? make('занят не нами', 'ComfyUI запущен вручную', 'cancelling') : make('работает', ex.reason, 'ok')
+      return ex.reason === 'занят не нами' && busy !== 'mine' ? make('занята не нами', 'ComfyUI запущен вручную', 'cancelling') : alive(ex.reason)
     case 'failed': return make('не запускается', ex.reason.replace(/^ComfyUI не запускается: /, ''), 'fail')
     case 'offline': return make('не в сети', ex.reason, 'stopped')
   }
 }
+
+/** Что это состояние значит для заданий — одной-двумя фразами: человек открывает страницу с вопросом «почему всё ждёт». */
+export function cardHelp(ex: Executor | null, busy: Busy, error: string | null = null): string {
+  if (!ex) return error ?? 'Спрашиваю, что с картой…'
+  const why = ex.reason.replace(/^ComfyUI не запускается: /, '')
+  switch (ex.state) {
+    case 'ready':
+    case 'external':
+      if (busy === 'mine') return 'Новые задания встают в очередь и идут по порядку.'
+      return busy === 'foreign' ? 'В ComfyUI идёт задача, запущенная не из sepia. Свои задания начнутся после неё: чужое sepia не трогает.' : 'Новое задание начнётся сразу.'
+    case 'starting': return 'Запускается ComfyUI. Задания начнутся, как только он ответит.'
+    case 'sleeping': return 'ComfyUI выключен, память карты свободна. Появится задание — запустится сам.'
+    case 'held': return 'Карта отдана другой программе. Задания можно ставить: они пойдут, когда пауза кончится.'
+    case 'failed': return `${why ? `${why}. ` : ''}Задания сохраняются и начнутся, когда ComfyUI заработает.`
+    case 'offline':
+      if (busy === 'mine') return 'Сведений о карте нет, но задание идёт.' // без gate воркер спрашивает ComfyUI сам
+      return `${why ? `${why}. ` : ''}Задания сохраняются и начнутся, когда связь вернётся.`
+  }
+}
+
+export interface CardMemory { usedMb: number; totalMb: number; percent: number }
+
+/**
+ * Память карты — одно число на все экраны. Первым идёт замер gate: он видит всю карту и чаще обновляется; ответ
+ * ComfyUI — запасной. Раньше шапка и страница брали разные источники и показывали разное.
+ */
+export function memoryOf(ex: Executor | null, gpu: GpuStatus | null): CardMemory | null {
+  const make = (usedMb: number, totalMb: number): CardMemory => ({ usedMb, totalMb, percent: Math.min(100, Math.round((usedMb / totalMb) * 100)) })
+  if (ex?.vramUsedMb != null && ex.vramTotalMb) return make(ex.vramUsedMb, ex.vramTotalMb)
+  if (gpu?.vramFreeMb != null && gpu.vramTotalMb) return make(gpu.vramTotalMb - gpu.vramFreeMb, gpu.vramTotalMb)
+  return null
+}
+
+/** «cuda:0 NVIDIA GeForce RTX 5060 Ti : cudaMallocAsync» → «NVIDIA GeForce RTX 5060 Ti». */
+export const deviceName = (raw: string | null): string | null => raw?.replace(/^cuda:\d+\s+/, '').replace(/\s+:\s+\S+$/, '') ?? null
 
 /** Что показывать кнопками при этом состоянии. */
 export function controlsOf(ex: Executor | null): { start: boolean; hold: boolean; release: boolean } {

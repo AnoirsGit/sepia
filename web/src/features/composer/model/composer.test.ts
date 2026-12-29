@@ -84,8 +84,7 @@ describe('шаг — строка текста (шаг 9б)', () => {
 describe('шаг 10: пайплайн без файла на входе', () => {
   it('файлов не берёт; «повторить» ведёт туда же, куда и у всех', () => {
     expect(accepts(F, 'video', 1)).toBe(false)
-    expect(repeatPath(F, 'r1')).toBe('/?repeat=r1')
-    expect(repeatPath(U, 'r1')).toBe('/?repeat=r1')
+    expect(repeatPath('r1')).toBe('/?repeat=r1')
   })
   it('черновик из прогона: описание, качество и сравнение форматов — те же', () => {
     const run = { pipelineId: 'film', items: [], params: { film: '{"film":1}', quality: 'draft' }, vary: { param: 'format', values: ['16x9', '9x16'] } } as unknown as Run

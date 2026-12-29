@@ -7,7 +7,7 @@ import { useRuns } from '@/entities/run/model/store'
 import { coversOf, type Covers } from '../lib/covers'
 
 /** Маленькое превью результата: обложке незачем тянуть 4K. У подделки превью нет — там сам файл. */
-const small = (r: NonNullable<Step['result']>) => (isDemo || r.kind === 'video' ? r.url : api.fsThumbUrl(r.root ?? 'outputs', r.path))
+const small = (r: NonNullable<Step['result']>) => (isDemo || r.kind === 'video' ? r.url : api.fsThumbUrl(r.root ?? 'outputs', r.path, 320))
 
 /** Обложки задач и стилей. Историю просит сам: первый, кому она нужна, её и загрузит. */
 export function useCovers(): Covers {

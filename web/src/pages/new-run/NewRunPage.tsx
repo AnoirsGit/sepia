@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { usePipelines } from '@/entities/pipeline/model/store'
+import { taskPath } from '@/entities/task/lib/about'
 import { useTasks } from '@/entities/task/model/store'
 import { api, errorText } from '@/shared/api'
 import { NewRunForm } from '@/features/new-run/ui/NewRunForm'
@@ -14,8 +15,9 @@ import { Page } from '@/shared/ui/Page'
 import { Notice } from '@/shared/ui/Panel'
 
 /**
- * Подробная форма: слева тот же выбор «что сделать × какой моделью», что в полосе, справа — все поля пайплайна, куда
- * он ведёт. Выбор живёт в адресе (`?pipeline=<id>&model=<строка>`): «Запустить с этим» и «Подробная форма» ведут сюда.
+ * Подробная форма: слева тот же выбор «что сделать × какой моделью», что на главном экране, справа — все поля
+ * пайплайна разом. Обычное задание ставят на главном; сюда идут, когда надо видеть каждое поле. Выбор живёт в адресе
+ * (`?pipeline=<id>&model=<строка>`).
  */
 export function NewRunPage() {
   const { pipelines, loaded, error, load } = usePipelines()
@@ -28,7 +30,7 @@ export function NewRunPage() {
   const latest = useRef<Draft | null>(null)
   const onDraft = useCallback((d: Draft) => { latest.current = d }, [])
 
-  // «Повторить с другими настройками» у прогона без файла на входе (шаг 10): `?repeat=<прогон>` кладёт его поля в форму.
+  // `?repeat=<прогон>` кладёт поля прогона в форму: по старым ссылкам, новые ведут на главный экран.
   const repeat = params.get('repeat')
   const [repeatError, setRepeatError] = useState<string | null>(null)
   useEffect(() => {
@@ -39,7 +41,7 @@ export function NewRunPage() {
       const p = pipelines.find((x) => x.id === run.pipelineId)
       const model = pickOfRun(tasks, run)?.pick.models[0]
       if (p) setCarry({ pipelineId: p.id, draft: draftFromRun(p, run).draft })
-      setRepeatError(p ? null : `Пайплайна «${run.pipelineId}» больше нет — повторить прогон нечем.`)
+      setRepeatError(p ? null : `Пайплайна «${run.pipelineId}» больше нет — повторить прогон не на чем.`)
       setParams(p ? { pipeline: p.id, ...(model ? { model } : {}) } : {}, { replace: true })
     }, (e) => { if (!dead) { setRepeatError(errorText(e)); setParams({}, { replace: true }) } })
     return () => { dead = true }
@@ -64,9 +66,13 @@ export function NewRunPage() {
   }
 
   return (
-    <Page title="Новый прогон" note="Все поля пайплайна на одной странице.">
+    <Page title="Подробная форма" note={<>
+      Все поля на одной странице. Для обычного задания быстрее{' '}
+      <Link to={pick ? taskPath(pick.task, { model: pick.models[0]! }) : '/'} className="text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink">главный экран</Link>
+      : там остаётся только то, что нужно для выбранного дела.
+    </>}>
       {(error || tasksState.error || repeatError) && <Notice tone="error">{error ?? tasksState.error ?? repeatError}</Notice>}
-      {(!loaded || !tasksState.loaded) && <p className="text-mute">Загружаю пайплайны…</p>}
+      {(!loaded || !tasksState.loaded) && <p className="text-mute">Загружаю…</p>}
       {/* Пока прогон не пришёл, форму не показываем: она взяла бы пустой черновик и второй раз его не прочла бы. */}
       {repeat && loaded && tasksState.loaded && <p className="text-mute">Загружаю прогон…</p>}
       {!repeat && pipeline && target && pick && (
