@@ -7,6 +7,7 @@ const run = (film: unknown) => ({ id: '1', pipelineId: 'film', params: { film },
 
 describe('заголовок прогона из описания', () => {
   it('берёт название из JSON', () => { expect(runTitle(run('{"title":" Кто доделает за убитым "}'), pipeline)).toBe('Ролик из описания · Кто доделает за убитым') })
+  it('у съёмки Unity — имя сцены', () => { expect(runTitle(run('{"unity":1,"shot":"Cube"}'), pipeline)).toBe('Ролик из описания · Cube') })
   it('без названия и на битом JSON — только имя пайплайна', () => {
     for (const x of ['{}', '{', 'null', '{"title":5}', undefined]) expect(runTitle(run(x), pipeline)).toBe('Ролик из описания')
   })

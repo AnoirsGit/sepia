@@ -1,0 +1,11 @@
+# кэш и журналы редактора: собираются сами при первой съёмке
+/Library/
+/Temp/
+/Logs/
+/UserSettings/
+/obj/
+*.csproj
+*.sln
+*.slnx
+# Служебный файл редактора: создаётся сам, что внутри — не прочесть.
+/ProjectSettings/PackageManager.policy

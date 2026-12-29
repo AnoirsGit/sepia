@@ -1,0 +1,54 @@
+{
+  "id": "unity",
+  "title": "Съёмка сцены Unity",
+  "description": "Сцена из проекта Unity на этом ПК — на выходе mp4 без звука, 30 кадров в секунду: клип для ролика из описания или сам по себе. Редактор работает без окна.",
+  "kind": "video",
+  "task": "unity",
+  "choices": [
+    { "id": "unity", "label": "Редактор Unity", "hint": "проект и сцена — по имени; нужны свой редактор и своя лицензия Unity" }
+  ],
+  "params": [
+    {
+      "name": "scene",
+      "type": "text",
+      "label": "Описание съёмки (JSON)",
+      "node": "job",
+      "input": "scene",
+      "required": true,
+      "json": true,
+      "max": 20000,
+      "exampleFile": "../../unity/examples/cube/scene.json",
+      "hint": "project — имя папки проекта на этом ПК, shot — имя класса сцены, frames — кадры подряд (без поля — вся сцена), values — числа и строки, которые сцена читает. Все поля — unity/CONTRACT.md."
+    },
+    {
+      "name": "format",
+      "type": "select",
+      "label": "Формат",
+      "node": "job",
+      "input": "format",
+      "options": ["16x9", "9x16"],
+      "default": "16x9",
+      "compare": true,
+      "hint": "16x9 — лёжа, 9x16 — стоя, для телефона. Камеру под каждый формат ставит сцена."
+    },
+    {
+      "name": "quality",
+      "type": "select",
+      "label": "Качество",
+      "node": "job",
+      "input": "quality",
+      "options": ["draft", "final"],
+      "default": "final",
+      "hint": "draft — 960×540 без смаза, посмотреть; final — 1920×1080 со смазом."
+    }
+  ],
+  "output": { "node": "job", "input": "out" },
+  "runner": {
+    "kind": "command",
+    "argv": ["node", "{dir}/../../unity/src/cli.ts", "render", "--job", "{job}", "--out", "{out}"],
+    "ext": "mp4"
+  },
+  "vramGb": 4,
+  "estSeconds": 60,
+  "models": []
+}

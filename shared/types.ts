@@ -81,7 +81,7 @@ export interface PipelineParam {
  * pipeline.json на сервере; подписи — `TASK_LABELS` в shared/tasks.ts. Новая задача — строка здесь и подпись там.
  * `other` — «Другое»: сюда попадает пайплайн без `task` (например, свой, импортированный), иначе его нельзя было бы выбрать.
  */
-export const TASKS = ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'film', 'other'] as const
+export const TASKS = ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'film', 'unity', 'other'] as const
 export type TaskId = (typeof TASKS)[number]
 
 /** Строка списка «Модель» в pipeline.json: человеческое название и одна строка описания. */

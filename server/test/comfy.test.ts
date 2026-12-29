@@ -59,9 +59,9 @@ test('check:pipelines печатает итог по каждому пайпла
 
   const down: string[] = []
   assert.equal(await run('http://127.0.0.1:9', repoPipelines, (s) => down.push(s)), 1)
-  // Все, кроме ролика (шаг 10): у пайплайна-команды графа нет, и ComfyUI о нём не спрашивают.
-  assert.equal(down.filter((l) => l.includes("ComfyUI не отвечает")).length, repoPipelineCount - 1)
-  assert.ok(down.some((l) => l.startsWith('– film: команда')))
+  // Все, кроме ролика (шаг 10) и съёмки Unity (шаг 10б): у пайплайна-команды графа нет, и ComfyUI о нём не спрашивают.
+  assert.equal(down.filter((l) => l.includes("ComfyUI не отвечает")).length, repoPipelineCount - 2)
+  for (const id of ['film', 'unity']) assert.ok(down.some((l) => l.startsWith(`– ${id}: команда`)))
 })
 
 // ── большие файлы: срок на тишину, а не на всё тело; 413 — ясная причина ──────────────────────────

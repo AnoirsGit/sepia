@@ -1,0 +1,7 @@
+{
+  "unity": 1,
+  "project": "base",
+  "shot": "Cube",
+  "frames": "0-59",
+  "values": { "drop": 1.6, "color": "#8a93a0" }
+}

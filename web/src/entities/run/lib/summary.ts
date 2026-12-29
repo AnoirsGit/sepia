@@ -28,12 +28,12 @@ export function nodesText(run: Pick<Run, 'nodes'>): string {
   return n ? `изменено в нодах: ${n}` : ''
 }
 
-/** Имя из описания, если на входе JSON: «Воркер умер посреди шага» — иначе все такие прогоны в ленте одинаковы. */
+/** Имя из описания, если на входе JSON: название ролика или сцена Unity — иначе все такие прогоны в ленте одинаковы. */
 function documentTitle(run: Run, pipeline: Pipeline | undefined): string {
   const p = pipeline?.params.find((x) => x.json), text = p && run.params[p.name]
   if (typeof text !== 'string') return ''
   try {
-    const t = (JSON.parse(text) as { title?: unknown } | null)?.title
+    const d = JSON.parse(text) as { title?: unknown; shot?: unknown } | null, t = d?.title ?? d?.shot
     return typeof t === 'string' ? t.trim().slice(0, 80) : ''
   } catch { return '' }
 }

@@ -12,6 +12,7 @@ export const TASK_LABELS: Record<TaskId, string> = {
   'product-scene': 'Товар в сцене',
   banner: 'Баннер',
   film: 'Ролик из описания',
+  unity: 'Съёмка сцены Unity',
   other: 'Другое',
 }
 
