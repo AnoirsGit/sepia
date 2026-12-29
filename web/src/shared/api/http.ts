@@ -24,7 +24,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
       stage: body.stage,
     })
   }
-  return (await res.json()) as T
+  // «Сделано, сказать нечего» (звезда, «Убрать», удаление места) приходит без тела: разбирать его как JSON — получить ошибку на удаче.
+  return (res.status === 204 ? undefined : await res.json()) as T
 }
 
 const json = (body: unknown): RequestInit => ({
@@ -33,12 +34,16 @@ const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-// Все типы событий: именованные SSE-события не попадают в onmessage, их нужно слушать по имени.
-const EVENT_TYPES: RunEvent['type'][] = [
-  'run.queued', 'run.claimed', 'run.waiting_comfy', 'run.comfy_back', 'run.waiting_memory', 'run.memory_back', 'run.reclaimed', 'run.planned', 'step.cancelled', 'step.submitted', 'step.progress', 'step.succeeded',
-  'step.failed', 'step.skipped', 'step.unknown', 'step.reconciled', 'run.waiting_approval', 'run.approved', 'approval.granted', 'approval.used',
-  'run.cancel_requested', 'run.cancelled', 'run.succeeded', 'run.failed',
-]
+// Все типы событий: именованные SSE-события не попадают в onmessage, их нужно слушать по имени. Записаны ключами нарочно:
+// появится в контракте новый тип — здесь не сойдутся типы, а не молча пропадут события.
+const EVENTS: Record<RunEvent['type'], true> = {
+  'run.queued': true, 'run.claimed': true, 'run.waiting_comfy': true, 'run.comfy_back': true, 'run.waiting_memory': true, 'run.memory_back': true,
+  'run.reclaimed': true, 'run.planned': true, 'run.waiting_approval': true, 'run.approved': true, 'approval.granted': true, 'approval.used': true,
+  'run.cancel_requested': true, 'run.cancelled': true, 'run.succeeded': true, 'run.failed': true,
+  'step.submitted': true, 'step.waiting_lock': true, 'step.cooling': true, 'step.cooled': true, 'step.started': true, 'step.progress': true,
+  'step.succeeded': true, 'step.failed': true, 'step.skipped': true, 'step.unknown': true, 'step.reconciled': true, 'step.cancelled': true,
+}
+const EVENT_TYPES = Object.keys(EVENTS)
 
 export function createHttpApi(): Api {
   return {

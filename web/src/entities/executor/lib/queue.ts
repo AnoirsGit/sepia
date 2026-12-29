@@ -19,6 +19,8 @@ export interface QueueView {
   next: NextRun[]
   /** Дороже лимита: в очередь встанут после согласия, поэтому никого не держат. */
   asking: Run[]
+  /** Свои задачи, чей прогон убран из «Работ»: в списке его нет, а карту он занимает. */
+  unlisted: ComfyJob[]
   /** Задачи ComfyUI, которые поставила не sepia. */
   foreign: { running: ComfyJob[]; pending: ComfyJob[] }
   /** Когда дойдёт до задания, поставленного сейчас. null — сказать нечего. */
@@ -53,6 +55,8 @@ export function queueOf({ runs, pipelines, ex, queue, now }: { runs: Run[]; pipe
   const alien = (j: ComfyJob) => j.source !== 'sepia'
   const foreign = { running: (queue?.running ?? []).filter(alien), pending: (queue?.pending ?? []).filter(alien) }
 
+  const unlisted = (queue?.running ?? []).filter((j) => !alien(j) && !runs.some((r) => r.id === j.runId))
+
   const active = runs.filter((r) => isActive(r.status)).map((run): ActiveRun => {
     const percent = queue?.running.find((j) => j.runId === run.id)?.progress?.percent ?? null
     return { run, percent, done: run.steps ? Math.min(100, Math.round(((run.doneSteps + (percent ?? 0) / 100) / run.steps) * 100)) : 0, left: runLeft(run, pipe(run), percent) }
@@ -63,6 +67,7 @@ export function queueOf({ runs, pipelines, ex, queue, now }: { runs: Run[]; pipe
   let atLeast = false
   let why: string | null = null
   if (foreign.running.length || foreign.pending.length) { atLeast = true; why = 'в ComfyUI стоят задачи не из sepia, и сколько они займут, неизвестно' }
+  if (unlisted.length) { atLeast = true; why = 'карта считает прогон, который убран из «Работ»' }
   if (ex?.state === 'starting' || ex?.state === 'sleeping') { atLeast = true; why = 'сначала должен запуститься ComfyUI' }
   if (!ex) { at = null; why = 'пока неизвестно, что с картой' }
   if (ex?.state === 'failed') { at = null; why = 'карта не запускается' }
@@ -81,7 +86,7 @@ export function queueOf({ runs, pipelines, ex, queue, now }: { runs: Run[]; pipe
     add(takes)
     return { run, takes, startAt }
   })
-  return { active, next, asking: runs.filter((r) => r.status === 'waiting_approval'), foreign, freeAt: at, atLeast, why }
+  return { active, next, unlisted, asking: runs.filter((r) => r.status === 'waiting_approval'), foreign, freeAt: at, atLeast, why }
 }
 
 /** «≈ 20:47», «завтра ≈ 03:10», «не раньше 20:47». */

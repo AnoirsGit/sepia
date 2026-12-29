@@ -23,14 +23,14 @@ describe('работы: из готовых шагов', () => {
   it('работа — готовый шаг: имя файла у человека, чем сделано, превью; остальное не попадает', () => {
     const w = make(run('r', 'style-edit', [step(1, { variant: 'oil', starred: true }), step(2, { status: 'failed', result: null }), step(3, { status: 'submitted', result: null })], { vary: { param: 'preset', values: ['oil'] } }))
     expect(w).toHaveLength(1)
-    expect(w[0]).toMatchObject({ id: 'r:1', runId: 'r', seq: 1, row: 'u-1.png', cid: 'oil', kind: 'image', title: 'cafe.png', how: 'Масло', task: 'restyle', thumb: '/t/r1.png', root: 'outputs', path: 'r1.png', width: 800, height: 600, starred: true, item: 'u-1.png' })
+    expect(w[0]).toMatchObject({ id: 'r:1', runId: 'r', seq: 1, row: 'u-1.png', kind: 'image', title: 'cafe.png', how: 'Масло', task: 'restyle', thumb: '/t/r1.png', root: 'outputs', path: 'r1.png', width: 800, height: 600, starred: true, item: 'u-1.png' })
   })
   it('«результат» ничего не говорит — вместо него пусто: подпишет задача', () => {
     expect(make(run('r', 'style-edit', [step(1)]))[0]!.how).toBe('')
   })
   it('сиды: имя — файл товара, сравнивать «по файлу» нечем', () => {
     const w = make(run('r', 'scene', [step(1, { item: 42 })], { params: { image: 'u-1.png' } }))
-    expect(w[0]).toMatchObject({ title: 'cafe.png', how: 'сид 42', row: 'r', cid: 'step-1', item: null, task: 'product-scene' })
+    expect(w[0]).toMatchObject({ title: 'cafe.png', how: 'сид 42', row: 'r', item: null, task: 'product-scene' })
   })
   it('без файла на входе: имя из описания, а нет его — имя файла результата', () => {
     const one = (film: string) => make(run('r', 'film', [step(1, { item: null, result: res('x/film-1.mp4', { kind: 'video', seconds: 90 }) })], { params: { film } }))[0]!

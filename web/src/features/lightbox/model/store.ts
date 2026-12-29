@@ -2,9 +2,14 @@ import { create } from 'zustand'
 import type { LbPos } from '../lib/nav'
 
 export interface LbCandidate {
+  /** Какой это вариант: «Акварель», `orig`. По нему листают один стиль по всем файлам, поэтому у двух картинок он бывает общим. */
   id: string
+  /** Чем эта картинка отличается от всех остальных. Нет — хватает `id`. */
+  key?: string
   label: string
   url: string
+  /** Маленькая картинка для списка вариантов; нет — берём сам файл. */
+  thumb?: string | null
   kind: 'image' | 'video'
   path?: string | null
   gpuSeconds?: number | null
@@ -31,9 +36,11 @@ export const useLightbox = create<LbState>((set) => ({
   setPos: (pos) => set({ pos }),
 }))
 
-/** Открыть просмотр на варианте с заданным id (если такого нет — на первом). */
-export function openAt(files: LbFile[], fileName: string, candId: string): void {
+export const lbKey = (c: LbCandidate): string => c.key ?? c.id
+
+/** Открыть просмотр на заданной картинке — по `key`, а где его нет, по `id`. Такой нет — на первой. */
+export function openAt(files: LbFile[], fileName: string, key: string): void {
   const file = Math.max(0, files.findIndex((f) => f.name === fileName))
-  const cand = Math.max(0, files[file]?.candidates.findIndex((c) => c.id === candId) ?? 0)
+  const cand = Math.max(0, files[file]?.candidates.findIndex((c) => lbKey(c) === key) ?? 0)
   useLightbox.getState().open(files, { file, cand })
 }

@@ -14,7 +14,7 @@ export const styleKey = (pipelineId: string, preset: string) => `${pipelineId}:$
  */
 export function coversOf(
   details: RunDetail[], pipelines: Pipeline[],
-  urls: { original: (name: string) => string; result: (r: NonNullable<Step['result']>) => string },
+  urls: { original: (name: string, kind: 'image' | 'video') => string; result: (r: NonNullable<Step['result']>) => string },
 ): Covers {
   const tasks: Record<string, Cover & { starred: boolean }> = {}
   const styles: Record<string, Cover & { starred: boolean }> = {}
@@ -30,7 +30,7 @@ export function coversOf(
       const r = s.result
       if (s.status !== 'succeeded' || !r || (r.kind !== 'image' && r.kind !== 'video')) continue
       const input = !media ? null : p.each?.param === media.name ? s.item : run.params[media.name]
-      const c = { before: input != null ? urls.original(String(input)) : null, after: urls.result(r), kind: r.kind, starred: s.starred }
+      const c = { before: input != null ? urls.original(String(input), r.kind) : null, after: urls.result(r), kind: r.kind, starred: s.starred }
       put(tasks, p.task ?? 'other', c)
       const preset = run.vary?.param === 'preset' ? s.variant : run.params.preset
       if (preset != null) put(styles, styleKey(p.id, String(preset)), c)

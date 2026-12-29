@@ -12,9 +12,8 @@ export interface Work {
   id: string // `<прогон>:<шаг>`, у файла ComfyUI — `fs:comfy/…`; он же ключ плитки
   runId: string | null // null — сделано в самом ComfyUI
   seq: number | null
-  /** Какой ряд и какой вариант ленты это (см. `buildRows`): так просмотр открывается на той же картинке. */
+  /** Какой ряд ленты это (см. `buildRows`): в просмотре рядом лежат остальные варианты того же ряда. */
   row: string
-  cid: string
   item: string | null // исходный файл, если прогон делился на шаги по файлам: по нему работает «сравнение по файлу»
   kind: Media['kind']
   title: string // имя файла у человека; у звука и текста — сама строка
@@ -73,7 +72,7 @@ export function worksOf(details: RunDetail[], pipelines: Pipeline[], thumbUrl: (
       const how = howOf(s, d, p, each)
       const title = own || common || base(r.path)
       return [{
-        id: t.id, runId: run.id, seq: s.seq, row: row.name, cid: t.cid, item: byFile && s.item != null ? String(s.item) : null,
+        id: t.id, runId: run.id, seq: s.seq, row: row.name, item: byFile && s.item != null ? String(s.item) : null,
         kind: r.kind, title, how, task: p?.task ?? 'other', url: r.url, thumb: thumbUrl(r), root: r.root ?? 'outputs', path: r.path,
         width: r.width, height: r.height, seconds: r.seconds, text: r.text ?? null, starred: !!s.starred, at: s.updatedAt,
         find: plain([title, r.path, how, p?.title, ...prompts].filter(Boolean).join('\n')),
@@ -86,7 +85,7 @@ export function worksOf(details: RunDetail[], pipelines: Pipeline[], thumbUrl: (
 /** Файлы, которые сделал сам ComfyUI: звезды и прогона у них нет, остальное — те же плитки. */
 export function comfyWorks(batches: ComfyBatch[]): Work[] {
   return newDaysFirst(batches.flatMap((b) => b.items.map((i): Work => ({
-    id: i.fsItem, runId: null, seq: null, row: i.fsItem, cid: i.fsItem, item: null, kind: i.kind, title: i.name, how: i.folder, task: null,
+    id: i.fsItem, runId: null, seq: null, row: i.fsItem, item: null, kind: i.kind, title: i.name, how: i.folder, task: null,
     url: i.file, thumb: i.thumb, root: 'comfy', path: `${i.folder ? `${i.folder}/` : ''}${i.name}`,
     width: i.width ?? null, height: i.height ?? null, seconds: null, text: null, starred: null, at: i.mtime, find: plain(`${i.folder}/${i.name}`),
   }))))

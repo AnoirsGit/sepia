@@ -12,15 +12,19 @@ interface HistoryState {
   load: () => Promise<void>
 }
 
+// Обложки просят сразу и меню, и страница: сто прогонов с шагами — один запрос, а не два.
+let going: Promise<void> | null = null
+
 /**
  * Прошлые прогоны глубже ленты: из них берутся «Работы» и обложки задач и стилей. Читается по просьбе экрана, а не по
  * таймеру: свежее всё равно приходит в ленту (`useRuns`), склеивает их `withFeed`.
  */
 export const useHistory = create<HistoryState>((set) => ({
   list: [], loaded: false, error: null,
-  async load() {
-    try { set({ list: await api.recentRuns(HISTORY_LIMIT), loaded: true, error: null }) } catch (e) { set({ error: errorText(e), loaded: true }) }
-  },
+  load: () => (going ??= api.recentRuns(HISTORY_LIMIT).then(
+    (list) => set({ list, loaded: true, error: null }),
+    (e) => set({ error: errorText(e), loaded: true }),
+  ).finally(() => { going = null })),
 }))
 
 /** История вместе с лентой: у прогона из ленты состояние свежее, повторов нет, новые сверху. */

@@ -6,9 +6,9 @@ import video from '@pipelines/upscale-video/pipeline.json'
 import scene from '@pipelines/product-scene/pipeline.json'
 import banner from '@pipelines/brand-banner/pipeline.json'
 import film from '@pipelines/film/pipeline.json'
-import { repeatPath } from '@/entities/pipeline/lib/media'
-import { accepts, draftFromRun, emptyDraft, needsStyle, pickedStyles, requestOf, withUploads } from './composer'
-import { selectPreset, setPresetVary } from '@/features/new-run/model/request'
+import { accepts, repeatPath } from '@/entities/pipeline/lib/media'
+import { chooseStyles, draftFromRun, emptyDraft, needsStyle, pickedStyles, requestOf, withUploads } from './composer'
+import { editValue, selectPreset, setPresetVary } from '@/features/new-run/model/request'
 
 const S = styleEdit as unknown as Pipeline
 const U = upscale as unknown as Pipeline
@@ -41,6 +41,19 @@ describe('черновик задания', () => {
     const one = selectPreset(S, d, 'anime')
     expect(requestOf(S, one).params.preset).toBe('anime')
     expect(requestOf(S, one).vary).toBeUndefined()
+  })
+  it('снятый стиль уходит вместе со своими словами, а правка человека остаётся', () => {
+    const d = withUploads(S, emptyDraft(S), [up('a.png')])
+    const base = d.values.prompt
+    const one = chooseStyles(S, d, ['anime'])
+    expect(one.values.prompt).not.toBe(base)
+    const off = chooseStyles(S, one, [])
+    expect(off.values.prompt).toBe(base)
+    expect(needsStyle(S, off)).toBe(true) // кнопка снова просит стиль, а не запускает снятый
+    // Через сравнение — то же: сняли оба, и слова первого не остались.
+    expect(chooseStyles(S, chooseStyles(S, one, ['anime', 'oil']), []).values.prompt).toBe(base)
+    const own = editValue(S, one, 'prompt', 'мой текст')
+    expect(chooseStyles(S, own, []).values.prompt).toBe('мой текст')
   })
   it('«повторить»: файлы под человеческими именами и прежние настройки', () => {
     const run = { pipelineId: 'style-edit', items: ['u1.png'], itemNames: { 'u1.png': 'cafe.png' }, params: { preset: 'oil' }, vary: null, save: { dir: 'клиент' } } as unknown as Run

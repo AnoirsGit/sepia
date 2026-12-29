@@ -1,6 +1,6 @@
 // Состояние карты словами — чистая логика: слово + причина + цвет из строки исполнителя. Слова — из docs/ui.md.
 import { needsCard } from '@tasks'
-import type { Executor, GpuStatus, Pipeline, Run } from '@contract'
+import type { ComfyJob, Executor, GpuStatus, Pipeline, Run } from '@contract'
 import { isActive } from '@/entities/run/lib/status'
 import type { Tone } from '@/shared/ui/StateBadge'
 import { formatGb } from '@/shared/lib/format'
@@ -27,21 +27,26 @@ export const clockText = (iso: string): string => new Date(iso).toLocaleTimeStri
 
 const HOLD_PREFIX = /^пауза до \d\d:\d\d( · )?/
 
-/** Чем занята карта: своим заданием, чужой задачей ComfyUI или ничем. */
-export type Busy = 'mine' | 'foreign' | 'none'
+/** Чем занята карта: своим заданием, чужой задачей ComfyUI, чем-то (чьё — ещё не узнали) или ничем. */
+export type Busy = 'mine' | 'foreign' | 'some' | 'none'
 
-/** `comfyRunning` — сколько задач считает ComfyUI: если своих среди идущих нет, значит, считает не наше. */
-export function busyOf(runs: Array<Pick<Run, 'status' | 'pipelineId'>>, pipelines: Pipeline[], comfyRunning: number): Busy {
+/**
+ * `comfyRunning` — сколько задач считает ComfyUI. Своего прогона среди последних нет — это ещё не чужая задача: свой мог
+ * уехать из короткой ленты или его убрали из «Работ». Чья она, знает только очередь ComfyUI (`jobs`); null — не спросили.
+ */
+export function busyOf(runs: Array<Pick<Run, 'status' | 'pipelineId'>>, pipelines: Pipeline[], comfyRunning: number, jobs: ComfyJob[] | null): Busy {
   const onCard = (id: string) => { const p = pipelines.find((x) => x.id === id); return !p || needsCard(p) }
   if (runs.some((r) => isActive(r.status) && onCard(r.pipelineId))) return 'mine'
-  return comfyRunning > 0 ? 'foreign' : 'none'
+  if (comfyRunning === 0) return 'none'
+  if (!jobs?.length) return 'some'
+  return jobs.some((j) => j.source === 'sepia') ? 'mine' : 'foreign'
 }
 
 /** `busy` не знаем — «работает»; знаем — говорим прямо: «считает», «свободна», «занята не нами». */
 export function stripOf(ex: Executor | null, nowMs: number, error: string | null = null, busy?: Busy): Strip {
   const make = (word: string, detail: string, tone: Tone, pulse = false): Strip => ({ word, detail, tone, pulse, line: detail ? `${word} · ${detail}` : word })
   const alive = (detail: string): Strip =>
-    busy === 'mine' ? make('считает', detail, 'running', true) : busy === 'foreign' ? make('занята не нами', detail, 'cancelling') : make(busy ? 'свободна' : 'работает', detail, 'ok')
+    busy === 'mine' ? make('считает', detail, 'running', true) : busy === 'foreign' ? make('занята не нами', detail, 'cancelling') : make(busy === 'none' ? 'свободна' : 'работает', detail, 'ok')
   if (!ex) return error ? make('нет связи', 'с сервисом sepia', 'fail') : make('проверяю карту…', '', 'stopped')
   switch (ex.state) {
     case 'ready': {
@@ -56,7 +61,7 @@ export function stripOf(ex: Executor | null, nowMs: number, error: string | null
       return make(until ? `пауза до ${until}` : 'пауза', rest === ex.reason && !until ? ex.reason : rest, 'approval')
     }
     case 'external':
-      return ex.reason === 'занят не нами' && busy !== 'mine' ? make('занята не нами', 'ComfyUI запущен вручную', 'cancelling') : alive(ex.reason)
+      return ex.reason === 'занят не нами' && busy !== 'mine' && busy !== 'some' ? make('занята не нами', 'ComfyUI запущен вручную', 'cancelling') : alive(ex.reason)
     case 'failed': return make('не запускается', ex.reason.replace(/^ComfyUI не запускается: /, ''), 'fail')
     case 'offline': return make('не в сети', ex.reason, 'stopped')
   }
@@ -70,6 +75,7 @@ export function cardHelp(ex: Executor | null, busy: Busy, error: string | null =
     case 'ready':
     case 'external':
       if (busy === 'mine') return 'Новые задания встают в очередь и идут по порядку.'
+      if (busy === 'some') return 'Карта что-то считает. Новые задания начнутся, как только она освободится.'
       return busy === 'foreign' ? 'В ComfyUI идёт задача, запущенная не из sepia. Свои задания начнутся после неё: чужое sepia не трогает.' : 'Новое задание начнётся сразу.'
     case 'starting': return 'Запускается ComfyUI. Задания начнутся, как только он ответит.'
     case 'sleeping': return 'ComfyUI выключен, память карты свободна. Появится задание — запустится сам.'

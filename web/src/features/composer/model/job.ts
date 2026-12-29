@@ -36,6 +36,14 @@ export function addFiles(have: Upload[], got: Upload[]): { files: Upload[]; note
   return { files: mergePicked(have, got).list, note: null, error: null }
 }
 
+/** Что не загрузилось и почему. Причина обычно одна на всех — её и говорим, а файлы называем: первые три, остальные числом. */
+export function lostFiles(bad: Array<{ name: string; why: string }>): string | null {
+  if (!bad.length) return null
+  const names = bad.slice(0, 3).map((b) => `«${b.name}»`).join(', ')
+  const rest = bad.length > 3 ? ` и ещё ${bad.length - 3}` : ''
+  return `${bad.length === 1 ? 'Не загрузился' : 'Не загрузились'} ${names}${rest}. ${[...new Set(bad.map((b) => b.why))].join(' ')}`
+}
+
 /**
  * Куда идти, когда появились файлы. Задача их берёт — остаёмся. Не берёт — в парную с тем же глаголом («Увеличить» есть
  * и у фото, и у видео). Для таких файлов задача всего одна — она и есть ответ. Иначе null: пусть человек выберет из списка.
@@ -70,7 +78,7 @@ export interface GoInput {
   sending: boolean
   again: boolean // ровно это задание уже поставлено
 }
-export interface Go { label: string; price?: string; enabled: boolean }
+export interface Go { label: string; price?: string; enabled: boolean; /** Что сделает нажатие: запуск или ещё одна попытка узнать цену. */ act?: 'quote' }
 
 /**
  * Что написано на кнопке запуска. Она же — подсказка: пока чего-то не хватает, кнопка называет ровно один следующий шаг,
@@ -83,6 +91,7 @@ export function goOf(s: GoInput): Go {
   if (s.needStyle) return wait('Выбери стиль')
   if (s.missing.length) return wait(`Заполни: ${s.missing[0]}`)
   if (s.blocked) return wait('Запустить не выйдет')
-  if (!s.quoted) return wait(s.quoteError ? 'Цена не посчиталась' : 'Считаю цену…')
-  return { label: s.over ? 'Разрешить и запустить' : s.again ? 'Поставить ещё раз' : s.verb, price: s.price, enabled: true }
+  if (!s.quoted) return s.quoteError ? { label: 'Посчитать цену ещё раз', enabled: true, act: 'quote' } : wait('Считаю цену…')
+  // «Ещё раз» важнее «разрешить»: задание уже стоит, и кнопка, не изменившаяся после нажатия, звала бы нажать её снова.
+  return { label: s.again ? 'Поставить ещё раз' : s.over ? 'Разрешить и запустить' : s.verb, price: s.price, enabled: true }
 }

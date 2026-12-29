@@ -1,4 +1,4 @@
-import type { Api } from '@contract'
+import type { Api, Step } from '@contract'
 import { apiMode, stages } from './stages'
 import { createMockApi } from './mock'
 import { createHttpApi } from './http'
@@ -27,6 +27,16 @@ const pick = <K extends keyof Api>(k: K): Api => (apiMode === 'http' && stages[k
 export const originalUrl = (name: string): string =>
   name.startsWith('fs:') ? fsOriginalUrl(name) :
   apiMode === 'http' && stages.upload.live ? `/api/files/uploads/${encodeURIComponent(name)}` : mock.originalUrl(name)
+
+/** Тот же исходник для миниатюры: у файла с ПК сервер умеет маленькое превью, у загруженного — только сам файл. Для картинок. */
+export function inputThumb(name: string, size: 96 | 160 | 320 = 320): string {
+  const [root, ...rest] = name.startsWith('fs:') ? name.slice(3).split('/') : []
+  return root ? api.fsThumbUrl(root, rest.join('/'), size) : originalUrl(name)
+}
+
+/** Маленькое превью результата: плитке незачем тянуть 4K. null — превью нет: у подделки, у звука и текста. */
+export const resultThumb = (r: NonNullable<Step['result']>, size: 96 | 160 | 320 = 320): string | null =>
+  apiMode === 'http' && r.path && (r.kind === 'image' || r.kind === 'video') ? api.fsThumbUrl(r.root ?? 'outputs', r.path, size) : null
 
 /** Оригинал входа с ПК (`fs:<корень>/<путь>`): на сервере сам файл, на подделке — картинка из демо-папки. */
 function fsOriginalUrl(name: string): string {

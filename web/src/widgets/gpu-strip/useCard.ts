@@ -24,6 +24,11 @@ export function useCard() {
   const runs = useRuns((s) => s.runs)
   const pipelines = usePipelines((s) => s.pipelines)
   const now = useNow(ex?.state === 'starting' || ex?.state === 'held')
-  const busy = busyOf(runs, pipelines, gpu?.queueRunning ?? 0)
+  const jobs = useExecutor((s) => s.jobs)
+  const busy = busyOf(runs, pipelines, gpu?.queueRunning ?? 0, jobs)
+  // Карта занята, а своего прогона в ленте не видно — только тогда спрашиваем очередь, чья это задача. `gpu` новый на
+  // каждый опрос ленты: ответ не старше её.
+  const unclear = busyOf(runs, pipelines, gpu?.queueRunning ?? 0, null) === 'some'
+  useEffect(() => { if (unclear) void useExecutor.getState().lookJobs() }, [unclear, gpu])
   return { ex, gpu, busy, strip: stripOf(ex, now, error, busy), help: cardHelp(ex, busy, error), memory: memoryOf(ex, gpu) }
 }

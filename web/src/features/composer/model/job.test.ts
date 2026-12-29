@@ -7,7 +7,7 @@ import krea from '@pipelines/krea2-i2i/pipeline.json'
 import scene from '@pipelines/product-scene/pipeline.json'
 import upscale from '@pipelines/upscale/pipeline.json'
 import video from '@pipelines/upscale-video/pipeline.json'
-import { addFiles, fitFiles, goOf, mainFields, taskForFiles, type GoInput } from './job'
+import { addFiles, fitFiles, goOf, lostFiles, mainFields, taskForFiles, type GoInput } from './job'
 
 const P = [upscale, video, krea, scene, banner, film] as unknown as Pipeline[]
 const { tasks } = buildTasks(P)
@@ -60,6 +60,15 @@ describe('какие поля видны сразу', () => {
   })
 })
 
+describe('что не загрузилось', () => {
+  it('называет файлы, а одну и ту же причину говорит один раз', () => {
+    const why = 'Такое не беру.'
+    expect(lostFiles([])).toBeNull()
+    expect(lostFiles([{ name: 'a.txt', why }])).toBe('Не загрузился «a.txt». Такое не беру.')
+    expect(lostFiles(['a', 'b', 'c', 'd', 'e'].map((name) => ({ name, why })))).toBe('Не загрузились «a», «b», «c» и ещё 2. Такое не беру.')
+  })
+})
+
 describe('кнопка запуска', () => {
   const base: GoInput = { verb: 'Увеличить', needs: 'image', files: 1, needStyle: false, missing: [], blocked: null, quoted: true, quoteError: null, price: '~36 с', over: false, sending: false, again: false }
   it('говорит, чего ждёт, — по порядку сверху вниз', () => {
@@ -69,13 +78,14 @@ describe('кнопка запуска', () => {
     expect(goOf({ ...base, missing: ['Сцена'] }).label).toBe('Заполни: Сцена')
     expect(goOf({ ...base, blocked: 'нет пайплайна' })).toEqual({ label: 'Запустить не выйдет', enabled: false })
     expect(goOf({ ...base, quoted: false })).toEqual({ label: 'Считаю цену…', enabled: false })
-    expect(goOf({ ...base, quoted: false, quoteError: 'связь' })).toEqual({ label: 'Цена не посчиталась', enabled: false })
+    expect(goOf({ ...base, quoted: false, quoteError: 'связь' })).toEqual({ label: 'Посчитать цену ещё раз', enabled: true, act: 'quote' })
   })
   it('готово — глагол и цена; дороже лимита — «Разрешить»; то же самое ещё раз — честно говорит', () => {
     expect(goOf(base)).toEqual({ label: 'Увеличить', price: '~36 с', enabled: true })
     expect(goOf({ ...base, needs: null, files: 0 }).enabled).toBe(true)
     expect(goOf({ ...base, over: true }).label).toBe('Разрешить и запустить')
     expect(goOf({ ...base, again: true }).label).toBe('Поставить ещё раз')
+    expect(goOf({ ...base, over: true, again: true }).label).toBe('Поставить ещё раз') // дорогое уже стоит — не звать разрешить его снова
     expect(goOf({ ...base, sending: true })).toEqual({ label: 'Ставлю в очередь…', enabled: false })
   })
 })

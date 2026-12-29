@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Executor, GpuStatus, Pipeline, Run } from '@contract'
+import type { ComfyJob, Executor, GpuStatus, Pipeline, Run } from '@contract'
 import { busyOf, cardHelp, controlsOf, deviceName, elapsedText, holdPresets, memoryOf, nextClock, parseClock, stripOf } from './strip'
 
 const ex = (p: Partial<Executor>): Executor => ({
@@ -58,11 +58,16 @@ describe('чем занята карта', () => {
   const run = (status: string, pipelineId = 'up') => ({ status, pipelineId }) as unknown as Run
   const P = [{ id: 'up' }, { id: 'cpu', runner: { kind: 'command', argv: [], ext: 'mp4', card: false } }] as unknown as Pipeline[]
   it('своё задание, чужая задача или ничего', () => {
-    expect(busyOf([run('running')], P, 1)).toBe('mine')
-    expect(busyOf([run('queued')], P, 1)).toBe('foreign')
-    expect(busyOf([run('queued'), run('succeeded')], P, 0)).toBe('none')
+    const job = (source: ComfyJob['source']): ComfyJob => ({ id: source, source, status: 'running', createdAt: null })
+    expect(busyOf([run('running')], P, 1, null)).toBe('mine')
+    expect(busyOf([run('queued')], P, 1, [job('чужая')])).toBe('foreign')
+    expect(busyOf([run('queued'), run('succeeded')], P, 0, null)).toBe('none')
+    // Свой прогон уехал из ленты или убран из «Работ»: чужим его не зовём, а пока не знаем — так и говорим.
+    expect(busyOf([], P, 1, [job('sepia')])).toBe('mine')
+    expect(busyOf([], P, 1, null)).toBe('some')
+    expect(stripOf(ex({}), NOW, null, 'some').word).toBe('работает')
   })
-  it('программа без карты идёт, а карта свободна', () => expect(busyOf([run('running', 'cpu')], P, 0)).toBe('none'))
+  it('программа без карты идёт, а карта свободна', () => expect(busyOf([run('running', 'cpu')], P, 0, null)).toBe('none'))
 })
 
 describe('память карты', () => {

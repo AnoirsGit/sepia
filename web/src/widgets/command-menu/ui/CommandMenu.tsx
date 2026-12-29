@@ -1,11 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { FEED_LIMIT, useRuns } from '@/entities/run/model/store'
 import { useTasks } from '@/entities/task/model/store'
 import { TaskIcon } from '@/entities/task/ui/TaskIcon'
 import { useLightbox } from '@/features/lightbox/model/store'
-import { useLayer } from '@/shared/lib/useLayer'
+import { afterLayers, useLayer } from '@/shared/lib/useLayer'
 import { IconClose, IconSearch } from '@/shared/ui/icons'
 import { buildCommands } from '../lib/commands'
 import { findCommands, isOpenKey, stepIndex, type Command } from '../lib/search'
@@ -23,8 +24,9 @@ export function CommandMenu({ pages }: { pages: Array<{ to: string; label: strin
       // Поверх просмотра на весь экран не открываемся: стрелки там листают картинки.
       if (!isOpenKey(e) || useLightbox.getState().isOpen) return
       e.preventDefault()
+      // Окно выбора под поиском осталось бы открытым и после перехода на другую страницу — закрываем его первым.
       if (open) hide()
-      else show()
+      else afterLayers(show)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -64,7 +66,8 @@ function Dialog({ pages, onClose }: { pages: Array<{ to: string; label: string }
     onClose()
   }
 
-  return (
+  // В body, а не в шапке: у шапки свой слой, и окна страницы легли бы поверх поиска.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex justify-center bg-black/50 p-3 md:pt-[12vh]" onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}>
       <div role="dialog" aria-modal="true" aria-label="Поиск" className="pop flex h-fit max-h-[min(76dvh,38rem)] w-full max-w-xl flex-col overflow-hidden">
         <div className="flex items-center gap-2.5 border-b border-line pl-4 pr-2 text-mute">
@@ -99,6 +102,7 @@ function Dialog({ pages, onClose }: { pages: Array<{ to: string; label: string }
           {shown.length === 0 && <li className="px-2.5 py-6 text-center text-[13px] text-mute">Ничего не нашлось. Ищу по задачам, моделям, страницам и последним {FEED_LIMIT} прогонам — остальные в «Работах».</li>}
         </ul>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

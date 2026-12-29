@@ -13,7 +13,7 @@ import { Notice, Panel } from '@/shared/ui/Panel'
 
 /** Сравнение по файлу: все результаты одного исходника — из любых прогонов и пайплайнов — как варианты. */
 export function FileComparePage() {
-  const name = decodeURIComponent(useParams().name ?? '')
+  const name = useParams().name ?? '' // роутер уже раскодировал: второй раз нельзя, «100%.png» на этом падало
   const [query] = useSearchParams()
   const [results, setResults] = useState<Array<{ run: Run; step: Step }> | null>(null)
   const [error, setError] = useState<string | null>(null)

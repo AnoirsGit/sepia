@@ -69,7 +69,7 @@ function Cell({ tile, orig, aspect, onOpen, onStar }: { tile: Tile; orig: Tile |
  * Таблица «файл × вариант» для блока прогона. Прокручивается по горизонтали внутри своей рамки, страница не ползёт;
  * первый столбец (оригинал с названием файла) приклеен слева, чтобы на телефоне было видно, чей это ряд.
  */
-export function ResultTable({ layout, limit, onOpen, onStar }: { layout: TableLayout; limit: number; onOpen: (file: string, cid: string) => void; onStar: (t: Tile) => void }) {
+export function ResultTable({ layout, limit, onOpen, onStar }: { layout: TableLayout; limit: number; onOpen: (file: string, tile: string) => void; onStar: (t: Tile) => void }) {
   const n = layout.cols.length + 1
   const head = 'px-1 pb-1 text-left text-[12px] font-normal text-mute'
   return (
@@ -88,14 +88,14 @@ export function ResultTable({ layout, limit, onOpen, onStar }: { layout: TableLa
             return (
               <tr key={r.name}>
                 <th scope="row" className="sticky left-0 z-10 bg-[var(--under)] p-0 pr-0 text-left align-top font-normal">
-                  <Cell tile={r.orig} orig={null} aspect={aspect} onOpen={() => onOpen(r.name, 'orig')} />
+                  <Cell tile={r.orig} orig={null} aspect={aspect} onOpen={() => onOpen(r.name, r.orig.id)} />
                   <div className="mt-1 truncate text-[12px] text-mute" title={r.title}>{r.title}</div>
                 </th>
                 {r.cells.map((t, i) => (
                   <td key={layout.cols[i]!.cid} className="p-0 align-top">
                     {t ? (
                       <>
-                        <Cell tile={t} orig={r.orig} aspect={aspect} onOpen={() => onOpen(r.name, t.cid)} onStar={t.seq !== null ? () => onStar(t) : undefined} />
+                        <Cell tile={t} orig={r.orig} aspect={aspect} onOpen={() => onOpen(r.name, t.id)} onStar={t.seq !== null ? () => onStar(t) : undefined} />
                         {t.gpuSeconds != null && <div className="mt-1 text-right text-[11px] text-mute">{formatDuration(t.gpuSeconds)}</div>}
                       </>
                     ) : <div className="rounded-md border border-dashed border-line text-center text-[12px] text-mute" style={{ aspectRatio: String(aspect) }} />}

@@ -13,7 +13,7 @@ import { api, errorText } from '@/shared/api'
 import { Page } from '@/shared/ui/Page'
 import { Notice, Panel, SectionTitle } from '@/shared/ui/Panel'
 import { toneBg } from '@/shared/ui/StateBadge'
-import { ActiveRow, AskingRow, ForeignRow, NextRow } from './ui/QueueRows'
+import { ActiveRow, AskingRow, ForeignRow, NextRow, UnlistedRow } from './ui/QueueRows'
 import { TechDetails } from './ui/TechDetails'
 
 /**
@@ -37,14 +37,14 @@ export function MapPage() {
   }, [pull])
 
   const now = Date.now()
-  const { active, next, asking, foreign, freeAt, atLeast, why } = queueOf({ runs: all ?? recent, pipelines, ex: card.ex, queue, now })
+  const { active, next, asking, foreign, unlisted, freeAt, atLeast, why } = queueOf({ runs: all ?? recent, pipelines, ex: card.ex, queue, now })
   const pipe = (r: Run) => pipelineById(pipelines, r.pipelineId)
   const label = (j: ComfyJob) => {
     if (j.source !== 'sepia') return 'задача ComfyUI'
     const r = (all ?? recent).find((x) => x.id === j.runId)
     return `${r?.pipelineId ?? 'прогон'} · шаг ${j.seq ?? '?'}`
   }
-  const idle = active.length === 0 && foreign.running.length === 0
+  const idle = active.length + foreign.running.length + unlisted.length === 0
   const changed = () => { void pull(); void useRuns.getState().refresh() }
 
   return (
@@ -74,6 +74,7 @@ export function MapPage() {
         ) : (
           <ul className="rows">
             {active.map((a) => <ActiveRow key={a.run.id} item={a} pipeline={pipe(a.run)} onChanged={changed} />)}
+            {unlisted.map((j) => <UnlistedRow key={j.id} job={j} />)}
             {foreign.running.map((j) => <ForeignRow key={j.id} job={j} />)}
           </ul>
         )}

@@ -16,7 +16,9 @@ interface JobState {
   note: string | null
   error: string | null
   sent: string | null // последнее поставленное задание целиком — чтобы второе нажатие не выглядело первым
+  asking: string[] // какие из поставленных прогонов ждут согласия на цену: в очереди их ещё нет
+  uploading: number // сколько порций файлов ещё едет на сервер: ушёл со страницы и вернулся — загрузка всё ещё идёт
   partial: string[] // поставленное из недошедшего набора: повторное нажатие досылает только остальное
 }
 
-export const useJobStore = create<JobState>(() => ({ files: [], picks: {}, drafts: {}, compare: false, fine: false, note: null, error: null, sent: null, partial: [] }))
+export const useJobStore = create<JobState>(() => ({ files: [], picks: {}, drafts: {}, compare: false, fine: false, note: null, error: null, sent: null, asking: [], uploading: 0, partial: [] }))

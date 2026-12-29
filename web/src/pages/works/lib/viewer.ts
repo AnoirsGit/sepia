@@ -3,7 +3,7 @@ import { buildRows, type Row } from '@/entities/run/lib/rows'
 import type { Work } from '@/entities/run/lib/works'
 import { rowsToLightbox } from '@/features/lightbox/lib/fromRows'
 import type { LbPos } from '@/features/lightbox/lib/nav'
-import type { LbFile } from '@/features/lightbox/model/store'
+import { lbKey, type LbFile } from '@/features/lightbox/model/store'
 
 const keyOf = (w: Work) => `${w.runId ?? ''}/${w.row}`
 
@@ -20,7 +20,7 @@ export function viewerOf(at: Work, shown: Work[], details: RunDetail[], pipeline
     if (files.has(key) || (w.kind !== 'image' && w.kind !== 'video')) continue
     if (!w.runId) {
       // Файл самого ComfyUI: только смотреть — ни оригинала, ни отметки у него нет.
-      files.set(key, { name: w.row, title: w.title, candidates: [{ id: w.cid, label: w.how || 'ComfyUI', url: w.url, kind: w.kind, path: w.path, media: w.width && w.height ? { width: w.width, height: w.height, bytes: null } : null, star: null }] })
+      files.set(key, { name: w.row, title: w.title, candidates: [{ id: w.id, thumb: w.thumb, label: w.how || 'ComfyUI', url: w.url, kind: w.kind, path: w.path, media: w.width && w.height ? { width: w.width, height: w.height, bytes: null } : null, star: null }] })
       continue
     }
     if (!rows.has(w.runId)) {
@@ -32,5 +32,5 @@ export function viewerOf(at: Work, shown: Work[], details: RunDetail[], pipeline
   }
   const file = Math.max(0, [...files.keys()].indexOf(keyOf(at)))
   const list = [...files.values()]
-  return { files: list, pos: { file, cand: Math.max(0, list[file]?.candidates.findIndex((c) => c.id === at.cid) ?? 0) } }
+  return { files: list, pos: { file, cand: Math.max(0, list[file]?.candidates.findIndex((c) => lbKey(c) === at.id) ?? 0) } }
 }

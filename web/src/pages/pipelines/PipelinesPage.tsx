@@ -12,13 +12,13 @@ import { cardsBySection, perRun } from './lib/cards'
 /** Каталог: что sepia умеет, готово ли это к работе и как начать. Выбирают модель на главном экране, здесь — смотрят. */
 export function PipelinesPage() {
   const { pipelines, loaded, error, load } = usePipelines()
-  const { tasks, loaded: tasksLoaded, load: loadTasks } = useTasks()
+  const { tasks, loaded: tasksLoaded, error: tasksError, load: loadTasks } = useTasks()
   useEffect(() => { void load(); void loadTasks() }, [load, loadTasks])
   const sections = useMemo(() => cardsBySection(pipelines, tasks), [pipelines, tasks])
   return (
     <Page title="Пайплайны" note="Готовые рецепты для видеокарты: что умеет каждый, сколько занимает и всё ли для него на месте.">
-      {error && <Notice tone="error">{error}</Notice>}
-      {(!loaded || !tasksLoaded) && <p className="text-mute">Загружаю…</p>}
+      {(error ?? tasksError) && <Notice tone="error">{error ?? tasksError}</Notice>}
+      {!error && !tasksError && (!loaded || !tasksLoaded) && <p className="text-mute">Загружаю…</p>}
       {loaded && !error && pipelines.length === 0 && <Notice>Пайплайнов нет. Каждый — папка в «pipelines» рядом с сервером: добавь её и перезапусти сервер.</Notice>}
       {tasksLoaded && sections.map((s) => (
         <section key={s.id} className="mt-8 first:mt-0">

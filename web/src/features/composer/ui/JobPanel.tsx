@@ -21,7 +21,7 @@ import { TaskList } from './TaskList'
 export function JobPanel({ job, covers, ahead }: { job: Job; covers: Covers; /** сколько заданий уже стоит впереди */ ahead: number }) {
   const { task, pick, pipeline, draft, media, go } = job
   const notes = [job.note, job.fitNote].filter(Boolean)
-  const errors = [job.error, job.tasksError, job.blocked, job.quoteError].filter(Boolean)
+  const errors = [...new Set([job.error, job.tasksError, job.blocked, job.quoteError].filter(Boolean))]
   const messages = (notes.length > 0 || errors.length > 0) && (
     <div className="flex flex-col gap-1.5 text-[12px] leading-4">
       {errors.map((e) => <p key={e} role="alert" className="rounded-lg bg-st-fail/10 px-3 py-2 text-st-fail">{e}</p>)}
@@ -75,13 +75,18 @@ export function JobPanel({ job, covers, ahead }: { job: Job; covers: Covers; /**
         </div>
       </div>
       <footer className="border-t border-line bg-panel p-3 max-lg:sticky max-lg:bottom-0 max-lg:z-10" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}>
-        {job.over.length > 0 && (
+        {job.over.length > 0 && !job.placed && (
           <p role="status" className="pb-2 text-[12px] leading-4 text-st-cancelling">
             Дороже лимита: {job.over.map((o) => `${job.over.length > 1 ? `${o.name} — ` : ''}~${formatDuration(o.seconds)} при лимите ${formatDuration(o.budget)}`).join('; ')}. Нажмёшь — значит, согласен на эту цену.
           </p>
         )}
         {job.runs.length > 0 && job.skipped.length > 0 && <p className="pb-2 text-[12px] leading-4 text-mute">Не пойдут: {job.skipped.join('; ')}.</p>}
-        {job.placed && <p role="status" className="flex items-center gap-1.5 pb-2 text-[13px]"><span className="grid size-4 place-items-center rounded-full bg-st-ok text-panel"><IconCheck size={10} /></span>Задание в очереди: результат появится <span className="max-lg:hidden">справа</span><span className="lg:hidden">ниже</span></p>}
+        {job.placed && job.asking.length > 0 && (
+          <p role="status" className="pb-2 text-[13px] leading-5 text-st-approval">
+            Цена выросла — задание ждёт твоего согласия. <Link to={job.asking.length === 1 ? `/runs/${job.asking[0]}` : '/map'} className="underline underline-offset-4">Посмотреть и разрешить</Link>
+          </p>
+        )}
+        {job.placed && job.asking.length === 0 && <p role="status" className="flex items-center gap-1.5 pb-2 text-[13px]"><span className="grid size-4 place-items-center rounded-full bg-st-ok text-panel"><IconCheck size={10} /></span>Задание в очереди: результат появится <span className="max-lg:hidden">справа</span><span className="lg:hidden">ниже</span></p>}
         <button type="button" disabled={!go.enabled} onClick={() => void job.launch()} className="btn-go">
           <span>{go.label}</span>
           {go.price && <span className="num font-normal opacity-75">{go.price}</span>}

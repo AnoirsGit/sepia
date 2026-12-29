@@ -3,10 +3,6 @@ import { familyOfName } from '@/shared/lib/family'
 import { familyFits, valueFits } from '@/features/new-run/model/models'
 import { buildRequest, defaultValues, loadSave, selectPreset, setPresetVary, type Draft } from '@/features/new-run/model/request'
 
-// Какие файлы ждёт пайплайн — общее с каталогом задач, поэтому живёт ниже, в entities. Кнопки «Что сделать» —
-// задачи каталога (шаг 6в), а не список пайплайнов: прежние «главные кнопки» и «Ещё» убраны.
-export { accepts, mediaParam } from '@/entities/pipeline/lib/media'
-
 export function emptyDraft(p: Pipeline): Draft {
   return { values: defaultValues(p), uploads: {}, seedCount: 1, vary: null, preset: null, loras: [], nodes: {}, save: loadSave(p.id) }
 }
@@ -56,6 +52,24 @@ export function withUploads(p: Pipeline, d: Draft, uploads: Upload[]): Draft {
 
 /** Выбранные стили черновика — для подсветки чипов. */
 export const pickedStyles = (d: Draft): string[] => (d.vary?.param === 'preset' ? d.vary.values : d.preset ? [d.preset] : [])
+
+/**
+ * Отметить стили: один — его значения ложатся в поля, несколько — сравнение, ни одного — стиля нет. Значения снятого
+ * стиля уходят вместе с ним: останься они в полях, «снятый» стиль всё равно рисовал бы, а кнопка звала бы запускать.
+ */
+export function chooseStyles(p: Pipeline, d: Draft, ids: string[]): Draft {
+  const values = { ...d.values }
+  const base = defaultValues(p)
+  for (const id of pickedStyles(d)) {
+    for (const [name, v] of Object.entries(p.presets?.find((x) => x.id === id)?.values ?? {})) {
+      if (values[name] !== v) continue // поле уже правил человек — это его слово, а не стиля
+      if (name in base) values[name] = base[name]!
+      else delete values[name]
+    }
+  }
+  const clean: Draft = { ...d, values, vary: d.vary?.param === 'preset' ? null : d.vary }
+  return ids.length > 1 ? setPresetVary(clean, ids) : selectPreset(p, clean, ids[0] ?? null)
+}
 
 /**
  * Нужен ли стиль, а он не выбран: у пайплайна есть пресеты, и без выбора запуск пошёл бы с «серыми» значениями по

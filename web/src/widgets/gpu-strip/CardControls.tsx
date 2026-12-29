@@ -6,6 +6,7 @@ import { controlsOf, holdPresets, parseClock } from '@/entities/executor/lib/str
 export function CardControls() {
   const ex = useExecutor((s) => s.executor)
   const busy = useExecutor((s) => s.busy)
+  const failed = useExecutor((s) => s.failed)
   const { start, hold, release } = useExecutor.getState()
   const [open, setOpen] = useState(false)
   const [custom, setCustom] = useState('')
@@ -19,6 +20,7 @@ export function CardControls() {
       {can.start && <button type="button" disabled={busy} onClick={() => void start()} title="Поднять ComfyUI сейчас, не дожидаясь задания" className="btn">Запустить</button>}
       {can.hold && <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="Отдать карту игре или другой программе: задания подождут" className="btn">Играю до …</button>}
       {can.release && <button type="button" disabled={busy} onClick={() => void release()} className="btn">Снять паузу</button>}
+      {failed && <p role="alert" className="w-full text-[13px] text-st-fail">Не получилось: {failed}</p>}
       {open && can.hold && (
         <div role="group" aria-label="До какого часа карта занята" className="w-full max-w-xs">
           <p className="pb-1 text-[12px] text-mute">Карта освободится, задания подождут.</p>

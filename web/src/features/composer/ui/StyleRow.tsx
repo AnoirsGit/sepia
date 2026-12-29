@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import type { Pipeline } from '@contract'
 import { styleKey, type Covers } from '@/entities/task/lib/covers'
-import { editValue, selectPreset, setPresetVary, type Draft } from '@/features/new-run/model/request'
+import { editValue, type Draft } from '@/features/new-run/model/request'
 import { countWord } from '@/shared/lib/format'
 import { BeforeAfter } from '@/shared/ui/BeforeAfter'
 import { IconBrush, IconCheck, IconChevronRight } from '@/shared/ui/icons'
 import { SideWindow } from '@/shared/ui/SideWindow'
-import { needsStyle, pickedStyles } from '../model/composer'
+import { chooseStyles, needsStyle, pickedStyles } from '../model/composer'
 
 /**
  * Строка «Стиль» и окно с картинками за ней. Отметил один — будет он, отметил несколько — каждый файл пройдёт через
@@ -25,7 +25,7 @@ export function StyleRow({ pipeline, draft, setDraft, covers }: { pipeline: Pipe
   const pictures = presets.some((p) => cover(p.id))
   const one = picked.length === 1 ? cover(picked[0]!) : undefined
 
-  const pick = (ids: string[]) => setDraft((d) => (ids.length > 1 ? setPresetVary(d, ids) : selectPreset(pipeline, { ...d, vary: d.vary?.param === 'preset' ? null : d.vary }, ids[0] ?? null)))
+  const pick = (ids: string[]) => setDraft((d) => chooseStyles(pipeline, d, ids))
   // Порядок — как в описании пайплайна: от него зависит порядок шагов и столбцов.
   const toggle = (id: string) => pick(presets.map((p) => p.id).filter((x) => (x === id ? !picked.includes(id) : picked.includes(x))))
 

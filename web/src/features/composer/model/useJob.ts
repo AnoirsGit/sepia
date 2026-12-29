@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import type { Upload } from '@contract'
 import { choiceOf, MODEL_PARAM } from '@tasks'
@@ -7,6 +7,7 @@ import { launchRun, overBudget } from '@/features/approve-run/lib/launch'
 import { parsePc } from '@/entities/comfy/lib/feed'
 import { mediaParam } from '@/entities/pipeline/lib/media'
 import { usePipelines } from '@/entities/pipeline/model/store'
+import { useRuns } from '@/entities/run/model/store'
 import { ABOUT } from '@/entities/task/lib/about'
 import { modelTitle } from '@/entities/task/lib/models'
 import { useTasks } from '@/entities/task/model/store'
@@ -17,20 +18,21 @@ import { useQuotes } from '@/features/new-run/model/useQuote'
 import { carryVariant } from '@/features/new-run/model/variants'
 import { fitPick, loadPick, pickOfRun, pickTask, primaryTarget, rememberPick, type TaskPick } from '@/features/task-pick/model/pick'
 import { countWord, formatDuration } from '@/shared/lib/format'
+import { afterLayers } from '@/shared/lib/useLayer'
 import { requestsFor, withTarget } from './compare'
 import { draftFromRun, loadLast, needsStyle, rememberLast, withUploads } from './composer'
-import { addFiles, fitFiles, goOf, taskForFiles } from './job'
+import { addFiles, fitFiles, goOf, lostFiles, taskForFiles } from './job'
 import { useJobStore } from './store'
 
 /** Панель задания: что выбрано, что получится, сколько стоит и что с этим можно сделать. Вид — в `ui/JobPanel`. */
 export function useJob(onCreated: () => void) {
   const pipelines = usePipelines((s) => s.pipelines)
+  const pipelinesError = usePipelines((s) => s.error)
   const { tasks, loaded, error: tasksError, load } = useTasks()
   useEffect(() => { void load() }, [load])
   const st = useJobStore()
   const set = useJobStore.setState
   const [params, setParams] = useSearchParams()
-  const [busy, setBusy] = useState(false)
   const [sending, setSending] = useState(false)
   const loraList = useLoras(ALL).list
 
@@ -109,19 +111,34 @@ export function useJob(onCreated: () => void) {
   }, [pcKey, pipelines, tasks])
 
   // ── Файлы ──
+  // Большой файл едет минуту, и за это время человек мог сменить задачу или уйти. Поэтому задачу смотрим в тот миг, когда
+  // файл доехал, а не когда его бросили; ушёл со страницы — null: файл ляжет в задание, но никого никуда не уведёт.
+  const here = useRef<{ task: string | null; go: typeof goTask } | null>(null)
+  useEffect(() => {
+    here.current = { task: task?.id ?? null, go: goTask }
+    return () => { here.current = null }
+  }, [task, goTask])
+
   const put = useCallback((got: Upload[]) => {
     const r = addFiles(useJobStore.getState().files, got)
     if (r.error || !r.files.length) { set({ error: r.error }); return }
     set({ files: r.files, note: r.note, error: null })
-    const now = task?.id ?? null
-    const next = taskForFiles(tasks, pipelines, now, r.files[0]!.kind)
-    if (next !== now) goTask(next, now !== null)
-  }, [task, tasks, pipelines, goTask, set])
+    const now = here.current?.task ?? null
+    const next = taskForFiles(useTasks.getState().tasks, usePipelines.getState().pipelines, now, r.files[0]!.kind)
+    // Открытое окно выбора — про прежнюю задачу: сначала закрываем его, потом меняем адрес.
+    if (here.current && next !== now) afterLayers(() => here.current?.go(next, now !== null))
+  }, [set])
 
   const take = useCallback(async (files: File[]) => {
     if (!files.length) return
-    setBusy(true); set({ error: null })
-    try { put((await Promise.all(files.map((f) => api.upload(f, f.name)))).flat()) } catch (e) { set({ error: errorText(e) }) } finally { setBusy(false) }
+    set((s) => ({ uploading: s.uploading + 1, error: null }))
+    const got = await Promise.allSettled(files.map((f) => api.upload(f, f.name)))
+    set((s) => ({ uploading: s.uploading - 1 }))
+    const good = got.flatMap((x) => (x.status === 'fulfilled' ? x.value : []))
+    if (good.length) put(good)
+    // Один негодный файл не отменяет остальные, но называем его по имени: молча пропавший файл и есть «непонятно».
+    const lost = lostFiles(files.flatMap((f, i) => { const x = got[i]!; return x.status === 'rejected' ? [{ name: f.name, why: errorText(x.reason) }] : [] }))
+    if (lost) set((s) => ({ error: [s.error, lost].filter(Boolean).join(' ') }))
   }, [put, set])
 
   const removeFile = (u: Upload) => set((s) => ({ files: s.files.filter((x) => x !== u), note: null }))
@@ -148,7 +165,7 @@ export function useJob(onCreated: () => void) {
   const plan = useMemo(() => (task && pick && pipeline && draft ? requestsFor([task], pipelines, pick, { pipeline, draft }, used, familyOf) : null), [task, pipelines, pick, pipeline, draft, used, familyOf])
   const runs = plan?.runs ?? []
   const key = JSON.stringify(runs.map((r) => r.req))
-  const { quotes, error: quoteError } = useQuotes(runs.map((r) => r.req))
+  const { quotes, error: quoteError, retry: requote } = useQuotes(runs.map((r) => r.req))
   const quoted = runs.length > 0 && quotes.length === runs.length
   const sum = (f: 'seconds' | 'wallSeconds' | 'steps') => quotes.reduce((s, q) => s + q[f], 0)
   const names = (ids: string[]) => ids.map((id) => { const m = task?.models.find((x) => x.id === id); return m ? modelTitle(m) : id }).join(', ')
@@ -156,6 +173,9 @@ export function useJob(onCreated: () => void) {
   const skipped = (plan?.skipped ?? []).map((s) => `${names(s.models)} — ${s.why}`)
   const media = pipeline ? mediaParam(pipeline) : undefined
   const cardless = quoted && sum('seconds') === 0
+  // Согласие дают на странице прогона: вернулся оттуда — просить второй раз не о чем.
+  const recent = useRuns((s) => s.runs)
+  const asking = st.asking.filter((id) => (recent.find((r) => r.id === id)?.status ?? 'waiting_approval') === 'waiting_approval')
 
   const go = goOf({
     verb: task ? ABOUT[task.id].verb : '',
@@ -179,21 +199,25 @@ export function useJob(onCreated: () => void) {
    */
   async function launch() {
     if (!go.enabled) return
+    if (go.act === 'quote') { requote(); return }
     setSending(true); set({ error: null, note: null })
-    const done = useJobStore.getState().partial
+    const { partial: done, asking: before } = useJobStore.getState()
     const sent = [...done]
+    const asking = done.length ? [...before] : []
     try {
       for (const [i, r] of runs.entries()) {
         const k = JSON.stringify(r.req)
         if (done.includes(k)) continue
-        await launchRun(api, r.req, quotes[i]!)
+        const run = await launchRun(api, r.req, quotes[i]!)
         sent.push(k)
+        // Цена могла вырасти, пока человек нажимал: такой прогон создан, но без нового «да» с места не сдвинется.
+        if (run.status === 'waiting_approval') asking.push(run.id)
       }
-      set({ sent: key, partial: [] })
+      set({ sent: key, asking, partial: [] })
       onCreated()
     } catch (e) {
       // Часть уже стоит в очереди: запоминаем какая, чтобы повторное нажатие не поставило её второй раз.
-      set({ partial: sent, error: sent.length ? `Поставлено ${sent.length} из ${runs.length}: ${errorText(e)} Нажми ещё раз — поставлю остальное.` : errorText(e) })
+      set({ partial: sent, asking, error: sent.length ? `Поставлено ${sent.length} из ${runs.length}: ${errorText(e)} Нажми ещё раз — поставлю остальное.` : errorText(e) })
       if (sent.length) onCreated()
     } finally {
       setSending(false)
@@ -201,12 +225,12 @@ export function useJob(onCreated: () => void) {
   }
 
   return {
-    tasks, pipelines, loading: !loaded, tasksError, task, pick, pipeline, draft, setDraft, target,
-    files: st.files, used, media, busy, put, take, removeFile, clearFiles,
+    tasks, pipelines, loading: !loaded, tasksError: tasksError ?? pipelinesError, task, pick, pipeline, draft, setDraft, target,
+    files: st.files, used, media, busy: st.uploading > 0, put, take, removeFile, clearFiles,
     compare: st.compare, setCompare, choose, goTask,
     fine: st.fine, setFine: (fine: boolean) => set({ fine }),
     note: st.note, fitNote, error: st.error,
-    placed: !sending && runs.length > 0 && st.sent === key, runs, go, formula, over, skipped, blocked: plan?.error ?? null, quoteError, launch,
+    placed: !sending && runs.length > 0 && st.sent === key, asking, runs, go, formula, over, skipped, blocked: plan?.error ?? null, quoteError, launch,
   }
 }
 export type Job = ReturnType<typeof useJob>

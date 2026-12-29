@@ -74,6 +74,19 @@ export function AskingRow({ run, pipeline }: { run: Run; pipeline: Pipeline | un
   )
 }
 
+/** Свой прогон, убранный из «Работ», ещё считается: в списках его нет, но карту он занимает, и открыть его можно. */
+export function UnlistedRow({ job }: { job: ComfyJob }) {
+  return (
+    <li className={ROW}>
+      <span className="min-w-0 flex-1 basis-60">
+        <span className="block text-[14px] font-medium">Задание, убранное из «Работ»</span>
+        <span className="num mt-0.5 block text-[13px] text-mute">{job.progress ? `${job.progress.percent}%` : 'ещё считается'}</span>
+      </span>
+      {job.runId && <Link to={`/runs/${job.runId}`} className="btn ml-auto">Открыть</Link>}
+    </li>
+  )
+}
+
 /** Чужая задача ComfyUI — серая и без кнопок (правило 8 контракта: чужое не трогаем). */
 export function ForeignRow({ job }: { job: ComfyJob }) {
   return (

@@ -123,7 +123,8 @@ export function RunDetailPage() {
         </div>
         {/* На узком экране «Стоп» уезжает вниз, под большой палец (см. плавающую панель ниже). */}
         <div className="flex flex-wrap items-center gap-2">
-          {finished && <Link to={repeatPath(run.id)} className="btn">Повторить с другими настройками</Link>}
+          {/* Команду клиента собрал не человек в форме: повторять её с этой страницы нечем. */}
+          {finished && !run.command && <Link to={repeatPath(run.id)} className="btn">Повторить с другими настройками</Link>}
           {/* Один файл — сам файл; несколько — архивом. */}
           {results.length > 0 && (
             <a href={results.length === 1 ? results[0]!.result!.url : api.zipUrl(run.id)} download className="btn"><IconDownload />{results.length === 1 ? 'Скачать' : 'Скачать всё'}</a>

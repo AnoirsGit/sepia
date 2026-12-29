@@ -24,14 +24,14 @@ export function RunRows({ detail, pipeline, size, collapseAfter }: { detail: Run
   const table = tableLayout(rows)
   return (
     <div className="flex flex-col gap-3">
-      {table && <ResultTable layout={table} limit={limit} onOpen={(file, cid) => openAt(files, file, cid)} onStar={(t) => void toggleStar(t.runId, t.seq!)} />}
+      {table && <ResultTable layout={table} limit={limit} onOpen={(file, id) => openAt(files, file, id)} onStar={(t) => void toggleStar(t.runId, t.seq!)} />}
       {!table && shown.map((row) => {
         const aspect = rowAspect(row.tiles)
         return (
           <div key={row.name}>
             {rows.length > 1 && <div className="mb-1 truncate text-[12px] text-mute">{row.title}</div>}
             <div className={size === 'page' ? 'flex flex-wrap gap-3 pb-2' : 'flex gap-2 overflow-x-auto pb-2'}>
-              {row.tiles.map((t) => <Preview key={t.id} tile={t} aspect={aspect} size={size} count={row.tiles.length} onOpen={() => openAt(files, row.name, t.cid)} onStar={t.seq !== null ? () => void toggleStar(t.runId, t.seq!) : undefined} />)}
+              {row.tiles.map((t) => <Preview key={t.id} tile={t} aspect={aspect} size={size} count={row.tiles.length} onOpen={() => openAt(files, row.name, t.id)} onStar={t.seq !== null ? () => void toggleStar(t.runId, t.seq!) : undefined} />)}
             </div>
           </div>
         )

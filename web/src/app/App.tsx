@@ -1,8 +1,9 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router'
 import { feedInterval, useRuns } from '@/entities/run/model/store'
 import { usePipelines } from '@/entities/pipeline/model/store'
 import { useExecutor } from '@/entities/executor/model/store'
+import { useTasks } from '@/entities/task/model/store'
 import { AppShell } from './AppShell'
 import { Page } from '@/shared/ui/Page'
 import { MapPage } from '@/pages/map/MapPage'
@@ -19,16 +20,19 @@ import { RunDetailPage } from '@/pages/run-detail/RunDetailPage'
 function Layout() {
   const refresh = useRuns((s) => s.refresh)
   const loadPipelines = usePipelines((s) => s.load)
+  const loadTasks = useTasks((s) => s.load)
   // Один опрос на всё приложение: карта и очередь читают одно и то же состояние.
   // Частота зависит от того, идёт ли что-то: раз в 2 с при работе, раз в 15 с в покое. Смена частоты пересоздаёт таймер,
   // поэтому только что поставленный прогон тут же переводит ленту на быстрый опрос.
   const interval = useRuns((s) => feedInterval(s.runs))
-  useEffect(() => { void loadPipelines() }, [loadPipelines])
+  // Пайплайны и задачи читаются один раз. Но если сервер в ту минуту не ответил, просим их вместе с лентой, пока не придут:
+  // иначе экран так и остался бы пустым до перезагрузки страницы.
+  const pull = useCallback(() => { void refresh(); void loadPipelines(); void loadTasks() }, [refresh, loadPipelines, loadTasks])
+  useEffect(pull, [pull])
   useEffect(() => {
-    void refresh()
-    const t = setInterval(() => void refresh(), interval)
+    const t = setInterval(pull, interval)
     return () => clearInterval(t)
-  }, [refresh, interval])
+  }, [pull, interval])
   // Состояние исполнителя — одна строка из базы: опрашиваем часто (3 с), чтобы «запускается… 0:23» не отставало.
   const refreshExecutor = useExecutor((s) => s.refresh)
   useEffect(() => {

@@ -42,6 +42,13 @@ describe('очередь', () => {
     expect(secs(v.freeAt)).toBe(85)
     expect(v.atLeast).toBe(false)
   })
+  it('свой прогон, убранный из «Работ», — не «ничего не считается» и не чужая задача', () => {
+    const v = of([run('a', {})], { queue: queue([job({ runId: 'hidden' })]) })
+    expect(v.unlisted.map((j) => j.runId)).toEqual(['hidden'])
+    expect(v.foreign.running).toEqual([])
+    expect(v.atLeast).toBe(true)
+    expect(of([run('a', { status: 'running' })], { queue: queue([job({ runId: 'a' })]) }).unlisted).toEqual([])
+  })
   it('ждущий согласия в очереди не стоит и никого не держит', () => {
     const v = of([run('ask', { status: 'waiting_approval' }), run('a', { position: 1 })])
     expect(v.asking.map((r) => r.id)).toEqual(['ask'])

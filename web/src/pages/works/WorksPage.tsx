@@ -9,7 +9,7 @@ import { HISTORY_LIMIT, useHistory, withFeed } from '@/entities/run/model/histor
 import { setStar, useRuns } from '@/entities/run/model/store'
 import { useTasks } from '@/entities/task/model/store'
 import { useLightbox } from '@/features/lightbox/model/store'
-import { api, isDemo, originalUrl } from '@/shared/api'
+import { api, originalUrl, resultThumb } from '@/shared/api'
 import { IconMinus, IconPlus, IconSearch } from '@/shared/ui/icons'
 import { Page } from '@/shared/ui/Page'
 import { Notice } from '@/shared/ui/Panel'
@@ -24,8 +24,7 @@ import { WorksNav } from './ui/WorksNav'
  */
 function thumbOf(r: NonNullable<Step['result']>): string | null {
   if (r.kind !== 'image' && r.kind !== 'video') return null
-  if (isDemo || !r.path) return r.kind === 'image' ? r.url : null
-  return api.fsThumbUrl(r.root ?? 'outputs', r.path, 320)
+  return resultThumb(r) ?? (r.kind === 'image' ? r.url : null)
 }
 
 const SIZE_KEY = 'sepia.works.size'

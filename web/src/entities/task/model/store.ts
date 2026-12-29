@@ -9,15 +9,14 @@ interface TState {
   load: () => Promise<void>
 }
 
+let going: Promise<void> | null = null
+
 /** Каталог «задача × модель» (`GET /tasks`, шаг 6в): кнопки «Что сделать» и строки «Модель» обеих форм. */
 export const useTasks = create<TState>((set, get) => ({
   tasks: [], loaded: false, error: null,
-  async load() {
-    if (get().loaded) return
-    try {
-      set({ tasks: await api.listTasks(), loaded: true, error: null })
-    } catch (e) {
-      set({ error: errorText(e), loaded: true })
-    }
-  },
+  // Просят сразу несколько экранов — запрос один. Не вышло — это не «загружено»: лента при следующем опросе попросит ещё раз.
+  load: () => get().loaded ? Promise.resolve() : (going ??= api.listTasks().then(
+    (tasks) => set({ tasks, loaded: true, error: null }),
+    (e) => set({ error: errorText(e) }),
+  ).finally(() => { going = null })),
 }))

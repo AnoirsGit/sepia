@@ -7,7 +7,7 @@ import { useTasks } from '@/entities/task/model/store'
 import { originalUrl } from '@/shared/api'
 import { useLayer } from '@/shared/lib/useLayer'
 import { IconClose, IconStar } from '@/shared/ui/icons'
-import { trapTab } from '../lib/focus'
+import { trapTab } from '@/shared/lib/focus'
 import { actionKey, downloadName, escLayer, keyOf, move, ORIGINAL, whereText, type LbKey } from '../lib/nav'
 import { comfyInfo, factRows, nextTasks, stepInfo } from '../lib/stepInfo'
 import { useLightbox, type LbCandidate, type LbFile } from '../model/store'
@@ -211,7 +211,7 @@ function Viewer({ file, cand }: { file: LbFile; cand: LbCandidate }) {
       <InfoPanel
         ref={panel} file={file} cand={cand} at={pos.cand} where={where} info={info} facts={facts} path={path} next={next}
         download={{ url: cand.url, name: downloadName(cand.path, file.title, cand.url) }}
-        runPath={runId && here !== `/runs/${runId}` ? `/runs/${runId}` : null} repeat={runId ? repeatPath(runId) : null}
+        runPath={runId && here !== `/runs/${runId}` ? `/runs/${runId}` : null} repeat={runId && !found?.run.command ? repeatPath(runId) : null}
         sheet={sheet} openText={text} onText={setText} onPick={(i) => setPos({ file: pos.file, cand: i })}
         onFile={files.length > 1 ? { up: toFile('up'), down: toFile('down') } : null}
         onStar={cand.star ? () => void flipStar() : null} onClose={close} onHide={hideSheet} onLeave={leave}

@@ -3,6 +3,7 @@ import type { RunDetail } from '@contract'
 import { api } from '@/shared/api'
 import { hideRunNow } from '@/entities/run/model/store'
 import { starredCount } from '@/entities/run/lib/rows'
+import { isFinished } from '@/entities/run/lib/status'
 import { IconMore } from '@/shared/ui/icons'
 
 const item = 'menu-item'
@@ -32,7 +33,10 @@ export function RunMenu({ detail, onHidden }: { detail: RunDetail; onHidden?: ()
         <div role="menu" className="pop absolute right-0 top-full z-20 mt-1 w-72 max-w-[calc(100vw-3rem)] p-1">
           {results ? <a role="menuitem" href={api.zipUrl(run.id)} className={item} download>Скачать всё (zip)</a> : <span className={`${item} !cursor-default !bg-transparent !text-mute`}>Скачать всё — результатов пока нет</span>}
           {stars > 0 ? <a role="menuitem" href={api.zipUrl(run.id, true)} className={item} download>Скачать отмеченное ({stars})</a> : <span className={`${item} !cursor-default !bg-transparent !text-mute`}>Скачать отмеченное — ничего не отмечено</span>}
-          {!ask ? (
+          {/* Идущий прогон не убираем: из списков он пропал бы, а карту занимал бы дальше — и остановить его было бы негде. */}
+          {!isFinished(run.status) ? (
+            <span className={`${item} !cursor-default !bg-transparent !text-mute`}>Убрать из работ — когда закончится</span>
+          ) : !ask ? (
             <button type="button" role="menuitem" onClick={() => setAsk(true)} className={`${item} !text-st-fail`}>Убрать из работ</button>
           ) : (
             <div className="mt-1 border-t border-line p-2.5 text-[13px]">

@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import type { Candidate } from '@/features/compare/lib/files'
 import { CompareViewer } from '@/features/compare/ui/CompareViewer'
 import { useSources } from '@/features/compare/model/useSources'
+import { inputThumb } from '@/shared/api'
 import { Page } from '@/shared/ui/Page'
 import { Notice, SectionTitle } from '@/shared/ui/Panel'
 import { IconUpload } from '@/shared/ui/icons'
@@ -114,7 +115,7 @@ function ReadyFiles() {
                 <Link to={`/compare/file/${encodeURIComponent(s.name)}`} className="row">
                   {s.kind === 'video'
                     ? <video src={`${s.url}#t=0.1`} muted preload="metadata" className="size-12 shrink-0 rounded-md bg-stage object-cover" />
-                    : <img src={s.url} alt="" className="size-12 shrink-0 rounded-md bg-stage object-cover" />}
+                    : <img src={inputThumb(s.name, 96)} alt="" className="size-12 shrink-0 rounded-md bg-stage object-cover" />}
                   <span className="min-w-0"><span className="block truncate text-[14px] font-medium">{s.title}</span><span className="num block text-[12px] text-mute">{countWord(s.results, 'результат', 'результата', 'результатов')} · {countWord(s.runs, 'прогон', 'прогона', 'прогонов')}</span></span>
                 </Link>
               </li>

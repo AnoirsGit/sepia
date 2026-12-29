@@ -1,6 +1,6 @@
 const CAN = 'a[href], button:not([disabled]), video[controls], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
-/** Tab ходит по кругу внутри просмотра: под ним — целая страница, и фокус, ушедший туда, просто пропал бы из виду. */
+/** Tab ходит по кругу внутри окна: под ним — целая страница, и фокус, ушедший туда, просто пропал бы из виду. */
 export function trapTab(e: KeyboardEvent, root: HTMLElement): void {
   const list = [...root.querySelectorAll<HTMLElement>(CAN)].filter((x) => x.checkVisibility({ visibilityProperty: true }))
   const first = list[0]

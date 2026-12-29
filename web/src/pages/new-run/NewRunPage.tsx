@@ -72,7 +72,7 @@ export function NewRunPage() {
       : там остаётся только то, что нужно для выбранного дела.
     </>}>
       {(error || tasksState.error || repeatError) && <Notice tone="error">{error ?? tasksState.error ?? repeatError}</Notice>}
-      {(!loaded || !tasksState.loaded) && <p className="text-mute">Загружаю…</p>}
+      {!error && !tasksState.error && (!loaded || !tasksState.loaded) && <p className="text-mute">Загружаю…</p>}
       {/* Пока прогон не пришёл, форму не показываем: она взяла бы пустой черновик и второй раз его не прочла бы. */}
       {repeat && loaded && tasksState.loaded && <p className="text-mute">Загружаю прогон…</p>}
       {!repeat && pipeline && target && pick && (

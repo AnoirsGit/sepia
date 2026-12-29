@@ -38,9 +38,9 @@ function useActiveSection(): SectionId | null {
 export function TopNav() {
   const { sections } = useSections()
   const active = useActiveSection()
-  const covers = useCovers()
   const { pathname, search } = useLocation()
   const [open, setOpen] = useState<Open>(null)
+  const covers = useCovers(open !== null)
   const timer = useRef<number | undefined>(undefined)
   const box = useRef<HTMLElement>(null)
 

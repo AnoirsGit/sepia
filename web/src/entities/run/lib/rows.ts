@@ -12,7 +12,7 @@ export interface Tile {
   kind: Media['kind']
   url: string | null // null — результата ещё нет
   state: TileState
-  media: Media | null
+  media: Step['result']
   path: string | null
   gpuSeconds: number | null // null — карта не считала: оригинал, неготовый шаг или программа без карты (шаг 10)
   seq: number | null // номер шага; у оригинала null

@@ -9,16 +9,15 @@ interface PState {
   load: () => Promise<void>
 }
 
+let going: Promise<void> | null = null
+
 export const usePipelines = create<PState>((set, get) => ({
   pipelines: [], loaded: false, error: null,
-  async load() {
-    if (get().loaded) return
-    try {
-      set({ pipelines: await api.listPipelines(), loaded: true, error: null })
-    } catch (e) {
-      set({ error: errorText(e), loaded: true })
-    }
-  },
+  // Просят сразу несколько экранов — запрос один. Не вышло — это не «загружено»: лента при следующем опросе попросит ещё раз.
+  load: () => get().loaded ? Promise.resolve() : (going ??= api.listPipelines().then(
+    (pipelines) => set({ pipelines, loaded: true, error: null }),
+    (e) => set({ error: errorText(e) }),
+  ).finally(() => { going = null })),
 }))
 
 export const pipelineById = (list: Pipeline[], id: string) => list.find((p) => p.id === id)

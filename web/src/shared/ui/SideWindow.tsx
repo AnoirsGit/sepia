@@ -8,8 +8,8 @@ import { IconClose } from './icons'
  * Закрывают Esc, крестик, щелчок мимо и «назад». `wide` — для картинок (стили), узкое — для списков (модели).
  */
 export function SideWindow({ title, onClose, wide = false, aside, footer, children }: { title: string; onClose: () => void; wide?: boolean; aside?: ReactNode; footer?: ReactNode; children: ReactNode }) {
-  const close = useLayer(onClose, { lock: false })
   const box = useRef<HTMLDivElement>(null)
+  const close = useLayer(onClose, { lock: false, trap: box })
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null
     // Фокус — на выбранное, а нет его — на первое, что можно нажать: стрелкой и Tab продолжаешь оттуда, где стоишь.

@@ -10,7 +10,8 @@ export interface NavFile { candidates: Array<{ id: string }> }
 /**
  * ← → — соседний вариант того же файла; ↑ ↓ — соседний файл. На краю остаёмся на месте (по кругу не крутим).
  * При переходе к другому файлу остаёмся на варианте с тем же id (тот же стиль или модель), если он там есть:
- * так листаешь «акварель» по всем файлам подряд.
+ * так листаешь «акварель» по всем файлам подряд. Одинаковых id у файла бывает несколько (одна строка — три голоса без
+ * имени): тогда держимся того же места среди них.
  */
 export function move(pos: LbPos, files: NavFile[], key: LbKey): LbPos {
   if (!files.length) return pos
@@ -24,8 +25,10 @@ export function move(pos: LbPos, files: NavFile[], key: LbKey): LbPos {
   if (file === pos.file) return pos
   const id = f.candidates[pos.cand]?.id
   const next = files[file]!
-  const same = next.candidates.findIndex((c) => c.id === id)
-  return { file, cand: same >= 0 ? same : Math.min(pos.cand, next.candidates.length - 1) }
+  const nth = f.candidates.slice(0, pos.cand).filter((c) => c.id === id).length
+  const twins = next.candidates.flatMap((c, i) => (c.id === id ? [i] : []))
+  const same = twins[nth] ?? twins.at(-1)
+  return { file, cand: same !== undefined ? same : Math.min(pos.cand, next.candidates.length - 1) }
 }
 
 export function keyOf(key: string): LbKey | null {
