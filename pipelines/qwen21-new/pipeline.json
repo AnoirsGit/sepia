@@ -1,0 +1,99 @@
+{
+  "id": "qwen21-new",
+  "title": "Новая картинка (Qwen Image 2.1)",
+  "description": "Картинка по описанию, без исходника. Qwen Image 2.1 int8, 25 шагов, до 2 мегапикселей. Модель и LoRA — под Qwen Research License: только некоммерческое использование; файлы скачиваются отдельно (docs/qwen21.md).",
+  "kind": "image",
+  "task": "other",
+  "choices": [
+    {
+      "id": "qwen-image-21-new",
+      "label": "Qwen Image 2.1 · новая картинка",
+      "hint": "картинка по описанию; только некоммерчески"
+    }
+  ],
+  "params": [
+    {
+      "name": "prompt",
+      "type": "text",
+      "label": "Что нарисовать",
+      "node": "Instruction",
+      "input": "string_a",
+      "default": "A lighthouse on a rocky coast at dusk, photograph, warm light in the windows, long exposure of the waves.",
+      "hint": "По-английски, описанием"
+    },
+    {
+      "name": "auto_prompt",
+      "type": "select",
+      "label": "Дописать инструкцию за меня",
+      "node": "Auto prompt",
+      "input": "switch",
+      "default": "0",
+      "options": [
+        "0",
+        "1"
+      ],
+      "hint": "1 — пару слов разворачивает в полный текст Qwen3-VL; дольше на несколько секунд"
+    },
+    {
+      "name": "aspect",
+      "type": "select",
+      "label": "Форма",
+      "node": "Size",
+      "input": "aspect_ratio",
+      "default": "2:3 (Portrait Photo)",
+      "options": [
+        "1:1 (Square)",
+        "2:3 (Portrait Photo)",
+        "3:2 (Photo)",
+        "3:4 (Portrait Standard)",
+        "4:3 (Standard)",
+        "9:16 (Portrait Widescreen)",
+        "16:9 (Widescreen)",
+        "21:9 (Ultrawide)"
+      ]
+    },
+    {
+      "name": "megapixels",
+      "type": "select",
+      "label": "Размер",
+      "node": "Size",
+      "input": "megapixels",
+      "default": "2",
+      "options": [
+        "1",
+        "1.5",
+        "2"
+      ],
+      "hint": "2 мегапикселя — родной размер модели; 1 — быстрее"
+    },
+    {
+      "name": "steps",
+      "type": "int",
+      "label": "Шаги",
+      "node": "Scheduler",
+      "input": "steps",
+      "default": 25,
+      "min": 4,
+      "max": 50
+    },
+    {
+      "name": "seed",
+      "type": "seed",
+      "label": "Сид",
+      "node": "KSampler",
+      "input": "noise_seed",
+      "default": 42
+    }
+  ],
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 14,
+  "estSeconds": 140,
+  "models": [
+    "diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+    "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+    "vae/qwen_image_2.1_vae_bf16.safetensors"
+  ]
+}

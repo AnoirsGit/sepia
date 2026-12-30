@@ -138,7 +138,7 @@ test('describe_model: стили, настройки и файлы; модель
 
   const bad = await call('describe_model', { task: 'restyle', model: 'flux' })
   assert.equal(bad.isError, true)
-  assert.equal(text(bad), 'У задачи «Стиль» нет модели «flux». Есть: krea2-pn, qwen-edit-2511.')
+  assert.equal(text(bad), 'У задачи «Стиль» нет модели «flux». Есть: krea2-pn, qwen-edit-2511, qwen-image-21.')
 })
 
 test('list_files: корни и папка с готовыми item; путь с диска, чужой корень и выход за корень — отказ с причиной', async (t) => {

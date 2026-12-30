@@ -23,13 +23,13 @@ const ids = (t: Task | undefined) => t?.models.map((m) => m.id)
 test('каталог из пайплайнов репозитория: задачи и модели — как в рекомендации 05.12', async () => {
   const { tasks, problems } = buildTasks(await repo(), { upscale: UPSCALERS })
   assert.deepEqual(problems, [])
-  assert.deepEqual(tasks.map((t) => t.id), ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'film'])
+  assert.deepEqual(tasks.map((t) => t.id), ['upscale', 'upscale-video', 'restyle', 'faces', 'product-scene', 'banner', 'film', 'other'])
   const by = (id: string) => tasks.find((t) => t.id === id)
   // Апскейл: файлы с диска (по умолчанию — первым) и рядом SeedVR2 3B и 7B sharp.
   assert.deepEqual(ids(by('upscale')), ['rtx-vsr', '4x-UltraSharp.pth', 'mystery.pth', 'RealESRGAN_x2plus.pth', 'seedvr2-3b', 'seedvr2-7b-sharp'])
   assert.deepEqual(ids(by('upscale-video')), ['rtx-vsr', 'RealESRGAN_x2plus.pth', '4x-UltraSharp.pth', 'mystery.pth', 'seedvr2-3b', 'seedvr2-7b-sharp'])
-  // Стиль: Krea 2 · PN и Qwen Edit 2511; Turbo нет — базовой Turbo на диске нет.
-  assert.deepEqual(by('restyle')?.models.map((m) => m.label), ['Krea 2 · PN', 'Qwen Edit 2511'])
+  // Стиль: Krea 2 · PN, Qwen Edit 2511 и Qwen Image 2.1; Turbo нет — базовой Turbo на диске нет.
+  assert.deepEqual(by('restyle')?.models.map((m) => m.label), ['Krea 2 · PN', 'Qwen Edit 2511', 'Qwen Image 2.1'])
   assert.deepEqual(ids(by('faces')), ['krea2-pn'])
   assert.deepEqual(by('faces')!.models[0]!.target, { pipelineId: 'krea2-face-only', params: { model: 'krea2/krea2_pn_fp8.safetensors' } })
   // У «Товара в сцене» и «Баннера» модель в графе: строка есть, параметра нет.

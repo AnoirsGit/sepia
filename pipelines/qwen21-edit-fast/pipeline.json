@@ -1,0 +1,175 @@
+{
+  "id": "qwen21-edit-fast",
+  "title": "Правка и стили (Qwen Image 2.1), быстро",
+  "description": "То же, что «Правка и стили (Qwen Image 2.1)», но 6 шагов вместо 25: ускоряющая LoRA Viggle Turbo со своим расписанием. Мельче детали — мягче. Модель и LoRA — под Qwen Research License: только некоммерческое использование; файлы скачиваются отдельно (docs/qwen21.md).",
+  "kind": "image",
+  "task": "restyle",
+  "choices": [
+    {
+      "id": "qwen-image-21",
+      "label": "Qwen Image 2.1",
+      "hint": "правка по инструкции и стили, 2 мегапикселя; только некоммерчески"
+    }
+  ],
+  "toggle": {
+    "id": "fast",
+    "label": "Быстро",
+    "hint": "6 шагов вместо 25, LoRA Viggle Turbo; детали чуть мягче"
+  },
+  "params": [
+    {
+      "name": "image",
+      "type": "image",
+      "label": "Картинки",
+      "node": "Input image",
+      "input": "image",
+      "required": true,
+      "hint": "Одна картинка или zip"
+    },
+    {
+      "name": "prompt",
+      "type": "text",
+      "label": "Что изменить",
+      "node": "Instruction",
+      "input": "string_a",
+      "default": "Redraw the whole image as a hand-drawn 2D anime illustration: clean crisp line art, flat cel shading with two-tone shadows, bright saturated colors and a painted background.",
+      "hint": "По-английски, прямой инструкцией: что меняется и как выглядит результат"
+    },
+    {
+      "name": "keep",
+      "type": "text",
+      "label": "Что сохранить",
+      "node": "Instruction",
+      "input": "string_b",
+      "default": "Keep the composition, the framing, every person's face, expression and pose, and any lettering recognizable.",
+      "hint": "Дописывается после инструкции — и к своей, и к набору стиля. Есть надпись — назови её буквы здесь"
+    },
+    {
+      "name": "auto_prompt",
+      "type": "select",
+      "label": "Дописать инструкцию за меня",
+      "node": "Auto prompt",
+      "input": "switch",
+      "default": "0",
+      "options": [
+        "0",
+        "1"
+      ],
+      "hint": "1 — пару слов разворачивает в полный текст Qwen3-VL, глядя на картинку; дольше на несколько секунд"
+    },
+    {
+      "name": "consistency",
+      "type": "select",
+      "label": "Держать исходник (LoRA)",
+      "node": "Consistency LoRA",
+      "input": "strength_model",
+      "default": "0.5",
+      "options": [
+        "0",
+        "0.3",
+        "0.5",
+        "0.8",
+        "1"
+      ],
+      "compare": true,
+      "hint": "Больше — ближе к исходнику, меньше — свободнее стиль"
+    },
+    {
+      "name": "megapixels",
+      "type": "select",
+      "label": "Размер",
+      "node": "Work size",
+      "input": "megapixels",
+      "default": "2",
+      "options": [
+        "1",
+        "1.5",
+        "2"
+      ],
+      "hint": "2 мегапикселя — родной размер модели; 1 — быстрее"
+    },
+    {
+      "name": "seed",
+      "type": "seed",
+      "label": "Сид",
+      "node": "KSampler",
+      "input": "noise_seed",
+      "default": 42
+    }
+  ],
+  "each": {
+    "param": "image",
+    "max": 200
+  },
+  "output": {
+    "node": "Save",
+    "input": "filename_prefix"
+  },
+  "vramGb": 14,
+  "estSeconds": 80,
+  "models": [
+    "diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+    "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+    "vae/qwen_image_2.1_vae_bf16.safetensors",
+    "loras/qwen-image-2.1-consistency.safetensors",
+    "loras/Qwen-Image-2.1-viggle-turbo-v0.3-6step-lora-r128.safetensors"
+  ],
+  "presets": [
+    {
+      "id": "anime",
+      "label": "Аниме",
+      "values": {
+        "prompt": "Redraw the whole image as a hand-drawn 2D anime illustration: clean crisp line art, flat cel shading with two-tone shadows, bright saturated colors and a painted background."
+      }
+    },
+    {
+      "id": "watercolor",
+      "label": "Акварель",
+      "values": {
+        "prompt": "Repaint the whole image as a watercolor painting on rough cotton paper: transparent washes, pigment pooling at the edges of each shape, soft bleeding colors and visible paper grain."
+      }
+    },
+    {
+      "id": "oil",
+      "label": "Масло",
+      "values": {
+        "prompt": "Repaint the whole image as an oil painting on canvas: thick impasto brushstrokes visible everywhere, layered paint, rich deep colors and canvas weave showing through."
+      }
+    },
+    {
+      "id": "3d",
+      "label": "3D-мультфильм",
+      "values": {
+        "prompt": "Redraw the whole image as a frame from a 3D animated family film: smooth stylized 3D shapes, slightly larger eyes on people, soft global illumination, rounded forms and clean toy-like materials."
+      }
+    },
+    {
+      "id": "pixel",
+      "label": "Пиксель-арт",
+      "values": {
+        "prompt": "Redraw the whole image as 16-bit pixel art: large visible square pixels, a limited color palette, hard stair-stepped edges and dithered shading."
+      }
+    },
+    {
+      "id": "comic",
+      "label": "Комикс",
+      "values": {
+        "prompt": "Redraw the whole image as a comic book panel: bold black ink outlines, halftone dot shading, flat vivid colors and strong spot blacks."
+      }
+    },
+    {
+      "id": "sketch",
+      "label": "Карандаш",
+      "values": {
+        "prompt": "Redraw the whole image as a graphite pencil drawing on white paper: fine contour lines, cross-hatched shadows, visible pencil grain and only shades of gray."
+      }
+    },
+    {
+      "id": "cyberpunk",
+      "label": "Киберпанк",
+      "values": {
+        "prompt": "Restyle the whole image as a cyberpunk night scene: magenta and cyan neon light on every surface, wet reflections, glowing signs in the background and light haze in the air."
+      }
+    }
+  ]
+}
